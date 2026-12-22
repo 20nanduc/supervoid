@@ -1,0 +1,79 @@
+"""Single human-facing API composition, no machine intake or package serving routes."""
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from .api import build_app
+from .auth import HumanAccess,Unauthenticated,Forbidden
+from .projects import Projects,Invalid,Missing
+from .reports import Reports
+from .portal import Portal
+from . import portal_models as models
+from .portal_catalogue import package_catalogue,knowledge_catalogue,guides,guide,status
+
+def build_portal_app(*,human=None,projects=None,reports=None,portal=None):
+    if any(x is not None for x in (human,projects,reports,portal)) and not (
+        type(human) is HumanAccess and type(projects) is Projects and type(reports) is Reports and type(portal) is Portal):
+        raise ValueError("complete portal composition required")
+    app=build_app(access=human,project_service=projects)
+    app.title="ATLAS ENGINE Developer Portal"
+    app.version="0.1.4"
+    def error(code,msg,scheme=None):
+        return JSONResponse({"detail":msg},status_code=code,headers={"WWW-Authenticate":scheme} if scheme else None)
+    def invoke(request,func,model,allowed=()):
+        if human is None:return error(503,"portal unavailable")
+        # Strict query keys and no duplicate/credential query parameters.
+        q=request.query_params
+        if any(k not in allowed or len(q.getlist(k))!=1 for k in q.keys()):return error(400,"invalid query")
+        try:
+            p=human.authenticate(request.headers.getlist("authorization"),"projects:read")
+            return JSONResponse(model.model_validate(func(p),strict=True).model_dump(mode="json"))
+        except Unauthenticated:return error(401,"authentication required","Bearer")
+        except Forbidden:return error(403,"access denied")
+        except Missing:return error(404,"resource not found")
+        except Invalid:return error(400,"invalid request")
+        except Exception:return error(503,"portal unavailable")
+    @app.get("/api/v1/portal/status",response_model=models.PortalStatus)
+    def portal_status(request:Request):return invoke(request,lambda _:status(),models.PortalStatus)
+    @app.get("/api/v1/portal/packages",response_model=models.Packages)
+    def packages(request:Request):return invoke(request,lambda _:package_catalogue(),models.Packages)
+    @app.get("/api/v1/portal/knowledge",response_model=models.Knowledge)
+    def knowledge(request:Request):return invoke(request,lambda _:knowledge_catalogue(),models.Knowledge)
+    @app.get("/api/v1/portal/docs",response_model=models.Guides)
+    def docs(request:Request):return invoke(request,lambda _:guides(),models.Guides)
+    @app.get("/api/v1/portal/docs/{slug}",response_model=models.Guide)
+    def doc(slug:str,request:Request):
+        def get(_):
+            d=guide(slug)
+            if d is None:raise Missing("resource not found")
+            return d
+        return invoke(request,get,models.Guide)
+    @app.get("/api/v1/projects/{project_id}/dashboard",response_model=models.Dashboard)
+    def dashboard(project_id:str,request:Request):
+        return invoke(request,lambda p:portal.dashboard(p,project_id),models.Dashboard)
+    @app.get("/api/v1/projects/{project_id}/reports",response_model=models.History,
+        openapi_extra={"parameters":[
+          {"name":"limit","in":"query","required":False,"schema":{"type":"integer","minimum":1,"maximum":100,"default":25}},
+          {"name":"after","in":"query","required":False,"schema":{"type":"string","format":"uuid"}},
+          {"name":"fixture_verdict","in":"query","required":False,"schema":{"type":"string","enum":["PASS","FAIL","INCONCLUSIVE"]}}]})
+    def history(project_id:str,request:Request):
+        def get(p):
+            q=request.query_params
+            limit=q.get("limit","25")
+            if not limit.isascii() or not limit.isdecimal() or len(limit)>3:raise Invalid("invalid limit")
+            return portal.history(p,project_id,q.get("after"),int(limit),q.get("fixture_verdict"))
+        return invoke(request,get,models.History,("limit","after","fixture_verdict"))
+    @app.get("/api/v1/projects/{project_id}/reports/{run_id}",response_model=models.Report)
+    def report(project_id:str,run_id:str,request:Request):
+        return invoke(request,lambda p:reports.get(p,project_id,run_id),models.Report)
+    original_openapi=app.openapi
+    def openapi():
+        schema=original_openapi()
+        schema.setdefault("components",{}).setdefault("securitySchemes",{})["HumanBearer"]={
+            "type":"http","scheme":"bearer","bearerFormat":"JWT"}
+        for path,operations in schema["paths"].items():
+            if path.startswith("/api/v1/"):
+                for op in operations.values():
+                    op["security"]=[{"HumanBearer":[]}]
+        return schema
+    app.openapi=openapi
+    return app
+app=build_portal_app()

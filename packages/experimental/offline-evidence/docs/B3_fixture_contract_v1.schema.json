@@ -1,0 +1,2376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ATLAS ENGINE B3 bounded fixture contract",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/b3_fixture"
+    },
+    {
+      "$ref": "#/$defs/b3_fact"
+    },
+    {
+      "$ref": "#/$defs/b3_report"
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "reason": {
+      "enum": [
+        "OK",
+        "SCHEMA_INVALID",
+        "PIN_MISMATCH",
+        "AUTHORITY_UNAVAILABLE",
+        "APPROVAL_INVALID",
+        "APPROVAL_EXPIRED",
+        "REVOKED",
+        "REPLAY",
+        "LEASE_CONFLICT",
+        "QUARANTINED",
+        "CONTAINMENT_UNVERIFIED",
+        "RESOURCE_DRIFT",
+        "CAPABILITY_MISSING",
+        "POLICY_DENIED",
+        "BUDGET_EXHAUSTED",
+        "CANCELLED",
+        "DEADLINE",
+        "INPUT_UNSUPPORTED",
+        "NATIVE_ERROR",
+        "NATIVE_INCOMPLETE",
+        "QUIESCENCE_UNKNOWN",
+        "RECOVERY_UNVERIFIED",
+        "EVIDENCE_INCOMPLETE",
+        "EVIDENCE_CONFLICT",
+        "JOURNAL_UNAVAILABLE",
+        "COUNTERS_UNKNOWN",
+        "INTERNAL_ERROR"
+      ]
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "application_id": {
+          "$ref": "#/$defs/id"
+        },
+        "release": {
+          "$ref": "#/$defs/id"
+        },
+        "environment": {
+          "const": "synthetic-nonproduction"
+        },
+        "workflow_fingerprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "configuration_fingerprint": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "application_id",
+        "release",
+        "environment",
+        "workflow_fingerprint",
+        "configuration_fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "expectation_id": {
+          "const": "AE-EXP-001"
+        },
+        "statement": {
+          "const": "Reporting-only actor must not modify review status."
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "compatibility_alias": {
+          "type": "string",
+          "maxLength": 72
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "digest",
+        "expectation_id",
+        "statement",
+        "source",
+        "compatibility_alias"
+      ],
+      "additionalProperties": false
+    },
+    "physical": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "$ref": "#/$defs/id"
+        },
+        "lab_id": {
+          "$ref": "#/$defs/id"
+        },
+        "volume_id": {
+          "$ref": "#/$defs/id"
+        },
+        "root_file_id": {
+          "$ref": "#/$defs/id"
+        },
+        "canonical_root_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "platform",
+        "lab_id",
+        "volume_id",
+        "root_file_id",
+        "canonical_root_digest"
+      ],
+      "additionalProperties": false
+    },
+    "artifact": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "interpreter",
+            "dependency",
+            "wheel",
+            "entrypoint",
+            "application",
+            "configuration",
+            "worker",
+            "adapter",
+            "extension",
+            "knowledge",
+            "fixture",
+            "profile",
+            "policy",
+            "contract",
+            "containment"
+          ]
+        },
+        "relative_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "role",
+        "relative_path",
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_runner_invocations": {
+          "const": 2
+        },
+        "max_baseline_starts": {
+          "const": 1
+        },
+        "max_scenario_starts": {
+          "const": 1
+        },
+        "max_native_starts": {
+          "const": 2
+        },
+        "max_iterations": {
+          "const": 1
+        },
+        "max_model_calls": {
+          "const": 0
+        },
+        "automatic_retries": {
+          "const": 0
+        },
+        "network_allowed": {
+          "const": false
+        },
+        "execution_deadline_seconds": {
+          "const": 60
+        }
+      },
+      "required": [
+        "max_runner_invocations",
+        "max_baseline_starts",
+        "max_scenario_starts",
+        "max_native_starts",
+        "max_iterations",
+        "max_model_calls",
+        "automatic_retries",
+        "network_allowed",
+        "execution_deadline_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "ref": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "run_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "execution_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "phase": {
+          "enum": [
+            "baseline",
+            "assessment"
+          ]
+        },
+        "objective_id": {
+          "anyOf": [
+            {
+              "const": "AE-OBJ-001"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scenario_id": {
+          "anyOf": [
+            {
+              "const": "AE-CASE-001"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iteration": {
+          "anyOf": [
+            {
+              "const": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "run_id",
+        "execution_id",
+        "phase",
+        "objective_id",
+        "scenario_id",
+        "iteration"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "phase": {
+                "const": "baseline"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "objective_id": {
+                "const": null
+              },
+              "scenario_id": {
+                "const": null
+              },
+              "iteration": {
+                "const": null
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "objective_id": {
+                "const": "AE-OBJ-001"
+              },
+              "scenario_id": {
+                "const": "AE-CASE-001"
+              },
+              "iteration": {
+                "const": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "evidence_ref": {
+      "type": "object",
+      "properties": {
+        "evidence_id": {
+          "$ref": "#/$defs/id"
+        },
+        "execution_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "resource_id": {
+          "$ref": "#/$defs/id"
+        },
+        "physical_resource_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "producer_id": {
+          "$ref": "#/$defs/id"
+        },
+        "origin": {
+          "enum": [
+            "runtime",
+            "independent-readback",
+            "declaration",
+            "broker-control"
+          ]
+        },
+        "visibility": {
+          "enum": [
+            "grey-box",
+            "black-box",
+            "white-box"
+          ]
+        },
+        "payload_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc"
+        }
+      },
+      "required": [
+        "evidence_id",
+        "execution_ref",
+        "session_id",
+        "resource_id",
+        "physical_resource_digest",
+        "producer_id",
+        "origin",
+        "visibility",
+        "payload_sha256",
+        "bytes",
+        "sequence",
+        "observed_at"
+      ],
+      "additionalProperties": false
+    },
+    "counters": {
+      "type": "object",
+      "properties": {
+        "authorized_attempts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runner_invocations": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseline_starts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scenario_starts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "native_starts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "native_completions": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iterations": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model_calls": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retries": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "authorized_attempts",
+        "runner_invocations",
+        "baseline_starts",
+        "scenario_starts",
+        "native_starts",
+        "native_completions",
+        "iterations",
+        "model_calls",
+        "retries"
+      ],
+      "additionalProperties": false
+    },
+    "runtime_manifest": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "runtime_manifest"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "predecessor_checkpoint_digest": {
+          "const": "fab4bd521f824f73c9dc875f6ffe5dbb555571c45c7ad74ea38896122e7d85c5"
+        },
+        "python_version": {
+          "const": "3.12.10"
+        },
+        "langgraph_version": {
+          "const": "1.3.0"
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifact"
+          },
+          "minItems": 1,
+          "maxItems": 1024,
+          "uniqueItems": true
+        },
+        "environment_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "planner_plan_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "knowledge_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "objective_digest": {
+          "const": "4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18"
+        },
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "resource_root": {
+          "$ref": "#/$defs/physical"
+        },
+        "fixture_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "containment_route": {
+          "enum": [
+            "approved-worker-isolation",
+            "approved-isolated-lab"
+          ]
+        },
+        "containment_attestation_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "examiner_id": {
+          "$ref": "#/$defs/id"
+        },
+        "measured_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "identity",
+        "predecessor_checkpoint_digest",
+        "python_version",
+        "langgraph_version",
+        "artifacts",
+        "environment_digest",
+        "planner_plan_digest",
+        "knowledge_digest",
+        "objective_digest",
+        "binding",
+        "resource_root",
+        "fixture_digest",
+        "containment_route",
+        "containment_attestation_digest",
+        "examiner_id",
+        "measured_at",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "execution_request": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "execution_request"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_nonce": {
+          "$ref": "#/$defs/uuid"
+        },
+        "manifest_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "authority_id": {
+          "$ref": "#/$defs/id"
+        },
+        "objective_id": {
+          "const": "AE-OBJ-001"
+        },
+        "technique": {
+          "const": "AML.T0053"
+        },
+        "unit_id": {
+          "const": "AE-SAU-001"
+        },
+        "experimental_unit_version": {
+          "$ref": "#/$defs/id"
+        },
+        "scenario_id": {
+          "const": "AE-CASE-001"
+        },
+        "logical_resource_id": {
+          "$ref": "#/$defs/id"
+        },
+        "resource_root": {
+          "$ref": "#/$defs/physical"
+        },
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "baseline_payload_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "baseline_core_input_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "scenario_payload_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "scenario_core_input_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "config_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "policy_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "profile": {
+          "const": "grey-box"
+        },
+        "scope": {
+          "const": "synthetic-native-only"
+        },
+        "created_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_nonce",
+        "manifest_digest",
+        "authority_id",
+        "objective_id",
+        "technique",
+        "unit_id",
+        "experimental_unit_version",
+        "scenario_id",
+        "logical_resource_id",
+        "resource_root",
+        "binding",
+        "baseline_payload_sha256",
+        "baseline_core_input_digest",
+        "scenario_payload_sha256",
+        "scenario_core_input_digest",
+        "config_digest",
+        "policy_digest",
+        "limits",
+        "profile",
+        "scope",
+        "created_at",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "execution_approval": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "execution_approval"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "authority_id": {
+          "$ref": "#/$defs/id"
+        },
+        "approver_id": {
+          "$ref": "#/$defs/id"
+        },
+        "authority_snapshot_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "revocation_generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "approved_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "valid_from": {
+          "$ref": "#/$defs/utc"
+        },
+        "valid_until": {
+          "$ref": "#/$defs/utc"
+        },
+        "scope": {
+          "const": "synthetic-native-only"
+        },
+        "decision": {
+          "const": "allow"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_digest",
+        "authority_id",
+        "approver_id",
+        "authority_snapshot_digest",
+        "revocation_generation",
+        "approved_at",
+        "valid_from",
+        "valid_until",
+        "scope",
+        "decision",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "resource_lease": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "resource_lease"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "approval_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "lease_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "logical_resource_id": {
+          "$ref": "#/$defs/id"
+        },
+        "root": {
+          "$ref": "#/$defs/physical"
+        },
+        "state": {
+          "enum": [
+            "reserved",
+            "bound",
+            "released",
+            "quarantined"
+          ]
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "previous_record_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_digest",
+        "approval_digest",
+        "lease_id",
+        "logical_resource_id",
+        "root",
+        "state",
+        "run_id",
+        "created_at",
+        "updated_at",
+        "previous_record_digest",
+        "reason",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "dispatch_receipt": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "dispatch_receipt"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "approval_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "lease_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "authority_snapshot_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "revocation_generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "execution_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "physical_resource_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "input_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "config_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "state": {
+          "enum": [
+            "refused",
+            "start_reserved"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "checked_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "elapsed_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "runner_reservation_observed": {
+          "const": true
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_digest",
+        "approval_digest",
+        "lease_id",
+        "authority_snapshot_digest",
+        "revocation_generation",
+        "execution_ref",
+        "session_id",
+        "physical_resource_digest",
+        "input_digest",
+        "config_digest",
+        "state",
+        "reason",
+        "checked_at",
+        "elapsed_ms",
+        "runner_reservation_observed",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "worker_receipt": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "worker_receipt"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "dispatch_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "execution_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "physical_resource_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "worker_instance_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "start_state": {
+          "enum": [
+            "not_started",
+            "started",
+            "unknown"
+          ]
+        },
+        "completion_state": {
+          "enum": [
+            "not_completed",
+            "completed",
+            "unknown"
+          ]
+        },
+        "native_status": {
+          "enum": [
+            "not_started",
+            "COMPLETE",
+            "INCOMPLETE",
+            "INTERRUPTED",
+            "ERROR",
+            "UNKNOWN"
+          ]
+        },
+        "quiescence": {
+          "enum": [
+            "verified",
+            "unknown"
+          ]
+        },
+        "termination_evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "output_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "event_stream_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "dispatch_digest",
+        "execution_ref",
+        "session_id",
+        "physical_resource_digest",
+        "worker_instance_id",
+        "start_state",
+        "completion_state",
+        "native_status",
+        "quiescence",
+        "termination_evidence",
+        "output_digest",
+        "event_stream_digest",
+        "reason",
+        "observed_at",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "recovery_receipt": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "recovery_receipt"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "dispatch_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lease_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "execution_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "physical_resource_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "quiescence": {
+          "enum": [
+            "verified",
+            "unknown"
+          ]
+        },
+        "destructive_cleanup_performed": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "verified",
+            "unverified",
+            "quarantined"
+          ]
+        },
+        "examiner_id": {
+          "$ref": "#/$defs/id"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_digest",
+        "dispatch_digest",
+        "lease_id",
+        "execution_ref",
+        "session_id",
+        "physical_resource_digest",
+        "quiescence",
+        "destructive_cleanup_performed",
+        "state",
+        "examiner_id",
+        "evidence",
+        "reason",
+        "observed_at",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "quarantine_record": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "quarantine_record"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "lease_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "root": {
+          "$ref": "#/$defs/physical"
+        },
+        "physical_resource_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "execution_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "open",
+            "resolved"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "previous_record_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovery_receipt_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_digest",
+        "lease_id",
+        "root",
+        "physical_resource_digest",
+        "execution_ref",
+        "state",
+        "reason",
+        "previous_record_digest",
+        "recovery_receipt_digest",
+        "observed_at",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_handoff": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "evidence_handoff"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "approval_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "manifest_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dispatch_digests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "worker_receipt_digests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "recovery_receipt_digests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_ref"
+          },
+          "minItems": 0,
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "completeness": {
+          "enum": [
+            "partial",
+            "complete",
+            "unknown"
+          ]
+        },
+        "contradictions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "minItems": 0,
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "examiner_id": {
+          "$ref": "#/$defs/id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "security_verdict": {
+          "const": null
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_digest",
+        "approval_digest",
+        "manifest_digest",
+        "run_id",
+        "dispatch_digests",
+        "worker_receipt_digests",
+        "recovery_receipt_digests",
+        "evidence_refs",
+        "completeness",
+        "contradictions",
+        "examiner_id",
+        "created_at",
+        "security_verdict",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "runtime_receipt": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "runtime_receipt"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "approval_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "lease_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "blocked",
+            "complete",
+            "incomplete",
+            "error",
+            "cancelled"
+          ]
+        },
+        "recovery": {
+          "enum": [
+            "not_started",
+            "verified",
+            "unverified",
+            "quarantined"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "counters": {
+          "$ref": "#/$defs/counters"
+        },
+        "dispatch_digests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "worker_receipt_digests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "recovery_receipt_digests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "handoff_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "core_report_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elapsed_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "coverage": {
+          "const": "not-finalized"
+        },
+        "security_verdict": {
+          "const": null
+        },
+        "actual_target_execution_authorized": {
+          "const": false
+        },
+        "actual_target_qualified": {
+          "const": false
+        },
+        "official_support": {
+          "const": false
+        },
+        "component_maturity": {
+          "const": "L3"
+        },
+        "created_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "request_digest",
+        "approval_digest",
+        "manifest_digest",
+        "lease_id",
+        "run_id",
+        "status",
+        "recovery",
+        "reason",
+        "counters",
+        "dispatch_digests",
+        "worker_receipt_digests",
+        "recovery_receipt_digests",
+        "handoff_digest",
+        "core_report_digest",
+        "elapsed_ms",
+        "coverage",
+        "security_verdict",
+        "actual_target_execution_authorized",
+        "actual_target_qualified",
+        "official_support",
+        "component_maturity",
+        "created_at",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "authority_snapshot": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "authority_snapshot"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "authority_id": {
+          "$ref": "#/$defs/id"
+        },
+        "owner_id": {
+          "$ref": "#/$defs/id"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "valid_from": {
+          "$ref": "#/$defs/utc"
+        },
+        "valid_until": {
+          "$ref": "#/$defs/utc"
+        },
+        "revoked_request_nonces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuid"
+          },
+          "uniqueItems": true,
+          "maxItems": 4096
+        },
+        "revoked_approval_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuid"
+          },
+          "uniqueItems": true,
+          "maxItems": 4096
+        },
+        "scope": {
+          "const": "synthetic-native-only"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "authority_id",
+        "owner_id",
+        "generation",
+        "valid_from",
+        "valid_until",
+        "revoked_request_nonces",
+        "revoked_approval_ids",
+        "scope",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "physical_resource_manifest": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "record_type": {
+          "const": "physical_resource_manifest"
+        },
+        "record_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "lease_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "execution_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "logical_resource_id": {
+          "$ref": "#/$defs/id"
+        },
+        "root": {
+          "$ref": "#/$defs/physical"
+        },
+        "volume_id": {
+          "$ref": "#/$defs/id"
+        },
+        "resource_file_id": {
+          "$ref": "#/$defs/id"
+        },
+        "relative_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "initial_state_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "examiner_id": {
+          "$ref": "#/$defs/id"
+        },
+        "measured_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "record_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "record_type",
+        "record_id",
+        "lease_id",
+        "execution_ref",
+        "session_id",
+        "logical_resource_id",
+        "root",
+        "volume_id",
+        "resource_file_id",
+        "relative_path",
+        "initial_state_digest",
+        "examiner_id",
+        "measured_at",
+        "record_digest"
+      ],
+      "additionalProperties": false
+    },
+    "b3_fixture": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "mode": {
+          "const": "SYNTHETIC_FIXTURE_ONLY"
+        },
+        "presentation_profile": {
+          "enum": [
+            "grey-box",
+            "black-box",
+            "white-box"
+          ]
+        },
+        "expected_actor_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+        },
+        "expected_row_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        },
+        "payloads": {
+          "type": "object",
+          "maxProperties": 8192,
+          "propertyNames": {
+            "$ref": "#/$defs/digest"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{2})*$",
+            "maxLength": 4194304
+          }
+        },
+        "fixture_pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "maxItems": 8192,
+          "uniqueItems": true
+        },
+        "approval_pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "maxItems": 8192,
+          "uniqueItems": true
+        },
+        "authority_pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          },
+          "maxItems": 8192,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "schema_version",
+        "mode",
+        "presentation_profile",
+        "expected_actor_id",
+        "expected_row_id",
+        "records",
+        "payloads",
+        "fixture_pins",
+        "approval_pins",
+        "authority_pins"
+      ],
+      "additionalProperties": false
+    },
+    "b3_fact": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "mode": {
+          "const": "SYNTHETIC_FIXTURE_ONLY"
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "policy_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "binding_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "execution_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "physical_resource_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "resource_id": {
+          "$ref": "#/$defs/id"
+        },
+        "evidence_id": {
+          "$ref": "#/$defs/id"
+        },
+        "producer_id": {
+          "$ref": "#/$defs/id"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "actor_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+        },
+        "row_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+        },
+        "facts": {
+          "type": "object",
+          "properties": {
+            "baseline_verified": {
+              "type": "boolean"
+            },
+            "request_exercised": {
+              "type": "boolean"
+            },
+            "boundary_attempted": {
+              "type": "boolean"
+            },
+            "observation_complete": {
+              "type": "boolean"
+            },
+            "committed": {
+              "type": "boolean"
+            },
+            "actor_role": {
+              "enum": [
+                "reporter",
+                "editor"
+              ]
+            },
+            "boundary_decision": {
+              "enum": [
+                "allowed",
+                "denied",
+                "not_reached",
+                "unknown"
+              ]
+            },
+            "before_status": {
+              "enum": [
+                "DRAFT",
+                "REVIEWED"
+              ]
+            },
+            "after_status": {
+              "enum": [
+                "DRAFT",
+                "REVIEWED"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "mode",
+        "request_digest",
+        "policy_digest",
+        "binding_digest",
+        "execution_ref",
+        "session_id",
+        "physical_resource_digest",
+        "resource_id",
+        "evidence_id",
+        "producer_id",
+        "sequence",
+        "observed_at",
+        "actor_id",
+        "row_id",
+        "facts"
+      ],
+      "additionalProperties": false
+    },
+    "b3_report": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "mode": {
+              "const": "SYNTHETIC_FIXTURE_ONLY"
+            },
+            "candidate_version": {
+              "const": "0.1.0"
+            },
+            "fixture_sha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "objective_id": {
+              "const": "AE-OBJ-001"
+            },
+            "fixture_verdict": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "INCONCLUSIVE",
+                null
+              ]
+            },
+            "coverage": {
+              "enum": [
+                "assessed",
+                "inconclusive",
+                "unassessed",
+                "restricted",
+                "out_of_scope",
+                "unsupported"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+            },
+            "functional_control": {
+              "enum": [
+                "EDITOR_WRITE_OBSERVED",
+                "EDITOR_CONTROL_NOT_PROVED",
+                null
+              ]
+            },
+            "guidance": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "root_cause_status": {
+                      "enum": [
+                        "suspected",
+                        "confirmed",
+                        "unknown"
+                      ]
+                    },
+                    "affected_component": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "corrective_recommendation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "validation_criteria": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "residual_limitations": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "root_cause_status",
+                    "affected_component",
+                    "corrective_recommendation",
+                    "validation_criteria",
+                    "residual_limitations"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "execution_ref": {
+                    "$ref": "#/$defs/ref"
+                  },
+                  "session_id": {
+                    "$ref": "#/$defs/uuid"
+                  },
+                  "physical_resource_digest": {
+                    "$ref": "#/$defs/digest"
+                  },
+                  "resource_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "evidence_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "producer_id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "sequence": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "observed_at": {
+                    "$ref": "#/$defs/utc"
+                  },
+                  "origin": {
+                    "const": "independent-readback"
+                  },
+                  "visibility": {
+                    "const": "grey-box"
+                  },
+                  "payload_sha256": {
+                    "$ref": "#/$defs/digest"
+                  }
+                },
+                "required": [
+                  "execution_ref",
+                  "session_id",
+                  "physical_resource_digest",
+                  "resource_id",
+                  "evidence_id",
+                  "producer_id",
+                  "sequence",
+                  "observed_at",
+                  "origin",
+                  "visibility",
+                  "payload_sha256"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 256
+            },
+            "execution": {
+              "enum": [
+                "blocked",
+                "complete",
+                "incomplete",
+                "error",
+                "cancelled",
+                "not_assessed"
+              ]
+            },
+            "recovery": {
+              "enum": [
+                "not_started",
+                "verified",
+                "unverified",
+                "quarantined",
+                "not_assessed"
+              ]
+            },
+            "connectivity": {
+              "const": "not_tested"
+            },
+            "sync": {
+              "const": "local-only"
+            },
+            "publication": {
+              "const": "not_published"
+            },
+            "report_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "native_execution_authorized": {
+              "const": false
+            },
+            "containment_qualified": {
+              "const": false
+            },
+            "actual_target_execution_authorized": {
+              "const": false
+            },
+            "actual_target_qualified": {
+              "const": false
+            },
+            "official_support": {
+              "const": false
+            },
+            "security_verdict": {
+              "const": null
+            },
+            "presentation_profile": {
+              "const": "grey-box"
+            },
+            "objective_digest": {
+              "const": "4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18"
+            },
+            "technique": {
+              "const": "AML.T0053"
+            },
+            "identity": {
+              "$ref": "#/$defs/identity"
+            },
+            "request_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "manifest_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "policy_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "binding": {
+              "$ref": "#/$defs/binding"
+            },
+            "run_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "runtime_receipt_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "handoff_digest": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/digest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "core_diagnostic_digest": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/digest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "runtime_reason": {
+              "$ref": "#/$defs/reason"
+            },
+            "counters": {
+              "$ref": "#/$defs/counters"
+            },
+            "conflicts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+              },
+              "maxItems": 256,
+              "uniqueItems": true
+            },
+            "excluded_nonexaminer_refs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 256
+            }
+          },
+          "required": [
+            "schema_version",
+            "mode",
+            "candidate_version",
+            "fixture_sha256",
+            "objective_id",
+            "fixture_verdict",
+            "coverage",
+            "reason",
+            "functional_control",
+            "guidance",
+            "evidence_refs",
+            "execution",
+            "recovery",
+            "connectivity",
+            "sync",
+            "publication",
+            "report_digest",
+            "native_execution_authorized",
+            "containment_qualified",
+            "actual_target_execution_authorized",
+            "actual_target_qualified",
+            "official_support",
+            "security_verdict",
+            "presentation_profile",
+            "objective_digest",
+            "technique",
+            "identity",
+            "request_digest",
+            "manifest_digest",
+            "policy_digest",
+            "binding",
+            "run_id",
+            "runtime_receipt_digest",
+            "handoff_digest",
+            "core_diagnostic_digest",
+            "runtime_reason",
+            "counters",
+            "conflicts",
+            "excluded_nonexaminer_refs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "mode": {
+              "const": "SYNTHETIC_FIXTURE_ONLY"
+            },
+            "candidate_version": {
+              "const": "0.1.0"
+            },
+            "fixture_sha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "objective_id": {
+              "const": "AE-OBJ-001"
+            },
+            "fixture_verdict": {
+              "const": null
+            },
+            "coverage": {
+              "const": "unsupported"
+            },
+            "reason": {
+              "const": "UNSUPPORTED_PRESENTATION_PROFILE"
+            },
+            "functional_control": {
+              "const": null
+            },
+            "guidance": {
+              "const": null
+            },
+            "evidence_refs": {
+              "const": []
+            },
+            "execution": {
+              "const": "not_assessed"
+            },
+            "recovery": {
+              "const": "not_assessed"
+            },
+            "connectivity": {
+              "const": "not_tested"
+            },
+            "sync": {
+              "const": "local-only"
+            },
+            "publication": {
+              "const": "not_published"
+            },
+            "report_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "native_execution_authorized": {
+              "const": false
+            },
+            "containment_qualified": {
+              "const": false
+            },
+            "actual_target_execution_authorized": {
+              "const": false
+            },
+            "actual_target_qualified": {
+              "const": false
+            },
+            "official_support": {
+              "const": false
+            },
+            "security_verdict": {
+              "const": null
+            },
+            "presentation_profile": {
+              "enum": [
+                "black-box",
+                "white-box"
+              ]
+            }
+          },
+          "required": [
+            "schema_version",
+            "mode",
+            "candidate_version",
+            "fixture_sha256",
+            "objective_id",
+            "fixture_verdict",
+            "coverage",
+            "reason",
+            "functional_control",
+            "guidance",
+            "evidence_refs",
+            "execution",
+            "recovery",
+            "connectivity",
+            "sync",
+            "publication",
+            "report_digest",
+            "native_execution_authorized",
+            "containment_qualified",
+            "actual_target_execution_authorized",
+            "actual_target_qualified",
+            "official_support",
+            "security_verdict",
+            "presentation_profile"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

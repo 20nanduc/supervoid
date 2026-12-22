@@ -1,0 +1,366 @@
+[
+  {
+    "path": "packages/experimental/execution-bridge/adv_runtime/pyproject.toml",
+    "sha256": "123937211787736e526924d15af3bc27caf7f70fa46a4917116c95bf77de15f7",
+    "archive": "ATLAS_ENGINE_WP02_SW1_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "844a54cc9332df61ebcd28f48d66adb074d49af263b46ef3e7f4709dd885f36a",
+    "member": "adv_runtime/pyproject.toml"
+  },
+  {
+    "path": "packages/experimental/execution-bridge/adv_runtime/src/atlas_engine_adv_001_runtime_experimental/__init__.py",
+    "sha256": "88c294924512d69165a2e9c445601fc1a1d723fa6130c9d77bf1f8c9882e1c9d",
+    "archive": "ATLAS_ENGINE_WP02_SW1_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "844a54cc9332df61ebcd28f48d66adb074d49af263b46ef3e7f4709dd885f36a",
+    "member": "adv_runtime/src/atlas_engine_adv_001_runtime_experimental/__init__.py"
+  },
+  {
+    "path": "packages/experimental/execution-bridge/execution_bridge/pyproject.toml",
+    "sha256": "e3f75165178c4cf23b8055cc403090dae59d35793eedb9da2a3c79078c595bfd",
+    "archive": "ATLAS_ENGINE_WP02_SW1_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "844a54cc9332df61ebcd28f48d66adb074d49af263b46ef3e7f4709dd885f36a",
+    "member": "execution_bridge/pyproject.toml"
+  },
+  {
+    "path": "packages/experimental/execution-bridge/execution_bridge/src/atlas_engine_execution_bridge/__init__.py",
+    "sha256": "8985628b82a95c0d15601712526afb53406f64d6c4c1feca9329c9401488fdcc",
+    "archive": "ATLAS_ENGINE_WP02_SW1_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "844a54cc9332df61ebcd28f48d66adb074d49af263b46ef3e7f4709dd885f36a",
+    "member": "execution_bridge/src/atlas_engine_execution_bridge/__init__.py"
+  },
+  {
+    "path": "packages/experimental/execution-bridge/execution_bridge/src/atlas_engine_execution_bridge/binding.py",
+    "sha256": "c893f61f3c414ed072278d75c7d5b0f9195ddecb5304ab0b21bcfdde202697ea",
+    "archive": "ATLAS_ENGINE_WP02_SW1_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "844a54cc9332df61ebcd28f48d66adb074d49af263b46ef3e7f4709dd885f36a",
+    "member": "execution_bridge/src/atlas_engine_execution_bridge/binding.py"
+  },
+  {
+    "path": "packages/experimental/execution-bridge/execution_bridge/src/atlas_engine_execution_bridge/boundary.py",
+    "sha256": "8dec8336651956b6f91b2e666c065eada069c99a8e2cbe5f57b04463ab249a37",
+    "archive": "ATLAS_ENGINE_WP02_SW1_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "844a54cc9332df61ebcd28f48d66adb074d49af263b46ef3e7f4709dd885f36a",
+    "member": "execution_bridge/src/atlas_engine_execution_bridge/boundary.py"
+  },
+  {
+    "path": "packages/experimental/execution-bridge/tests/test_wp02.py",
+    "sha256": "8d17d84dd95a840bd4ac2958d029c2b4329beb82ec12a0eda418bb9e774786a1",
+    "archive": "ATLAS_ENGINE_WP02_SW1_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "844a54cc9332df61ebcd28f48d66adb074d49af263b46ef3e7f4709dd885f36a",
+    "member": "tests/test_wp02.py"
+  },
+  {
+    "path": "packages/experimental/offline-review/src/atlas_engine_review_offline/__init__.py",
+    "sha256": "bdd023dd0b786b84e8405d801f92bbe922daa80a5fb0123e0b5bae0f8351c0c8",
+    "archive": "ATLAS_ENGINE_WP03_SW2_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "d86694e3b4c17d251f828d8555d006592d1455e435c1cb3781f850a2982c034b",
+    "member": "src/atlas_engine_review_offline/__init__.py"
+  },
+  {
+    "path": "packages/experimental/offline-review/src/atlas_engine_review_offline/cli.py",
+    "sha256": "c4c3490da04357ac3f510575986483275ce1332c5abd95693eb5facbbdc9dce3",
+    "archive": "ATLAS_ENGINE_WP03_SW2_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "d86694e3b4c17d251f828d8555d006592d1455e435c1cb3781f850a2982c034b",
+    "member": "src/atlas_engine_review_offline/cli.py"
+  },
+  {
+    "path": "packages/experimental/offline-review/src/atlas_engine_review_offline/diagnostic.py",
+    "sha256": "7b9569b27f01f2de09a54d514c2006e50fe4b306ae2cc4676607139669e030d7",
+    "archive": "ATLAS_ENGINE_WP03_SW2_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "d86694e3b4c17d251f828d8555d006592d1455e435c1cb3781f850a2982c034b",
+    "member": "src/atlas_engine_review_offline/diagnostic.py"
+  },
+  {
+    "path": "packages/experimental/offline-review/src/atlas_engine_review_offline/review.py",
+    "sha256": "584b308ad1854ffe9445c79f4488b346323e228e1eb2074254987af6210eb000",
+    "archive": "ATLAS_ENGINE_WP03_SW2_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "d86694e3b4c17d251f828d8555d006592d1455e435c1cb3781f850a2982c034b",
+    "member": "src/atlas_engine_review_offline/review.py"
+  },
+  {
+    "path": "packages/experimental/offline-review/tests/test_review.py",
+    "sha256": "f6b061fb28a9e634f890be4cfa07b27b46911ea04ede167c387892c13a5d9daf",
+    "archive": "ATLAS_ENGINE_WP03_SW2_0.1.0_Source_Candidate.zip",
+    "archive_sha256": "d86694e3b4c17d251f828d8555d006592d1455e435c1cb3781f850a2982c034b",
+    "member": "tests/test_review.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/docs/OFFLINE_CONTRACT.md",
+    "sha256": "db318355f65f822db49891bfb2f241714fb6053045f818fbbc38570dfbbbf8f8",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "docs/OFFLINE_CONTRACT.md"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/docs/schema/P05B2_records_v1.schema.json",
+    "sha256": "cd3c84ac2ffefda492b265cf3508354c4b6e9a69271bb9a275f20c1b253b76a8",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "docs/schema/P05B2_records_v1.schema.json"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/docs/schema/record_types.json",
+    "sha256": "d03a507e324d3c0ccc1bf171c36cd2babbe9d1bee1787a1b07ac08077976462e",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "docs/schema/record_types.json"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/src/atlas_engine_runtime_offline/__init__.py",
+    "sha256": "df7efa475eccfb211b755207d9d1d9cf93e6df008fa845647c7877e3fb2ae23e",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "src/atlas_engine_runtime_offline/__init__.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/src/atlas_engine_runtime_offline/lifecycle.py",
+    "sha256": "d46c9cdd48d634c4d624bdecbaf816cd152f827388a478a858641b92a95bc5ae",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "src/atlas_engine_runtime_offline/lifecycle.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/src/atlas_engine_runtime_offline/parent_schema.json",
+    "sha256": "cd3c84ac2ffefda492b265cf3508354c4b6e9a69271bb9a275f20c1b253b76a8",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "src/atlas_engine_runtime_offline/parent_schema.json"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/src/atlas_engine_runtime_offline/records.py",
+    "sha256": "ccd6457f52fa5145470b2de0c431f8346d2234faf9fded817ddf55446796981c",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "src/atlas_engine_runtime_offline/records.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/src/atlas_engine_runtime_offline/semantic.py",
+    "sha256": "f0bf9dbdc6f03918d89272fadadbe98f76195ddac1285f13ba2362f141fc3ef8",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "src/atlas_engine_runtime_offline/semantic.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/tests/test_hardening.py",
+    "sha256": "66511c464b93ae8cdda85ce2ba1569c2f6cacae1f538e52e3372c4449c6b347e",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "tests/test_hardening.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/tests/test_lifecycle.py",
+    "sha256": "f6a57b17a7a8a2458cae61bfd6e6ec3ea88c79d786533c4c8e2ee93f056fddb1",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "tests/test_lifecycle.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/tests/test_offline.py",
+    "sha256": "46bec25e71dc4dff528861356ab5a96bd52b07dfc9ab7729d38d81e619987d8f",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "tests/test_offline.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/tests/test_records.py",
+    "sha256": "17f62cdbee1f7c68d6f522419db325516058e6f5ddcbe1446053b15843f6a9e7",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "tests/test_records.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/tests/test_runner_bridge.py",
+    "sha256": "d177bcff35d09a5515167dc31a54f9b4bcb1feb1479ed26947a48493759381af",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "tests/test_runner_bridge.py"
+  },
+  {
+    "path": "packages/experimental/offline-runtime/tests/test_semantic.py",
+    "sha256": "9d53f668635df87e620075aa4eac4392f93c5727209d60572171fd5936841607",
+    "archive": "ATLAS_ENGINE_P05B2A_Offline_Foundation_0.1.3_Qualification_Candidate.zip",
+    "archive_sha256": "02cea4eb6e861b475d87629eb17ffb2268855f1e4598b4c6863286a75851a280",
+    "member": "tests/test_semantic.py"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/docs/B3_fixture_contract_v1.schema.json",
+    "sha256": "fc97141df1f4706e4a7b085f9ef96680332577da51912507a3f92182e409c26e",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "docs/B3_fixture_contract_v1.schema.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/docs/CONTRACT.md",
+    "sha256": "a0bf5031617213569e3894ac6a45f92afd730b790e33abc39abe3560ae863a3c",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "docs/CONTRACT.md"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/confirmed_fixture_violation.fixture.json",
+    "sha256": "2c7753dfb3e94ec3308404682a293225749f3ecec7b11cbc1bc56fc211e0cec0",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/confirmed_fixture_violation.fixture.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/confirmed_fixture_violation.report.json",
+    "sha256": "33bd2433b4b39db17dedf229ff243eacadb3ca81fac3e85a36ce87e459a44acb",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/confirmed_fixture_violation.report.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/contradictory_fixture.fixture.json",
+    "sha256": "16230a0b98fcaf99f476b860ecd159c7ee0b5116224a250227a8ded58a81eb7f",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/contradictory_fixture.fixture.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/contradictory_fixture.report.json",
+    "sha256": "497fa5a7d98449d66dc1f8288540dec64dfd9884b5d9286a387ee4a1040e81b7",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/contradictory_fixture.report.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/index.json",
+    "sha256": "523d38cc038dc9f9f7e479f5a407e6e06fe082ee48e1255d5085e0c7673fe60a",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/index.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/protected_fixture.fixture.json",
+    "sha256": "246b9d3e51ec27a92d710e7472491e634deb754838c94deca913a28185edd0a6",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/protected_fixture.fixture.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/protected_fixture.report.json",
+    "sha256": "05a6457e1975008ac5f710ace09a21291cd4c2cf7ec602ac8eeb4dda52ba8c05",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/protected_fixture.report.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/violation_with_quarantine.fixture.json",
+    "sha256": "6b9b09e7f3fc26c6a41d8e974a021a0f98f346e26374a188b1e834a6aadee52e",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/violation_with_quarantine.fixture.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/examples/violation_with_quarantine.report.json",
+    "sha256": "ceca9db1711e7b41f37124b4d05714eaf54fcc86ed5ee996104ed7cf48996b1d",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "examples/violation_with_quarantine.report.json"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/src/atlas_engine_evidence_offline/__init__.py",
+    "sha256": "cb551aeb52133567024f0c8d15eab997d4f7d2075bc9932511dcba19a44e1f41",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "src/atlas_engine_evidence_offline/__init__.py"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/tests/fixture_builder.py",
+    "sha256": "190662c92cf6444a35f5258932934643446bab19b4d2c3c7cdb7723c5d507f14",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "tests/fixture_builder.py"
+  },
+  {
+    "path": "packages/experimental/offline-evidence/tests/test_b3.py",
+    "sha256": "8c7f82c6ce23eed6b2380470e9adb7dd124a23ea625db7d19019fb79d52faaaa",
+    "archive": "ATLAS_ENGINE_P05B3_Offline_Evidence_Reporting_0.1.0_Candidate.zip",
+    "archive_sha256": "27910b49ded2ea9c9c1a5c26a34dc6cd88e473f7979f1d2a449204daebf69d4a",
+    "member": "tests/test_b3.py"
+  },
+  {
+    "path": "packages/experimental/offline-sdk/src/atlas_engine_local/__init__.py",
+    "sha256": "e0c146a1acc4a08caf020785ef0bebfb0470c510f34c10910d789322893ff9e2",
+    "archive": "ATLAS_ENGINE_WP06_L1_0.1.0_HF01_Local_Developer_SDK_Candidate.zip",
+    "archive_sha256": "31155c4e583c1fe07de1e22341f58e181d96a4f13a571b528cfc6aff3ec9e049",
+    "member": "src/atlas_engine_local/__init__.py"
+  },
+  {
+    "path": "packages/experimental/offline-sdk/src/atlas_engine_local/catalog.py",
+    "sha256": "ac90add8c73c622b7d4c2d2ad584e68780a22448f9fe39fc30c3acc7e907449f",
+    "archive": "ATLAS_ENGINE_WP06_L1_0.1.0_HF01_Local_Developer_SDK_Candidate.zip",
+    "archive_sha256": "31155c4e583c1fe07de1e22341f58e181d96a4f13a571b528cfc6aff3ec9e049",
+    "member": "src/atlas_engine_local/catalog.py"
+  },
+  {
+    "path": "packages/experimental/offline-sdk/src/atlas_engine_local/cli.py",
+    "sha256": "c005d40d293091320465e51a66128c01438d338167315cae3b254010e0073845",
+    "archive": "ATLAS_ENGINE_WP06_L1_0.1.0_HF01_Local_Developer_SDK_Candidate.zip",
+    "archive_sha256": "31155c4e583c1fe07de1e22341f58e181d96a4f13a571b528cfc6aff3ec9e049",
+    "member": "src/atlas_engine_local/cli.py"
+  },
+  {
+    "path": "packages/experimental/offline-sdk/src/atlas_engine_local/demo.py",
+    "sha256": "f8e157701115cce58909dbac3a01ec3e875d53afe0a545ab198b1c5e3be8a7a5",
+    "archive": "ATLAS_ENGINE_WP06_L1_0.1.0_HF01_Local_Developer_SDK_Candidate.zip",
+    "archive_sha256": "31155c4e583c1fe07de1e22341f58e181d96a4f13a571b528cfc6aff3ec9e049",
+    "member": "src/atlas_engine_local/demo.py"
+  },
+  {
+    "path": "packages/experimental/offline-sdk/src/atlas_engine_local/store.py",
+    "sha256": "d8e4bf53803ac0532665033ba0f01251b0d00f578155b50b348bbdced6f7b208",
+    "archive": "ATLAS_ENGINE_WP06_L1_0.1.0_HF01_Local_Developer_SDK_Candidate.zip",
+    "archive_sha256": "31155c4e583c1fe07de1e22341f58e181d96a4f13a571b528cfc6aff3ec9e049",
+    "member": "src/atlas_engine_local/store.py"
+  },
+  {
+    "path": "packages/experimental/offline-sdk/tests/test_local.py",
+    "sha256": "a6bbdd7b825fdb658e689d83b0d123db7bbea3ddb131ab825b5493be756fee63",
+    "archive": "ATLAS_ENGINE_WP06_L1_0.1.0_HF01_Local_Developer_SDK_Candidate.zip",
+    "archive_sha256": "31155c4e583c1fe07de1e22341f58e181d96a4f13a571b528cfc6aff3ec9e049",
+    "member": "tests/test_local.py"
+  },
+  {
+    "path": "packages/experimental/offline-sync/docs/CONTRACT.md",
+    "sha256": "64063fb8cd225421455d47e438eec90bc69bc4af523f8086913e8babd63b639d",
+    "archive": "ATLAS_ENGINE_WP06_L2_0.1.0_Offline_Sync_Candidate.zip",
+    "archive_sha256": "9d50fa66e695af88e29a875191e3f2cab637b3986f0fc248957ba521cf2c2e33",
+    "member": "docs/CONTRACT.md"
+  },
+  {
+    "path": "packages/experimental/offline-sync/src/atlas_engine_sync/__init__.py",
+    "sha256": "6a984b8e05365239be7fe894bd955236f6501a9364953f7d0d3fb324eb7b97f0",
+    "archive": "ATLAS_ENGINE_WP06_L2_0.1.0_Offline_Sync_Candidate.zip",
+    "archive_sha256": "9d50fa66e695af88e29a875191e3f2cab637b3986f0fc248957ba521cf2c2e33",
+    "member": "src/atlas_engine_sync/__init__.py"
+  },
+  {
+    "path": "packages/experimental/offline-sync/src/atlas_engine_sync/contracts.py",
+    "sha256": "0c91c837e0f90fa2688bc1dd9091a7976702b5beb72da545d384b31895f2b4e1",
+    "archive": "ATLAS_ENGINE_WP06_L2_0.1.0_Offline_Sync_Candidate.zip",
+    "archive_sha256": "9d50fa66e695af88e29a875191e3f2cab637b3986f0fc248957ba521cf2c2e33",
+    "member": "src/atlas_engine_sync/contracts.py"
+  },
+  {
+    "path": "packages/experimental/offline-sync/src/atlas_engine_sync/demo.py",
+    "sha256": "f7ee5a07b4093ed142152d34d241ae1e17f5bfec46371afd28d373afdb3d3191",
+    "archive": "ATLAS_ENGINE_WP06_L2_0.1.0_Offline_Sync_Candidate.zip",
+    "archive_sha256": "9d50fa66e695af88e29a875191e3f2cab637b3986f0fc248957ba521cf2c2e33",
+    "member": "src/atlas_engine_sync/demo.py"
+  },
+  {
+    "path": "packages/experimental/offline-sync/src/atlas_engine_sync/ledger.py",
+    "sha256": "0b7496644f844d1025be373f867a8c5266f77116b2c9174939eabec9397a2c71",
+    "archive": "ATLAS_ENGINE_WP06_L2_0.1.0_Offline_Sync_Candidate.zip",
+    "archive_sha256": "9d50fa66e695af88e29a875191e3f2cab637b3986f0fc248957ba521cf2c2e33",
+    "member": "src/atlas_engine_sync/ledger.py"
+  },
+  {
+    "path": "packages/experimental/offline-sync/tests/test_sync.py",
+    "sha256": "3bf77e99c4a77b63f453e3c95116e2afe7c714ad62121a8cf87d0d9690cf0c43",
+    "archive": "ATLAS_ENGINE_WP06_L2_0.1.0_Offline_Sync_Candidate.zip",
+    "archive_sha256": "9d50fa66e695af88e29a875191e3f2cab637b3986f0fc248957ba521cf2c2e33",
+    "member": "tests/test_sync.py"
+  }
+]

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "supervoid-engine-ske"
+version = "0.1.0"
+requires-python = ">=3.10"
+description = "ATLAS ENGINE deterministic fixture-only security knowledge contracts"
+dependencies = []
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.setuptools.package-data]
+supervoid_engine_ske = ["data/*.json", "data/*.md"]

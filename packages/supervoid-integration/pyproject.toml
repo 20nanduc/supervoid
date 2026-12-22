@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "supervoid-engine-integration"
+version = "0.1.1"
+requires-python = ">=3.12"
+description = "ATLAS ENGINE P05A local experimental planning and readiness"
+dependencies = ["supervoid-engine==1.0.0", "supervoid-engine-ske==0.1.0", "supervoid-engine-adv-001==0.1.0"]
+[project.scripts]
+supervoid-engine-plan = "supervoid_engine_integration.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]

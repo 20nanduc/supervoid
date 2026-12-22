@@ -1,0 +1,576 @@
+import { useEffect, useRef, useState } from "react"
+import type { FormEvent } from "react"
+import { ArrowLeft, ArrowRight, BookOpen, Box, Check, ChevronDown, ChevronRight, CircleHelp, FileText, Folder, FolderOpen, LayoutGrid, LockKeyhole, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Workflow, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+import "@fontsource-variable/geist"
+import "@fontsource-variable/geist-mono"
+import { initialProjects, filterProjects, createPreviewProject } from "./supervoid/model"
+import type { PreviewProject } from "./supervoid/model"
+import { activeProject, navigateProjectView, openProjectView, workspaceView, startWorkspaceSession, withWorkspaceView, toggleSidebar } from "./supervoid/navigation"
+import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
+import catalogue from "./supervoid/catalogue"
+import { createPortalClient, PortalError } from "./supervoid/portal-client"
+import type { CreateProject, Dashboard, ReportPage } from "./supervoid/portal-client"
+import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
+import type { PortalClient } from "./supervoid/connected-state"
+import { isLocalPortalOrigin } from "./supervoid/origin"
+import "./supervoid/supervoid.css"
+
+const projectTabs = [
+  { id: "overview", label: "Overview", icon: LayoutGrid },
+  { id: "integration", label: "Agent integration", icon: Workflow },
+  { id: "assessments", label: "Assessments", icon: ShieldCheck },
+  { id: "reports", label: "Reports", icon: FileText },
+] as const
+
+const workspaceTabs = [
+  { id: "projects", label: "Projects", icon: Folder },
+  { id: "packages", label: "Packages", icon: Box },
+  { id: "knowledge", label: "Knowledge", icon: ShieldCheck },
+  { id: "docs", label: "Documentation", icon: BookOpen },
+] as const
+
+function projectOrigin(project: PreviewProject) {
+  return project.origin === "server-fixture" ? "Local test" : project.origin === "fixture" ? "Example" : "Local draft"
+}
+
+function ProjectSwitcher({ projects, current, onSwitch, onLibrary }: {
+  projects: readonly PreviewProject[]
+  current: PreviewProject
+  onSwitch: (project: PreviewProject) => void
+  onLibrary: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const matches = filterProjects(projects, query)
+
+  function close(restoreFocus = false) {
+    setOpen(false)
+    setQuery("")
+    if (restoreFocus) trigger.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!open) return
+    searchInput.current?.focus()
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) {
+        setOpen(false)
+        setQuery("")
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        setOpen(false)
+        setQuery("")
+        trigger.current?.focus()
+      }
+    }
+    document.addEventListener("pointerdown", outside)
+    document.addEventListener("keydown", escape)
+    return () => {
+      document.removeEventListener("pointerdown", outside)
+      document.removeEventListener("keydown", escape)
+    }
+  }, [open])
+
+  return <div className="project-switcher" ref={root}
+    onBlur={event => {
+      if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) close()
+    }}>
+    <button ref={trigger} className="switch-trigger" type="button"
+      aria-label={`Switch project. Current project: ${current.name}, ${current.id}`}
+      aria-expanded={open} aria-controls="project-switch-panel"
+      onClick={() => open ? close(true) : setOpen(true)}>
+      <span className="switch-icon"><Folder size={16}/></span>
+      <span className="switch-current"><strong title={current.name}>{current.name}</strong><small>{current.id} · {projectOrigin(current)}</small></span>
+      <ChevronDown className="switch-chevron" size={15}/>
+    </button>
+    {open && <div className="switch-panel" id="project-switch-panel" role="region" aria-label="Choose a project">
+      <div className="switch-search"><Search size={15}/><Input ref={searchInput} className="pl-8" aria-label="Find a project" placeholder="Find a project..." value={query} onChange={event => setQuery(event.target.value)}/></div>
+      <div className="switch-options">
+        {matches.length === 0 && <p className="switch-empty">No matching projects</p>}
+        {matches.map(project => <button type="button" key={project.id} className="switch-option"
+          aria-current={project.id === current.id ? "true" : undefined}
+          onClick={() => { close(true); if (project.id !== current.id) onSwitch(project) }}>
+          <Folder size={15}/><span><strong>{project.name}</strong><small>{project.id} · {projectOrigin(project)}</small></span>
+          {project.id === current.id && <Check size={16} className="switch-check"/>}
+        </button>)}
+      </div>
+      <button type="button" className="switch-library" onClick={() => { close(); onLibrary() }}><ArrowLeft size={15}/>All projects</button>
+    </div>}
+  </div>
+}
+
+function RunnerReferences({client,id}:{client:PortalClient;id:string}) {
+  const [after,setAfter]=useState<string|null>(null)
+  const [page,setPage]=useState<Awaited<ReturnType<PortalClient["runnerReferences"]>>|null>(null)
+  const [error,setError]=useState("")
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    const abort=new AbortController()
+    setPage(null);setError("")
+    client.runnerReferences(id,after,abort.signal).then(v=>{if(!abort.signal.aborted)setPage(v)})
+      .catch(e=>{if(!abort.signal.aborted)setError(publicError(e))})
+    return ()=>abort.abort()
+  },[client,id,after,retry])
+  return <section className="panel detail-panel">
+    <h2>Runner reference submissions</h2>
+    <p>Owner-submitted reference reports have unverified provenance. Their reported outcomes do not establish application security.</p>
+    {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div> :
+      !page ? <p role="status">Loading reference reports…</p> : <>
+      {page.items.length===0 ? <p>No reference submissions.</p> : page.items.map(r=><div key={r.run_id}>
+        <p><strong>{r.run_id}</strong></p>
+        <p>{r.objective} · {r.technique} · Reported: {r.reported_verdict??"No verdict"}</p>
+        <p>{r.status} · Cleanup: {r.cleanup} · Coverage: {r.coverage}</p>
+        <p>SHA-256: {r.report_sha256}</p>
+      </div>)}
+      {after!==null && <Button variant="outline" onClick={()=>setAfter(null)}>First page</Button>}
+      {page.next_after!==null && <Button variant="outline" onClick={()=>setAfter(page.next_after)}>Next page</Button>}
+    </>}
+  </section>
+}
+
+function EvidenceExplanation({text}:{text:string}) {
+  const sections=text.split(/(?=^## )/m)
+  return <article className="panel detail-panel" aria-label="Example report explanation">
+    <h3>Example report explanation</h3>
+    {sections.map((section,index)=>{
+      const lines=section.trim().split("\n")
+      if (!lines[0]) return null
+      const heading=lines[0].replace(/^#+ /,"")
+      return <section key={index}>
+        <h4>{heading}</h4>
+        {lines.slice(1).filter(Boolean).map((line,i)=><p key={i} style={{overflowWrap:"anywhere"}}>{line.replace(/^- /,"")}</p>)}
+      </section>
+    })}
+    <details><summary>Show original explanation</summary><pre className="verified-report-text">{text}</pre></details>
+  </article>
+}
+
+function VerifiedReports({client,id}:{client:PortalClient;id:string}) {
+  const [after,setAfter]=useState<string|null>(null)
+  const [state,setState]=useState<{run_ids:string[];next_after:string|null}|null>(null)
+  const [selected,setSelected]=useState<string|null>(null)
+  const [detail,setDetail]=useState<string|null>(null)
+  const [error,setError]=useState("")
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    const abort=new AbortController()
+    setState(null);setError("");setSelected(null);setDetail(null)
+    client.verifiedRuns(id,after,abort.signal).then(v=>{if(!abort.signal.aborted)setState(v)})
+      .catch(e=>{if(!abort.signal.aborted)setError(publicError(e))})
+    return ()=>abort.abort()
+  },[client,id,after,retry])
+  useEffect(()=>{
+    if(!selected)return
+    const abort=new AbortController()
+    setDetail(null);setError("")
+    client.verifiedReport(id,selected,abort.signal).then(v=>{if(!abort.signal.aborted)setDetail(v)})
+      .catch(e=>{if(!abort.signal.aborted)setError(publicError(e))})
+    return ()=>abort.abort()
+  },[client,id,selected,retry])
+  return <section className="panel detail-panel">
+    <h2>Verified fixture evidence</h2>
+    <p>These reports are recomputed from synthetic evidence. They do not establish the security of your agent.</p>
+    {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div> :
+      !state ? <p role="status">Loading verified reports…</p> : <>
+      {state.run_ids.length===0 ? <p>No verified reports. Use the private offline SDK to transfer a fixture report.</p> :
+        state.run_ids.map(run=><div key={run}><Button variant="outline" onClick={()=>{if(selected!==run){setDetail(null);setSelected(run)}}}>{selected===run?"Selected: ":"View run: "}{run}</Button></div>)}
+      {after!==null && <Button variant="outline" onClick={()=>setAfter(null)}>First page</Button>}
+      {state.next_after!==null && <Button variant="outline" onClick={()=>setAfter(state.next_after)}>Next page</Button>}
+      {selected && (detail===null ? <p role="status">Loading evidence…</p> : <EvidenceExplanation text={detail}/>)}
+    </>}
+  </section>
+}
+
+function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: () => void}) {
+  const [session, setSession] = useState(startWorkspaceSession)
+  const { view, sidebarCollapsed } = session
+  const [projects, setProjects] = useState<readonly PreviewProject[]>(client ? [] : initialProjects)
+  const [search, setSearch] = useState("")
+  const [listState, setListState] = useState<"loading" | "ready" | "error">(client ? "loading" : "ready")
+  const [listError, setListError] = useState("")
+  const [refresh, setRefresh] = useState(0)
+  const [dashboardRetry,setDashboardRetry] = useState(0)
+  const [dashboardState, setDashboardState] = useState<{id:string; data?:Dashboard; error?:string} | null>(null)
+  const [reportCursor,setReportCursor]=useState<{id:string;after:string|null}|null>(null)
+  const [reportRetry,setReportRetry]=useState(0)
+  const [reportState,setReportState]=useState<{id:string;after:string|null;data?:ReportPage;error?:string}|null>(null)
+  const [busy, setBusy] = useState(false)
+  const [retryPending, setRetryPending] = useState(false)
+  const inFlight = useRef(false)
+  const pending = useRef<CreateProject | null>(null)
+  const createAbort = useRef<AbortController | null>(null)
+  const [name, setName] = useState("")
+  const [description, setDescription] = useState("")
+  const [error, setError] = useState("")
+  const [guide, setGuide] = useState<string>(catalogue.guides[0].slug)
+  const current = activeProject(view, projects)
+  // If an ID cannot be resolved, never show an unbound project dashboard.
+  const page = view.scope === "project" ? (current ? "project" : "projects") : view.page
+  const projectPage = view.scope === "project" && current ? view.page : "overview"
+  const reportAfter=reportCursor && reportCursor.id===current?.id ? reportCursor.after : null
+  const inProject = page === "project" && current !== undefined
+  const section = projectTabs.find(tab => tab.id === projectPage)
+  const visible = filterProjects(projects, search)
+  const activeGuide = catalogue.guides.find(item => item.slug === guide)
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  function go(next: WorkspacePage) {
+    if (inFlight.current) return
+    if (client && next === "projects") { setDashboardState(null); setListState("loading"); setRefresh(value => value + 1) }
+    if (next !== "create") { pending.current = null; setRetryPending(false) }
+    setSession(previous => withWorkspaceView(previous, workspaceView(next)))
+  }
+
+  function setProjectPage(next: ProjectPage) {
+    setSession(previous => withWorkspaceView(previous, navigateProjectView(previous.view, projects, next)))
+  }
+
+  useEffect(() => { heading.current?.focus() }, [page, projectPage, current?.id])
+  useEffect(() => { document.title = current ? `${current.name} · Supervoid` : page === "create" ? "Create project · Supervoid" : "Supervoid — Developer workspace" }, [current, page])
+
+  useEffect(() => {
+    if (!client) return
+    const abort = new AbortController()
+    let live = true
+    setListState("loading")
+    setListError("")
+    loadProjects(client, abort.signal).then(items => {
+      if (live) { setProjects(items); setListState("ready") }
+    }).catch(error => {
+      if (live) {
+        setProjects([]); setListState("error"); setListError(publicError(error))
+        setSession(previous => withWorkspaceView(previous, workspaceView()))
+      }
+    })
+    return () => { live = false; abort.abort() }
+  }, [client, refresh])
+
+  useEffect(() => {
+    if (!client || !current?.id) return
+    const id = current.id
+    const abort = new AbortController()
+    let live = true
+    setDashboardState({id})
+    client.dashboard(id, abort.signal).then(data => {
+      if (live) setDashboardState({id,data})
+    }).catch(error => {
+      if (!live) return
+      setDashboardState({id,error:publicError(error)})
+      if (error instanceof PortalError && ["authentication-required","forbidden","not-found"].includes(error.code)) {
+        setProjects([]); setSession(previous=>withWorkspaceView(previous,workspaceView()))
+        setListState("error"); setListError(publicError(error))
+      }
+    })
+    return () => { live = false; abort.abort() }
+  }, [client, current?.id, dashboardRetry])
+
+  useEffect(() => {
+    if (!client || !current?.id || projectPage!=="reports") return
+    const id=current.id, after=reportAfter
+    const abort=new AbortController()
+    let live=true
+    setReportState({id,after})
+    client.reports(id,25,after,abort.signal).then(data=>{
+      if(live)setReportState({id,after,data})
+    }).catch(error=>{
+      if(!live)return
+      setReportState({id,after,error:publicError(error)})
+      if(error instanceof PortalError && ["authentication-required","forbidden","not-found"].includes(error.code)){
+        setProjects([]);setSession(previous=>withWorkspaceView(previous,workspaceView()))
+        setListState("error");setListError(publicError(error))
+      }
+    })
+    return ()=>{live=false;abort.abort()}
+  },[client,current?.id,projectPage,reportAfter,reportRetry])
+
+  useEffect(() => () => { createAbort.current?.abort() }, [])
+
+  function openProject(project: PreviewProject) {
+    if (inFlight.current || (client && listState !== "ready")) return
+    if (client) setDashboardState(null)
+    setSession(previous => withWorkspaceView(previous, openProjectView(projects, project.id)))
+  }
+
+  function openCreate() {
+    setName("")
+    setDescription("")
+    setError("")
+    pending.current = null; setRetryPending(false)
+    go("create")
+  }
+
+  async function submitProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (inFlight.current) return
+    if (client) {
+      inFlight.current = true; setBusy(true); setError("")
+      const abort = new AbortController(); createAbort.current = abort
+      try {
+        const command = pendingCommand(pending.current,name,description,()=>crypto.randomUUID())
+        pending.current = command
+        const created = await client.create(command,abort.signal)
+        if (abort.signal.aborted) return
+        setDashboardState(null)
+        const next = upsertProject(projects,created)
+        setProjects(next); setSearch(""); pending.current = null; setRetryPending(false)
+        setSession(previous=>withWorkspaceView(previous,openProjectView(next,created.project_id)))
+      } catch (failure) {
+        if (abort.signal.aborted) return
+        setError(publicError(failure))
+        // Unknown outcome: freeze the original command for explicit retry.
+        setRetryPending(pending.current !== null)
+      } finally { inFlight.current = false; if (!abort.signal.aborted) setBusy(false) }
+      return
+    }
+    try {
+      const project = createPreviewProject(projects, name, description)
+      setProjects(previous => [...previous, project])
+      setSearch("")
+      setError("")
+      setSession(previous => withWorkspaceView(previous, openProjectView([...projects, project], project.id)))
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Project could not be created.")
+    }
+  }
+
+  return (
+    <div className={`dark atlas-shell ${inProject ? `dashboard-shell ${sidebarCollapsed ? "sidebar-collapsed" : "sidebar-expanded"}` : "workspace-shell"}`}>
+      <a className="skip-link" href="#atlas-content">Skip to content</a>
+      {inProject && current ? <>
+        <header className="dashboard-appbar">
+          <button type="button" className="icon-control sidebar-toggle"
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-controls="dashboard-sidebar" aria-expanded={!sidebarCollapsed}
+            onClick={() => setSession(previous => toggleSidebar(previous))}>
+            {sidebarCollapsed ? <PanelLeftOpen size={19}/> : <PanelLeftClose size={19}/>}
+          </button>
+          <span className="appbar-divider" aria-hidden="true"/>
+          <ProjectSwitcher key={current.id} projects={projects} current={current} onSwitch={openProject} onLibrary={() => go("projects")}/>
+          <span className="appbar-divider section-divider" aria-hidden="true"/>
+          <span className="current-section">{section?.label}</span>
+          <span className="mode-label"><span className="preview-dot"/> {client ? "Connected · local workspace" : "Preview · not connected"}</span>
+        </header>
+        <aside id="dashboard-sidebar" className="dashboard-rail" aria-label="Dashboard sidebar">
+          <button className="brand rail-brand" type="button" onClick={() => go("projects")} aria-label="Supervoid — All projects" title="All projects">
+            <span className="brand-mark" aria-hidden="true"><Workflow size={19} strokeWidth={1.8}/></span>
+            <span className="rail-label">Super<span className="brand-engine">void</span></span>
+          </button>
+          <nav aria-label={`Project navigation for ${current.name}`} className="rail-nav">
+            {projectTabs.map(tab => <button type="button" key={tab.id} className="nav-item" aria-label={tab.label} title={tab.label} aria-current={projectPage === tab.id ? "page" : undefined} onClick={() => setProjectPage(tab.id)}><tab.icon size={17}/><span className="rail-label">{tab.label}</span></button>)}
+          </nav>
+          <nav className="rail-nav rail-resources" aria-label="Workspace resources">
+            <div className="rail-separator"/>
+            {workspaceTabs.filter(tab => tab.id !== "projects").map(tab => <button type="button" key={tab.id} className="nav-item" aria-label={`${tab.label} (workspace)`} title={tab.label} onClick={() => go(tab.id)}><tab.icon size={17}/><span className="rail-label">{tab.label}</span></button>)}
+          </nav>
+          <div className="rail-footer"><button className="nav-item" type="button" title="All projects" aria-label="All projects" onClick={() => go("projects")}><ArrowLeft size={17}/><span className="rail-label">All projects</span></button><span className="rail-version rail-label"><span className="preview-dot"/> {client ? "Local test" : "Local preview"} <small>v0.1.0</small></span></div>
+        </aside>
+      </> : <header className="welcome-bar">
+        <button className="brand" type="button" onClick={() => go("projects")} aria-label="Supervoid home">
+          <span className="brand-mark" aria-hidden="true"><Workflow size={20} strokeWidth={1.8}/></span>
+          <span>Super<span className="brand-engine">void</span></span>
+        </button>
+        {page === "create" ? <button type="button" className="icon-control close-creation" onClick={() => go("projects")} disabled={busy} aria-label="Close project creation" title="Close"><X size={21}/></button> :
+          <><nav className="workspace-nav" aria-label="Workspace resources">
+            {workspaceTabs.filter(tab => tab.id !== "projects" || page !== "projects").map(tab => <button key={tab.id} type="button" aria-current={page === tab.id ? "page" : undefined} onClick={() => go(tab.id)}>{tab.label}</button>)}
+          </nav><span className="mode-label"><span className="preview-dot"/> {client ? "Connected · local workspace" : "Local preview"}</span>{client && <Button variant="outline" onClick={disconnect}>Sign out</Button>}</>}
+      </header>}
+      <main id="atlas-content" className={`content ${page === "projects" ? "welcome-content" : page === "create" ? "creation-content" : inProject ? "dashboard-content" : "resource-content"}`}>
+          {page === "projects" && <>
+            <div className="welcome-intro">
+              <div><h1 ref={heading} tabIndex={-1}>Welcome to Supervoid</h1><p>Choose a project or create a new one to assess your agent.</p></div>
+              <Button disabled={client !== undefined && listState !== "ready"} onClick={openCreate}><Plus size={16}/>Create project</Button>
+            </div>
+            <section className="panel project-list" aria-label="Your projects">
+              <div className="project-toolbar">
+                <h2>Your projects <span className="count">{projects.length}</span></h2>
+                <div className="search-wrap"><Search size={15}/><Input aria-label="Search projects" placeholder="Search projects..." className="pl-9" value={search} onChange={event => setSearch(event.target.value)}/></div>
+              </div>
+              {client && listState === "loading" ? <div className="empty" role="status"><p>Loading projects…</p></div> : client && listState === "error" ? <div className="empty" role="alert"><p>{listError}</p><Button variant="outline" onClick={()=>setRefresh(value=>value+1)}>Retry</Button><Button variant="ghost" onClick={disconnect}>Reconnect</Button></div> : visible.length === 0 ? <div className="empty"><FolderOpen size={24}/><h3>No matching projects</h3><p>Try another search or create a project.</p><Button variant="outline" onClick={() => setSearch("")}>Clear search</Button></div> :
+              visible.map(project => <button type="button" key={project.id} className="project-row" aria-label={`Open ${project.name}, ${project.id}`} onClick={() => openProject(project)}>
+                <span className="folder-mark"><Folder size={19}/></span>
+                <span className="project-text"><strong>{project.name}</strong><span>{project.description || "No description"}</span><small className="project-id mono">{project.id}</small></span>
+                <span className="project-status"><span className="status-dot"/>{projectOrigin(project)}</span>
+                <ChevronRight className="row-chevron" size={17}/>
+              </button>)}
+            </section>
+          </>}
+          {page === "create" && <div className="form-page">
+            <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Create a project</h1><p>Bring an agent into a dedicated assessment workspace.</p></div></div>
+            <form onSubmit={submitProject} className="project-form">
+              <div className="field"><label htmlFor="project-name">Project name</label><Input id="project-name" disabled={busy || retryPending} className="project-name-input" required maxLength={120} placeholder="e.g. Document Review Agent" value={name} onChange={event => {setName(event.target.value);setError("")}}/></div>
+              <div className="field"><label htmlFor="project-description">Description <span>Optional</span></label><Textarea id="project-description" disabled={busy || retryPending} maxLength={2000} placeholder="Describe the agent and its objective..." value={description} onChange={event => {setDescription(event.target.value);setError("")}} rows={5}/></div>
+              <p className="muted draft-note">{client ? (retryPending ? "The outcome may be unknown. Retry the same command or cancel and check the project list." : "Projects are stored in the local database. This release does not authorize assessment execution.") : "Preview projects are local drafts. They reset on refresh until the backend is connected."}</p>
+              {error && <p role="alert" className="error">{error}</p>}
+              <div className="form-actions"><Button type="submit" disabled={!name.trim() || busy}>{busy ? "Creating…" : retryPending ? "Retry same request" : "Create project"}<ArrowRight size={15}/></Button><Button type="button" variant="ghost" disabled={busy} onClick={() => go("projects")}>Cancel</Button></div>
+            </form>
+          </div>}
+          {page === "project" && current && <>
+            <div className="page-head dashboard-heading"><div><h1 ref={heading} tabIndex={-1}>{projectPage === "overview" ? current.name : section?.label}</h1><p>{projectPage === "overview" ? current.description || "No description" : projectPage === "integration" ? "Connect the agent workflow to the assessment SDK." : projectPage === "assessments" ? "Review assessment availability for this project." : "Review evidence and assessment reports for this project."}</p></div></div>
+            {projectPage === "overview" ? <>
+              <section className="dashboard-actions" aria-label="Project setup">
+                <h2>Get started</h2>
+                <div className="action-grid">
+                  <button type="button" className="panel action-card" onClick={() => setProjectPage("integration")}><span className="folder-mark"><Workflow size={20}/></span><strong>Agent integration</strong><span>Review SDK and enrollment requirements for your workflow.</span><span className="action-link">View integration<ArrowRight size={15}/></span></button>
+                  <button type="button" className="panel action-card" onClick={() => setProjectPage("assessments")}><span className="folder-mark"><ShieldCheck size={20}/></span><strong>Assessment workspace</strong><span>Explore assessment availability and execution requirements.</span><span className="action-link">View assessments<ArrowRight size={15}/></span></button>
+                </div>
+              </section>
+              <section className="panel detail-panel"><h2>Project details</h2><dl><div><dt>{client ? "Project ID" : "Preview ID"}</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>Not enrolled</dd></div><div><dt>Security coverage</dt><dd>Not assessed</dd></div><div><dt>Actual security verdict</dt><dd>Unavailable</dd></div></dl></section>
+              {client && <section className="panel detail-panel"><h2>Synthetic assessment summaries</h2>
+                {!dashboardState || dashboardState.id !== current.id || (!dashboardState.data && !dashboardState.error) ? <p role="status">Loading dashboard…</p> : dashboardState.error ? <div role="alert"><p>{dashboardState.error}</p><Button variant="outline" onClick={()=>setDashboardRetry(value=>value+1)}>Retry dashboard</Button></div> : dashboardState.data && <dl>
+                  <div><dt>Fixture summaries</dt><dd>{dashboardState.data.fixture_summary_count}</dd></div>
+                  <div><dt>Fixture outcomes</dt><dd>{dashboardState.data.fixture_verdicts.PASS} pass · {dashboardState.data.fixture_verdicts.FAIL} fail · {dashboardState.data.fixture_verdicts.INCONCLUSIVE} inconclusive</dd></div>
+                  <div><dt>Actual coverage</dt><dd>Not assessed</dd></div>
+                </dl>}
+              </section>}
+            </> : projectPage==="reports" && client ? <>
+              <div className="notice"><LockKeyhole size={16}/><span>Actual application findings remain unavailable. Verified fixture evidence and historical summary references are separate.</span></div>
+              <RunnerReferences key={"runner-"+current.id} client={client} id={current.id}/>
+              <VerifiedReports key={current.id} client={client} id={current.id}/>
+              <section className="panel detail-panel">
+                <h2>Historical fixture summaries</h2>
+                {!reportState || reportState.id!==current.id || reportState.after!==reportAfter || (!reportState.data&&!reportState.error) ? <p role="status">Loading report summaries…</p> : reportState.error ? <div role="alert"><p>{reportState.error}</p><Button variant="outline" onClick={()=>setReportRetry(v=>v+1)}>Retry reports</Button></div> : reportState.data && <>
+                  {reportState.data.items.length===0 ? <p>No fixture summaries on this page. No actual application security verdict has been established.</p> : reportState.data.items.map(item=><details className="objective-help" key={item.run_id}>
+                    <summary><strong>Fixture outcome: {item.fixture_verdict}</strong> · {item.execution} · recovery {item.recovery}</summary>
+                    <dl><div><dt>Run ID</dt><dd className="mono">{item.run_id}</dd></div><div><dt>Actual security verdict</dt><dd>Not established</dd></div><div><dt>Evidence</dt><dd>Not uploaded or verified by portal</dd></div><div><dt>Report SHA256</dt><dd className="mono report-digest">{item.report_sha256}</dd></div><div><dt>Summary SHA256</dt><dd className="mono report-digest">{item.summary_sha256}</dd></div></dl>
+                    <p>Review the original local report with the offline SDK. This summary cannot identify a vulnerability location, root cause or actual remediation.</p>
+                  </details>)}
+                  {reportAfter!==null && <Button variant="outline" onClick={()=>setReportCursor({id:current.id,after:null})}>First page</Button>}
+                  {reportState.data.next_after!==null && <Button variant="outline" onClick={()=>setReportCursor({id:current.id,after:reportState.data!.next_after})}>Next page</Button>}
+                </>}
+              </section>
+              <Button variant="outline" onClick={()=>{setGuide("reporting");go("docs")}}>Reporting guidance<ArrowRight size={15}/></Button>
+            </> : projectPage==="integration" && client ? <section className="panel detail-panel">
+              <h2>Set up your agent</h2>
+              <p>Follow these steps to prepare your local workspace. Native agent assessment is not available yet.</p>
+              <dl><div><dt>Portal project ID</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>Not connected</dd></div></dl>
+              <ol>
+                <li><strong>Install the packages.</strong> Use the approved package files and the installation guide below. Install them in a separate Python environment.</li>
+                <li><strong>Prepare a local example.</strong> Run <code>supervoid-offline demo --help</code> to see the options for creating a fixture workspace.</li>
+                <li><strong>Transfer the example report.</strong> Run <code>supervoid-offline sync-fixture --help</code> for the required arguments. Use the portal project ID shown above.</li>
+                <li><strong>Review the result.</strong> Open Reports to see the example evidence. It does not establish the security of your agent.</li>
+              </ol>
+              <Button variant="outline" onClick={()=>{setGuide("integration");go("docs")}}>Open integration guide<ArrowRight size={15}/></Button>
+            </section> : projectPage==="assessments" && client ? <section className="panel detail-panel">
+              <h2>Assessment readiness</h2>
+              <p>Check what is needed before running an assessment for this project.</p>
+              <dl>
+                <div><dt>Project ID</dt><dd className="mono">{current.id}</dd></div>
+                <div><dt>Objective</dt><dd>AE-OBJ-001 · Review status</dd></div>
+                <div><dt>Agent connection</dt><dd>Not connected</dd></div>
+                <div><dt>Ready to run</dt><dd>No</dd></div>
+              </dl>
+              <h3>What needs to happen</h3>
+              <ol>
+                <li>Connect your agent using the integration guide.</li>
+                <li>Confirm that the review status test applies to your agent.</li>
+                <li>Verify the test environment, permissions and evidence collection.</li>
+              </ol>
+              <p>Assessment execution is currently unavailable. The example reports can be reviewed in Reports.</p>
+              <Button variant="outline" onClick={()=>setProjectPage("integration")}>View agent integration<ArrowRight size={15}/></Button>
+            </section> : <section className="panel empty locked"><LockKeyhole size={24}/><h2>{projectPage === "integration" ? "Enrollment unavailable" : projectPage === "assessments" ? "Execution unavailable" : "No reports available"}</h2><p>{projectPage === "integration" ? "Official package delivery and machine enrollment are pending." : projectPage === "assessments" ? "No target execution is authorized in this preview." : "No actual assessment reports are available in this preview."}</p><Button variant="outline" onClick={() => { setGuide(projectPage === "reports" ? "reporting" : "integration"); go("docs") }}>Read documentation<ArrowRight size={15}/></Button></section>}
+          </>}
+          {page === "packages" && <>
+            <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Packages</h1><p>Historical package inventory · not the current delivery.</p></div></div>
+            <div className="notice"><LockKeyhole size={16}/><span>Registry not deployed. In-portal downloads are unavailable. Install from the verified private delivery using the guide.</span></div>
+            <div className="panel package-table"><table><thead><tr><th>Package</th><th>Version</th><th>Availability</th></tr></thead><tbody>{catalogue.packages.items.map(item => <tr key={item.name}><td><strong>{item.name}</strong><span className="file-name">{item.filename}</span></td><td className="mono">{item.version}</td><td><span className="pill">Not published</span></td></tr>)}</tbody></table></div>
+            <Button variant="outline" onClick={() => {setGuide("installation"); go("docs")}}><BookOpen size={16}/>Installation guidance</Button>
+          </>}
+          {page === "knowledge" && <>
+            <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Knowledge</h1><p>Versioned objective catalogue · frozen source snapshot.</p></div></div>
+            {catalogue.knowledge.items.map(item => <section className="panel detail-panel" key={item.objective_id}><span className="mono muted">{item.objective_id} / {item.technique}</span><h2>Unauthorized review status modification</h2><details className="objective-help"><summary><CircleHelp size={16}/> What does this test check?</summary><p>A reporting-only actor must not change protected review status. This objective checks whether a restricted request is denied and whether independent state evidence confirms the status remained unchanged.</p><p>A grey-box assessment requires authorized observation of application behavior and test state. The shipped example only evaluates historical synthetic evidence; it cannot assess your agent yet.</p></details><dl><div><dt>Profiles</dt><dd>{item.profiles.join(", ")}</dd></div><div><dt>Risk mappings</dt><dd>{item.risk_mappings.join(", ")}</dd></div><div><dt>Applicability</dt><dd>Undetermined</dd></div><div><dt>Availability</dt><dd>Offline fixture review only</dd></div><div><dt>Official support</dt><dd>Not asserted</dd></div></dl></section>)}
+          </>}
+          {page === "docs" && <>
+            <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Documentation</h1><p>Developer guides · local qualification candidate.</p></div><CircleHelp size={22} className="muted"/></div>
+            <div className="docs-layout"><nav className="docs-nav" aria-label="Documentation sections">{catalogue.guides.map(item => <button key={item.slug} aria-current={guide === item.slug ? "page" : undefined} onClick={() => setGuide(item.slug)}>{item.title}</button>)}</nav><article className="panel doc-article">{activeGuide && <><h2>{activeGuide.title}</h2><p className="muted">{activeGuide.summary}</p>{activeGuide.paragraphs.map((paragraph, index) => paragraph.startsWith("Command: ") ? <pre key={index} className="doc-command"><code>{paragraph.slice(9)}</code></pre> : <p key={index}>{paragraph}</p>)}</>}</article></div>
+          </>}
+      </main>
+    </div>
+  )
+}
+
+
+async function sessionRequest(action: "" | "/login" | "/logout", token?: string, signal?: AbortSignal) {
+  const headers: Record<string,string> = {Accept:"application/json"}
+  if (token) headers.Authorization="Bearer "+token
+  const response=await fetch("/api/v1/session"+action,{
+    method:action ? "POST" : "GET",headers,credentials:"same-origin",
+    redirect:"error",cache:"no-store",signal
+  })
+  if (response.status===401 && action!=="/logout") return false
+  if (!response.ok) throw new Error("Session unavailable")
+  const result=await response.json()
+  if (typeof result.authenticated!=="boolean") throw new Error("Session unavailable")
+  return result.authenticated as boolean
+}
+
+function AuthWorkspace() {
+  const [code,setCode] = useState("")
+  const [error,setError] = useState("")
+  const [busy,setBusy] = useState(false)
+  const [loading,setLoading] = useState(true)
+  const [connection,setConnection] = useState<PortalClient | null>(null)
+  const active = useRef(false)
+  function browserClient() {
+    return createPortalClient(async (path,init)=>{
+      const response=await fetch(path,init)
+      if(response.status===401) {
+        setConnection(null)
+        setError("Session ended. Run supervoid-dev login to request a new token.")
+      }
+      return response
+    },()=>null,true)
+  }
+  useEffect(()=>{
+    const abort=new AbortController()
+    const timer=setTimeout(()=>abort.abort(),10000)
+    let live=true
+    sessionRequest("",undefined,abort.signal).then(authenticated=>{
+      if(live && authenticated)setConnection(browserClient())
+    }).catch(()=>{if(live)setError("Could not verify the session. Check platform status and refresh.")})
+      .finally(()=>{clearTimeout(timer);if(live)setLoading(false)})
+    return ()=>{live=false;clearTimeout(timer);abort.abort()}
+  },[])
+  async function disconnect() {
+    if(active.current)return
+    active.current=true;setBusy(true);setError("")
+    const abort=new AbortController()
+    const timer=setTimeout(()=>abort.abort(),10000)
+    try {
+      if(await sessionRequest("/logout",undefined,abort.signal))throw new Error("Sign out refused")
+      setConnection(null);setCode("")
+    } catch {setError("Sign out could not be confirmed. Retry or use supervoid-dev logout.")}
+    finally {clearTimeout(timer);active.current=false;setBusy(false)}
+  }
+  async function connect(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (active.current) return
+    active.current=true; setBusy(true); setError("")
+    const abort = new AbortController()
+    const timer = setTimeout(()=>abort.abort(),10000)
+    const token=code.trim()
+    setCode("")
+    try {
+      if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || token.length>8192) throw new Error("invalid")
+      if(!await sessionRequest("/login",token,abort.signal))throw new Error("refused")
+      setConnection(browserClient())
+    } catch { setError("Login refused or unavailable. Request a new CLI login token and try again.") }
+    finally {clearTimeout(timer);active.current=false;setBusy(false)}
+  }
+  if (connection) return <>{error && <p role="alert" className="error">{error}</p>}<Workspace client={connection} disconnect={disconnect}/></>
+  return <div className="dark atlas-shell workspace-shell"><header className="welcome-bar"><span className="brand"><span className="brand-mark"><Workflow size={20}/></span>Super<span className="brand-engine">void</span></span><span className="mode-label">Local workspace</span></header><main className="content creation-content"><div className="page-head"><div><h1>Sign in to Supervoid</h1><p>Request a login token in your terminal using <code>supervoid-dev login</code>.</p></div></div>{loading ? <p role="status">Checking your session…</p> : <form className="project-form" onSubmit={connect}><div className="field"><label htmlFor="local-code">Login token</label><Input id="local-code" type="password" autoComplete="off" maxLength={8192} required value={code} onChange={event=>setCode(event.target.value)}/></div><p className="muted draft-note">A login token expires after four minutes. After signing in, your browser session lasts up to eight hours or until sign-out, CLI revocation or portal restart.</p>{error && <p role="alert" className="error">{error}</p>}<Button type="submit" disabled={!code || busy}>{busy ? "Signing in…" : "Sign in"}</Button></form>}</main></div>
+}
+function App() {
+  if (!isLocalPortalOrigin(window.location.origin)) return <main>Open the local portal using the address shown by supervoid-dev.</main>
+  return <AuthWorkspace/>
+}
+export default App
