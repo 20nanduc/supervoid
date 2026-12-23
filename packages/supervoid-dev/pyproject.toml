@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "supervoid-engine-dev"
+version = "0.1.16"
+description = "ATLAS ENGINE bounded local developer companion CLI and SDK"
+requires-python = ">=3.12,<3.13"
+dependencies = ["supervoid-engine-offline==0.1.3","supervoid-engine==1.0.0","supervoid-engine-ske==0.1.0","supervoid-engine-adv-001==0.1.0","supervoid-engine-integration==0.1.1","supervoid-engine-admission==0.1.1","PyJWT[crypto]==2.13.0","httpx==0.28.1","cryptography==50.0.0"]
+[project.scripts]
+supervoid-dev = "supervoid_engine_dev.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+supervoid_engine_dev = ["compose.yaml"]

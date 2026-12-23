@@ -1,0 +1,14 @@
+[
+  "runtime_manifest",
+  "execution_request",
+  "execution_approval",
+  "resource_lease",
+  "dispatch_receipt",
+  "worker_receipt",
+  "recovery_receipt",
+  "quarantine_record",
+  "evidence_handoff",
+  "runtime_receipt",
+  "authority_snapshot",
+  "physical_resource_manifest"
+]

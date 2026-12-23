@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "supervoid-engine-adv-001"
+version = "0.1.0"
+requires-python = ">=3.12"
+description = "ATLAS ENGINE experimental AE-SAU-001 objective evaluator"
+dependencies = ["supervoid-engine==1.0.0", "supervoid-engine-ske==0.1.0"]
+[project.entry-points."supervoid_engine.units"]
+"AE-SAU-001" = "supervoid_engine_adv_001:entry_point"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.setuptools.package-data]
+supervoid_engine_adv_001 = ["objective.json"]

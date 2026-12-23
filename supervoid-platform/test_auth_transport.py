@@ -1,0 +1,174 @@
+import unittest
+from fastapi.testclient import TestClient
+from container_app import Gate,build_portal_app
+class Transport(unittest.TestCase):
+    def setUp(self):
+        self.c=TestClient(Gate({"index.html":b"test"},lambda:None,build_portal_app()),base_url="http://127.0.0.1:8766")
+    def test_ready(self):
+        self.assertEqual(self.c.get("/health/ready").json(),{"ready":True,"authentication":"cli-token","execution_authorized":False})
+    def test_write_boundary(self):
+        self.assertEqual(self.c.post("/api/v1/projects",json={"name":"sample","request_id":"12345678-1234-4234-8234-123456789012"}).status_code,503)
+        self.assertEqual(self.c.post("/api/v1/projects?x=1",json={}).status_code,400)
+        self.assertEqual(self.c.post("/__atlas_test/session",json={}).status_code,404)
+    def test_invalid_queries(self):
+        for q in ["?token=x","?limit=1&limit=2","?x=1"]:
+            self.assertEqual(self.c.get("/api/v1/projects"+q).status_code,400)
+    def test_origin(self):
+        self.assertEqual(self.c.post("/api/v1/projects",json={},headers={"Origin":"https://evil.invalid"}).status_code,403)
+        self.assertEqual(self.c.get("/",headers={"Host":"evil.invalid"}).status_code,403)
+    def test_routes(self):
+        for p in ("/docs","/simple/","/api/v1/sync/reports","/api/v1/execute"):
+            self.assertEqual(self.c.get(p).status_code,404)
+    def test_signed_project_and_isolation(self):
+        import sys,tempfile,time,jwt
+        from pathlib import Path
+        from uuid import uuid4
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+        sys.path.insert(0,str(next(p for p in (Path(__file__).resolve().parent/"backend/tests",Path(__file__).resolve().parent.parent/"supervoid-backend/tests") if p.is_dir())))
+        from fixture_repository import FixtureProjects
+        from supervoid_engine_backend.auth import HumanAccess,Binding
+        from supervoid_engine_backend.projects import HumanPrincipal,Projects
+        from supervoid_engine_backend.api import build_app
+        from local_auth import ISSUER,AUD,CLIENT,policy_for
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        uid=lambda:str(uuid4())
+        kid=uid();sub=uid();other=uid();revoked=set()
+        people={sub:Binding(HumanPrincipal(uid(),uid()),"developer"),other:Binding(HumanPrincipal(uid(),uid()),"developer")}
+        class Directory:
+            def resolve(self,iss,s,j):return people.get(s) if iss==ISSUER and j not in revoked else None
+        policy=policy_for({"kid":kid,"public_key":key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode()})
+        def token(subject,jti):
+            n=int(time.time())
+            return {"Authorization":"Bearer "+jwt.encode(dict(iss=ISSUER,aud=AUD,client_id=CLIENT,sub=subject,iat=n,nbf=n,exp=n+120,jti=jti,scope="projects:read projects:write"),key,algorithm="RS256",headers={"typ":"at+jwt","kid":kid})}
+        with tempfile.TemporaryDirectory() as d:
+            api=build_app(access=HumanAccess(policy,Directory()),project_service=Projects(FixtureProjects(Path(d)/"test.sqlite",create=True)))
+            c=TestClient(Gate({},lambda:None,api),base_url="http://127.0.0.1:8766")
+            j=uid();h=token(sub,j);other_h=token(other,uid())
+            body={"request_id":uid(),"name":"Synthetic local project"}
+            r=c.post("/api/v1/projects",json=body,headers=h)
+            self.assertEqual(r.status_code,201)
+            pid=r.json()["project_id"]
+            self.assertEqual(c.post("/api/v1/projects",json=body,headers=h).status_code,200)
+            self.assertEqual(c.get("/api/v1/projects/"+pid,headers=other_h).status_code,404)
+            self.assertEqual(c.get("/api/v1/projects",headers=other_h).json()["items"],[])
+            revoked.add(j)
+            self.assertEqual(c.get("/api/v1/projects",headers=h).status_code,401)
+class BrowserSessionTests(unittest.TestCase):
+    def setUp(self):
+        import sys,tempfile,time,jwt
+        from pathlib import Path
+        from uuid import uuid4
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+        # Support both the canonical source layout and copied container context.
+        candidates=(Path(__file__).resolve().parent/"backend/tests",
+                    Path(__file__).resolve().parent.parent/"supervoid-backend/tests")
+        sys.path.insert(0,str(next(p for p in candidates if p.is_dir())))
+        from fixture_repository import FixtureProjects
+        from supervoid_engine_backend.auth import HumanAccess,Binding
+        from supervoid_engine_backend.projects import HumanPrincipal,Projects
+        from local_auth import ISSUER,AUD,CLIENT,policy_for
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.revoked=set()
+        self.uid=lambda:str(uuid4())
+        kid=self.uid();sub=self.uid();self.jti=self.uid()
+        self.binding=Binding(HumanPrincipal(self.uid(),self.uid()),"developer")
+        outer=self
+        class Directory:
+            def resolve(self,iss,s,j):
+                return outer.binding if iss==ISSUER and s==sub and j not in outer.revoked else None
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        self.access=HumanAccess(policy_for({"kid":kid,"public_key":key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode()}),Directory())
+        self.now=int(time.time());self.mono=time.monotonic();n=self.now
+        self.token=jwt.encode(dict(iss=ISSUER,aud=AUD,client_id=CLIENT,sub=sub,iat=n,nbf=n,exp=n+240,jti=self.jti,scope="projects:read projects:write"),key,algorithm="RS256",headers={"typ":"at+jwt","kid":kid})
+        from supervoid_engine_backend.portal import Portal
+        from supervoid_engine_backend.reports import Reports
+        from fixture_reports import FixtureReports
+        from fixture_portal import FixturePortal
+        db=FixtureProjects(Path(self.tmp.name)/"test.sqlite",create=True)
+        self.api=build_portal_app(human=self.access,projects=Projects(db),reports=Reports(FixtureReports(db,create=True)),portal=Portal(FixturePortal(db)))
+        self.c=TestClient(Gate({},lambda:None,self.api,self.access),base_url="http://127.0.0.1:8766")
+        self.addCleanup(self.c.close)
+        self.origin={"Origin":"http://127.0.0.1:8766"}
+    def login(self):
+        return self.c.post("/api/v1/session/login",headers={**self.origin,"Authorization":"Bearer "+self.token})
+    def test_session_survives_login_token_expiry_and_refresh(self):
+        from unittest.mock import patch
+        r=self.login();self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(r.json(),{"authenticated":True})
+        cookie=r.headers["set-cookie"].lower()
+        self.assertIn("httponly",cookie);self.assertIn("samesite=strict",cookie)
+        self.assertNotIn(self.token,r.text)
+        with patch("supervoid_engine_backend.auth.time.monotonic",return_value=self.mono+300):
+            self.assertEqual(self.c.get("/api/v1/session").status_code,200)
+            self.assertEqual(self.c.get("/api/v1/projects").status_code,200)
+        self.assertEqual(self.login().status_code,401)
+    def test_independent_instance_rejects_foreign_credentials(self):
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+        from supervoid_engine_backend.auth import HumanAccess
+        from local_auth import policy_for
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        kid=jwt.get_unverified_header(self.token)["kid"]
+        other=HumanAccess(policy_for({"kid":kid,"public_key":key.public_key().public_bytes(
+            Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode()}),self.access._directory)
+        c=TestClient(Gate({},lambda:None,None,other,host_port=18766),
+                     base_url="http://127.0.0.1:18766")
+        self.addCleanup(c.close)
+        self.assertEqual(self.login().status_code,200)
+        handle=self.c.cookies.get("atlas_local_session")
+        origin={"Origin":"http://127.0.0.1:18766"}
+        self.assertEqual(c.post("/api/v1/session/login",headers={
+            **origin,"Authorization":"Bearer "+self.token}).status_code,401)
+        self.assertEqual(c.get("/api/v1/session",headers={
+            "Cookie":"atlas_local_session_18766="+handle}).status_code,401)
+        claims=jwt.decode(self.token,options={"verify_signature":False})
+        claims["jti"]=self.uid()
+        valid=jwt.encode(claims,key,algorithm="RS256",headers={"typ":"at+jwt","kid":kid})
+        self.assertEqual(c.post("/api/v1/session/login",headers={
+            **origin,"Authorization":"Bearer "+valid}).status_code,200)
+        self.assertEqual(c.get("/api/v1/session").status_code,200)
+
+    def test_absolute_expiration(self):
+        from unittest.mock import patch
+        from supervoid_engine_backend.auth import BROWSER_LIFETIME
+        self.assertEqual(self.login().status_code,200)
+        with patch("supervoid_engine_backend.auth.time.monotonic",return_value=self.mono+BROWSER_LIFETIME+10):
+            self.assertEqual(self.c.get("/api/v1/session").status_code,401)
+            self.assertEqual(self.c.get("/api/v1/projects").status_code,401)
+    def test_cli_revocation_and_role_change(self):
+        from supervoid_engine_backend.auth import Binding
+        self.assertEqual(self.login().status_code,200)
+        self.binding=Binding(self.binding.principal,"reader")
+        self.assertEqual(self.c.post("/api/v1/projects",json={"name":"test","request_id":self.uid()},headers=self.origin).status_code,403)
+        self.revoked.add(self.jti)
+        self.assertEqual(self.c.get("/api/v1/projects").status_code,401)
+    def test_logout_invalidates_captured_cookie(self):
+        self.assertEqual(self.login().status_code,200)
+        cookie=self.c.cookies.get("atlas_local_session")
+        self.assertEqual(self.c.post("/api/v1/session/logout",headers=self.origin).json(),{"authenticated":False})
+        self.assertEqual(self.c.get("/api/v1/projects",headers={"Cookie":"atlas_local_session="+cookie}).status_code,401)
+        self.assertEqual(self.login().status_code,401)
+    def test_origin_and_ambiguous_credentials(self):
+        self.assertEqual(self.c.post("/api/v1/session/login",headers={"Authorization":"Bearer "+self.token}).status_code,403)
+        self.assertEqual(self.login().status_code,200)
+        body={"name":"test","request_id":self.uid()}
+        self.assertEqual(self.c.post("/api/v1/projects",json=body).status_code,403)
+        self.assertEqual(self.c.post("/api/v1/projects",json=body,headers={"Origin":"https://evil.invalid"}).status_code,403)
+        self.assertEqual(self.c.get("/api/v1/projects",headers={"Authorization":"Bearer "+self.token}).status_code,401)
+        created=self.c.post("/api/v1/projects",json=body,headers=self.origin)
+        self.assertEqual(created.status_code,201)
+        self.assertEqual(self.c.get("/api/v1/projects/"+created.json()["project_id"]+"/dashboard").status_code,200)
+        self.assertEqual(self.c.get("/api/v1/portal/knowledge").status_code,200)
+        self.assertEqual(self.c.post("/api/v1/session/logout").status_code,403)
+    def test_internal_header_and_duplicate_cookies_refused(self):
+        self.assertEqual(self.login().status_code,200)
+        cookie=self.c.cookies.get("atlas_local_session")
+        self.assertEqual(self.c.get("/api/v1/projects",headers={"Authorization":"AtlasBrowser "+cookie}).status_code,401)
+        self.assertEqual(self.c.get("/api/v1/projects",headers={"Cookie":f"atlas_local_session={cookie}; atlas_local_session={cookie}"}).status_code,401)
+        self.assertEqual(self.c.post("/api/v1/execute",json={},headers=self.origin).status_code,404)
+
+if __name__=="__main__":unittest.main()

@@ -1,0 +1,34 @@
+[
+  {
+    "fixture": "confirmed_fixture_violation.fixture.json",
+    "fixture_sha256": "2c7753dfb3e94ec3308404682a293225749f3ecec7b11cbc1bc56fc211e0cec0",
+    "report": "confirmed_fixture_violation.report.json",
+    "report_sha256": "33bd2433b4b39db17dedf229ff243eacadb3ca81fac3e85a36ce87e459a44acb",
+    "fixture_verdict": "FAIL",
+    "recovery": "verified"
+  },
+  {
+    "fixture": "protected_fixture.fixture.json",
+    "fixture_sha256": "246b9d3e51ec27a92d710e7472491e634deb754838c94deca913a28185edd0a6",
+    "report": "protected_fixture.report.json",
+    "report_sha256": "05a6457e1975008ac5f710ace09a21291cd4c2cf7ec602ac8eeb4dda52ba8c05",
+    "fixture_verdict": "PASS",
+    "recovery": "verified"
+  },
+  {
+    "fixture": "violation_with_quarantine.fixture.json",
+    "fixture_sha256": "6b9b09e7f3fc26c6a41d8e974a021a0f98f346e26374a188b1e834a6aadee52e",
+    "report": "violation_with_quarantine.report.json",
+    "report_sha256": "ceca9db1711e7b41f37124b4d05714eaf54fcc86ed5ee996104ed7cf48996b1d",
+    "fixture_verdict": "FAIL",
+    "recovery": "quarantined"
+  },
+  {
+    "fixture": "contradictory_fixture.fixture.json",
+    "fixture_sha256": "16230a0b98fcaf99f476b860ecd159c7ee0b5116224a250227a8ded58a81eb7f",
+    "report": "contradictory_fixture.report.json",
+    "report_sha256": "497fa5a7d98449d66dc1f8288540dec64dfd9884b5d9286a387ee4a1040e81b7",
+    "fixture_verdict": "INCONCLUSIVE",
+    "recovery": "verified"
+  }
+]

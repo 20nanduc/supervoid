@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "supervoid-engine-execution-bridge"
+version = "0.1.0"
+requires-python = ">=3.12"
+description = "ATLAS ENGINE source-only native boundary interface; dispatch disabled"
+dependencies = ["supervoid-engine==1.0.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

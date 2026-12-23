@@ -1,0 +1,17 @@
+.git
+**/.git
+**/.venv
+**/node_modules
+**/__pycache__
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/secrets
+patches
+checkpoints
+infrastructure
+audits
+projects

@@ -1,0 +1,73 @@
+name: ${ATLAS_PRODUCT_PROJECT:?set a new isolated project name}
+services:
+  db:
+    image: docker.io/library/postgres@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85
+    platform: linux/amd64
+    environment:
+      POSTGRES_USER: atlas_docker_admin
+      POSTGRES_DB: supervoid_engine_local
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+      POSTGRES_INITDB_ARGS: "--data-checksums --auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    secrets: [admin]
+    volumes:
+      - data:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "atlas_docker_admin", "-d", "supervoid_engine_local"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+  init:
+    image: ${ATLAS_PRODUCT_IMAGE:?set a reviewed candidate image}
+    platform: linux/amd64
+    profiles: [setup]
+    command: ["python", "-B", "provision.py"]
+    secrets: [admin, runtime]
+    networks: [database]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  auth-admin:
+    image: ${ATLAS_PRODUCT_IMAGE:?set a reviewed candidate image}
+    platform: linux/amd64
+    profiles: [authsetup]
+    command: ["python", "-B", "auth_admin.py", "configure"]
+    secrets: [admin, runtime, auth_config]
+    networks: [database]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  portal:
+    image: ${ATLAS_PRODUCT_IMAGE:?set a reviewed candidate image}
+    platform: linux/amd64
+    ports: ["127.0.0.1:${ATLAS_PRODUCT_PORT:?set a free loopback port}:8766"]
+    environment:
+      ATLAS_PUBLIC_PORT: ${ATLAS_PRODUCT_PORT:?set a free loopback port}
+    depends_on:
+      db:
+        condition: service_healthy
+    secrets: [runtime, auth_config]
+    networks: [database, portal]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-B", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8766/health/ready',timeout=5); assert r.status==200"]
+      interval: 5s
+      timeout: 7s
+      retries: 12
+    restart: "no"
+networks:
+  database:
+    internal: true
+  portal: {}
+volumes:
+  data: {}
+secrets:
+  admin:
+    file: ${ATLAS_LOCAL_SECRET_DIR:?required}/admin.secret
+  runtime:
+    file: ${ATLAS_LOCAL_SECRET_DIR:?required}/runtime.secret
+  auth_config:
+    file: ${ATLAS_LOCAL_SECRET_DIR:?required}/auth-config.json

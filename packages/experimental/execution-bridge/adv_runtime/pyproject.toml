@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "supervoid-engine-adv-001-runtime-experimental"
+version = "0.1.0"
+requires-python = ">=3.12"
+description = "ATLAS ENGINE AE-OBJ-001 runtime experimental metadata; no dispatch or verdict"
+dependencies = ["supervoid-engine==1.0.0", "supervoid-engine-adv-001==0.1.0"]
+
+[project.entry-points."supervoid_engine.units"]
+"AE-SAU-001-RUNTIME-EXPERIMENTAL" = "supervoid_engine_adv_001_runtime_experimental:entry_point"
+
+[tool.setuptools.packages.find]
+where = ["src"]
