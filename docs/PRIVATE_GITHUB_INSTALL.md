@@ -2,8 +2,7 @@
 
 This candidate uses Python 3.12. The repository contains the eight qualified
 internal wheels in `release/wheelhouse`. The `supervoid` entry point depends on
-Supervoid Engine distributions. These names remain in the package metadata and CLI
-for compatibility. A plain `pip install supervoid` from PyPI is not yet a
+Supervoid Engine distributions. Use the bundled wheels for internal dependencies. A plain `pip install supervoid` from PyPI is not yet a
 supported delivery method.
 
 ## Windows PowerShell
@@ -29,7 +28,9 @@ if ($LASTEXITCODE -ne 0) { throw "Package installation failed" }
 if ($LASTEXITCODE -ne 0) { throw "Dependency check failed" }
 $cli = Join-Path (Split-Path $python) "supervoid.exe"
 & $cli --version
+if ($LASTEXITCODE -ne 0) { throw "CLI failed" }
 & $cli versions
+if ($LASTEXITCODE -ne 0) { throw "Version check failed" }
 ```
 
 The bundled wheels are verified against the repository inventory. For a release
@@ -52,7 +53,9 @@ if ($LASTEXITCODE -ne 0) { throw "Git installation failed" }
 & $python -m pip check
 if ($LASTEXITCODE -ne 0) { throw "Dependency check failed" }
 & $cli --version
+if ($LASTEXITCODE -ne 0) { throw "CLI failed" }
 & $cli versions
+if ($LASTEXITCODE -ne 0) { throw "Version check failed" }
 ```
 
 Pip may download build tools for the Git source install. Record the commit and

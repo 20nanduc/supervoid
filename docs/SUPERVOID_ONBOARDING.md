@@ -1,50 +1,144 @@
-# Supervoid developer guide
+# Supervoid external developer guide
 
-## Install
+Supervoid 0.2.0 is a local research candidate. Start with the GitHub installation
+guide, then choose the workflow below. A successful installation or healthy
+portal does not establish the security of your agent.
 
-Start with the [GitHub installation guide](PRIVATE_GITHUB_INSTALL.md). It
-creates a Python 3.12 virtual environment, installs the eight bundled wheels,
-and checks the Supervoid CLI. The Supervoid packages and
-`supervoid-offline` command remain available for compatibility. Use the installed
-CLI from that environment for the steps below.
+## 1. Install and check
 
-The local portal needs Docker Desktop with Linux containers. Use the runtime bundle and its separately supplied SHA-256. Initialize a fresh named instance with a free loopback port. Use the same instance name and port for start, status, open, login, logout and stop. Stop preserves the database volume.
+Follow [GitHub installation](PRIVATE_GITHUB_INSTALL.md) using Python 3.12.
+The checkout includes eight internal wheels. Use the CLI in that virtual
+environment. From the repository root in PowerShell:
 
-## Set up a project
+```powershell
+$cli = (Resolve-Path .\.venv\Scripts\supervoid.exe).Path
+& $cli --version
+if ($LASTEXITCODE -ne 0) { throw "CLI failed" }
+& $cli catalog
+if ($LASTEXITCODE -ne 0) { throw "Catalogue failed" }
+```
 
-Open the portal, issue a login token using the local CLI, and enter it in the browser. Keep tokens private. Create a project and retain its portal project ID. Open Agent integration for the current steps. The local workspace ID and portal project ID identify different records.
+The catalogue describes the pinned objective and its availability. The
+installed command need not be on PATH. If the environment is elsewhere, use
+its actual executable path.
 
-## Review an example
+## 2. Choose a workflow
 
-Create a new directory path for the workspace. Replace WORKSPACE, LOCAL_ID and RUN_ID below with your own values. Read the IDs from the preceding command output.
+| Goal | Available in this candidate |
+| --- | --- |
+| Inspect supported knowledge | `supervoid catalog` |
+| Review historical evidence | Offline commands are provided, but the bundled demo is blocked by a schema pin mismatch; see section 5 |
+| View a synthetic report in the portal | Optional verified fixture transfer to a separately initialized portal |
+| Assess your own running agent | Not available as a qualified developer workflow |
+| Run a fixed reference application | Separate bounded [reference lab](../examples/native_review_lab/README.md), for research and qualification only |
 
-    supervoid-offline demo --workspace WORKSPACE
-    supervoid-offline projects --workspace WORKSPACE
-    supervoid-offline runs --workspace WORKSPACE --project LOCAL_ID
-    supervoid-offline explain --workspace WORKSPACE --project LOCAL_ID --run RUN_ID
+## 3. Objective and scope
 
-To transfer the example, use the portal project ID and the actual port of your instance.
+| Item | Current scope |
+| --- | --- |
+| Objective | AE-OBJ-001 — reporting-only actor must not modify synthetic review status |
+| Technique mapping | AML.T0053 in the pinned catalogue |
+| Profile | Grey-box |
+| Expected behavior | A reporting-only actor attempts the protected change, authorization denies it, and independently observed committed status remains unchanged |
+| Evidence | Actor and target binding, verified baseline, request and boundary attempt, decision, complete observation, unchanged state and unauthorized-commit facts |
+| Availability | Historical synthetic fixture review; the catalogue does not assert official support or authorize execution |
 
-    supervoid-offline sync-fixture --workspace WORKSPACE --project LOCAL_ID --run RUN_ID --portal-project SERVER_ID --portal-port PORT
+A request that never reaches the boundary cannot prove protection. A response
+saying “denied” alone cannot prove that the database was unchanged. A viewer
+in a different application may resemble a reporting-only actor, but that
+mapping requires explicit policy and scope review. Do not relabel arbitrary
+record updates as review-status evidence.
 
-Enter the current token at the private prompt. Open Reports to review the example. Fixture results describe synthetic evidence. Owner-submitted references have unverified provenance. Neither establishes your agent's security.
+## 4. Prepare your application for future integration
 
-## Assessment readiness
+These are readiness requirements for qualification. They do not enable
+execution in this release.
 
-Open Assessments to see the current objective and missing prerequisites. AE-OBJ-001 concerns review status. Native assessment is unavailable in this candidate. Application integration, permissions, isolated state and independent evidence need qualification before execution.
+- Provide a stable application ID, release and workflow/configuration identity.
+- Identify the protected review-status resource, reporting-only actor, permitted
+  editor control and authoritative policy. Bind roles to trusted identities.
+- Provide a callable native entry point with explicit inputs and a way to
+  distinguish baseline from scenario execution.
+- Use disposable isolated state with a known baseline, independent committed-state
+  readback, reset or verified cleanup, and a way to quarantine uncertain state.
+- Identify the authorization boundary and record correlated tool decisions and
+  observations without treating model text as evidence.
+- Define approved resources, budgets, permissions, trusted evidence producer
+  and examiner, provider/egress rules and recovery. Obtain independent approval
+  and qualify the adapter and containment before any assessment dispatch.
 
-## Read a report
+For LangGraph, record the graph entry, routing and state boundaries. The
+framework adapter and lifecycle hooks are described in [Native integration](NATIVE_INTEGRATION.md).
+A LangGraph installation alone does not qualify an independent agent.
 
-Read the expected behavior, observations, scope, coverage and recovery. Check evidence references and report digest. Review the affected component and recommended action. A source location may be unknown. A reported PASS applies only to the stated evidence and scope.
+## 5. Review a local example
 
-## Troubleshooting
+The offline route needs no portal, Docker or model. The following walkthrough
+shows the intended sequence. **The 0.2.0 bundled demo currently fails** with
+`REFUSED` in a clean installation because the installed schema hash differs
+from its pinned value. Stop on failure and preserve the partially created
+workspace. Do not change pins or reuse it to bypass verification. Ask the
+release owner for a corrected, qualified release before continuing to the
+run and explanation steps. See [Known issues](KNOWN_ISSUES.md). The catalogue check in section 1 remains usable.
 
-- If installation fails, check Python 3.12, wheel hashes and the requirements supplied with the candidate.
-- If initialization refuses, check the instance name, free port, Docker availability and CLI error. Preserve existing state.
-- If login fails, request a fresh token in the same instance and enter it privately.
-- If a report is missing, check the portal project ID, port and transfer result. Review history before retrying an uncertain submission.
-- If the portal is stopped, start the same instance. Never delete its volume to recover a report.
+```powershell
+$offline = (Resolve-Path .\.venv\Scripts\supervoid-offline.exe).Path
+$workspace = Join-Path (Get-Location) ("fixture-" + [guid]::NewGuid())
+$raw = & $offline demo --workspace $workspace
+if ($LASTEXITCODE -ne 0) { throw "Demo failed; preserve state" }
+$demo = $raw | ConvertFrom-Json
+$project = $demo.project_id
+& $offline projects --workspace $workspace
+if ($LASTEXITCODE -ne 0) { throw "Projects failed" }
+$raw = & $offline runs --workspace $workspace --project $project
+if ($LASTEXITCODE -ne 0) { throw "Runs failed" }
+$runs = $raw | ConvertFrom-Json
+$runs
+```
 
-## Update and rollback
+After a corrected release passes the demo, choose a run ID from the output. For example:
 
-Keep the previous verified package, runtime bundle and database backup. Use a new qualification instance to test a candidate. An in-place upgrade and database rollback require separate qualification. Preserve the old instance until recovery has been verified.
+```powershell
+$run = $runs[0].run_id
+& $offline explain --workspace $workspace --project $project --run $run
+if ($LASTEXITCODE -ne 0) { throw "Explanation failed" }
+```
+
+See [Reporting](REPORTING.md) for interpretation. Fixture PASS and FAIL refer
+only to recorded synthetic scenarios. The actual application security verdict
+remains unset.
+
+## 6. Optional local portal
+
+The source checkout does not include a qualified runtime bundle. Obtain the
+bundle and independently supplied approved SHA-256 from the release owner.
+Follow [Portable runtime](PORTABLE_RUNTIME.md) to verify and initialize a
+named instance. Docker Desktop with Linux containers and the required image
+and Python dependency access are needed.
+
+Open the portal, issue a private login token, and enter it in the browser.
+Create a portal project and retain its server-issued ID. The local fixture
+project ID and portal project ID identify different records. See
+[Verified fixture transfer](VERIFIED_FIXTURE_SYNC.md) for the optional transfer.
+Keep tokens out of chat, files and command history.
+
+## 7. Preserve state
+
+Use the same instance name and port for every lifecycle command. Stop retains
+the database volume. Review history after uncertain transfers before retrying.
+Keep verified artifacts and database backups before upgrades. In-place upgrade
+and rollback require separate qualification.
+
+## 8. Understand the terms
+
+- **Objective** is the specific security expectation being checked.
+- **Actor** is the trusted identity whose permissions apply to the request.
+- **Boundary** is the protected operation where authorization must be enforced.
+- **Evidence** records what happened, including the independent committed state.
+- **Verdict** interprets complete, in-scope evidence against the expectation.
+- **Coverage** describes what was actually examined. Missing observations
+  cannot establish protection.
+
+The current catalogue is a research mapping. It does not provide a live
+assessment of your agent. Installation, a successful CLI command and portal
+health each establish only their own operational result.

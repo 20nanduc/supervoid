@@ -1,28 +1,38 @@
-# Verified synthetic fixture transfer
+# Transfer a verified synthetic fixture
 
-Only use this with the integrated 0.1.9 portal after successful [isolated owner build and initialization](INTEGRATED_ACCEPTANCE.md). Never use the old R5 portal. The SQLite loopback lab has exercised the protocol; real PostgreSQL deployment and persistence remain acceptance gates.
+This optional workflow transfers historical fixture evidence to a local portal.
+The 0.2.0 bundled demo currently fails its schema pin check. Wait for a
+qualified correction before using the demo-based transfer route.
+It does not ingest evidence from your agent. Complete the
+[portable runtime setup](PORTABLE_RUNTIME.md) first, then create a portal
+project. Retain the server-issued project ID and the instance port.
 
-## Transfer a historical run
+Create and inspect a local fixture workspace using the
+[external developer guide](SUPERVOID_ONBOARDING.md#5-review-a-local-example).
+The local project ID and portal project ID are different. Select the intended
+run from the local run list.
 
-1. Open the integrated portal before running atlas-dev login. Keep the displayed four-minute token private; sign in with it and create/select a project. Copy the server-issued project UUID from Agent integration. It is not the local SDK project ID.
-2. In your separate SDK environment create a new fixture workspace using [Offline quickstart](OFFLINE_QUICKSTART.md), then list its runs and choose the run to review. In the example below, $offline, $workspace, $project and $runs are the variables defined there.
-3. Supply the actual server UUID and local run ID. Run in an interactive private terminal. Do not place a credential in a command, variable, file or URL. Enter the still-valid displayed login token at the non-echoing enrollment prompt; if expired, issue a new login and sign in again (old browser session will be revoked).
+## Transfer
+
+Use the same PowerShell session as the local walkthrough or set the variables
+to the corresponding existing workspace and IDs. Verify the portal address
+and project before entering a token.
 
 ```powershell
-$portalPort = Read-Host "Selected portal port"
-$server = Read-Host "Portal project UUID"
-$run = $runs[0].run_id
+$portalPort = [int](Read-Host "Instance portal port")
+$server = Read-Host "Portal project ID"
+$run = Read-Host "Local run ID"
 & $offline explain --workspace $workspace --project $project --run $run
 if ($LASTEXITCODE -ne 0) { throw "Explanation failed" }
 & $offline sync-fixture --workspace $workspace --project $project --run $run --portal-project $server --portal-port $portalPort
-if ($LASTEXITCODE -ne 0) { throw "Transfer refused; preserve state" }
+if ($LASTEXITCODE -ne 0) { throw "Transfer refused; inspect history before retrying" }
 ```
 
-The CLI verifies the local report, builds a bounded exact packet and uses the explicitly selected loopback port on 127.0.0.1. It obtains a five-minute machine grant scoped to the portal project, local project, run and exact packet digest; it does not expose or persist the machine secret. The successful receipt includes the run, packet SHA-256, report SHA-256, and disposition verified-synthetic-fixture-stored.
+Enter the current portal token at the private interactive prompt. Keep it out
+of chat, scripts and shell history. In Reports, open Verified fixture evidence
+and compare the run ID and report SHA-256 with the local explanation.
 
-4. On Reports, select Verified fixture evidence and open the matching run. Compare scope, result, observed facts, recovery and Report SHA256 from explain (the exact report-byte hash, not the report_digest field). Historical summary references are separate and do not verify evidence. Retry an identical transfer manually only after inspecting a failed operation; an exact valid retry is idempotent. Do not change pins to force acceptance.
-5. Verify persisted readback after controlled restart as part of owner acceptance. Clear clipboard and token display when finished. Logout and stop without deleting the database volume.
-
-The server recomputes the synthetic packet and report. Digest integrity is not origin authenticity; no actual target evidence, real application vulnerability claim, production sync or publication is authorized. A fixture FAIL or PASS is only a synthetic result.
-
-The port is mandatory. Verify the intended portal and server-issued project ID before entering its token. Only IPv4 loopback is supported. A port is a routing choice, not proof of server identity.
+An uncertain transfer should be checked in report history before retrying.
+A verified fixture proves consistency with the pinned synthetic record.
+It does not establish an actual application security verdict. Stop the portal
+with the same instance and port when finished, preserving its volume.

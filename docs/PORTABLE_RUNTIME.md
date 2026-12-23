@@ -1,27 +1,82 @@
-# Portable local runtime context — Phase 1 development candidate
+# Portable local runtime
 
-The installed atlas-dev 0.1.11 companion can transport a previously qualified local portal build context. It does not publish a package, provide an image, run an agent or establish deployment qualification.
+## Before you start
 
-## Release builder (not the application developer)
+The portal is optional for local fixture review. GitHub provides source and
+eight internal wheels. Portal initialization also needs a separately qualified
+runtime context ZIP and its SHA-256 from the release owner through a trusted
+channel. The checkout alone does not supply these artifacts.
 
-Verify the exact cumulative source and wheels. Use the pinned Node and Python environment, and run tools/build_local.py as described in the integrated acceptance guide. Only after its full gate passes, use the installed 0.1.11 companion:
+Use Python 3.12 with the installed Supervoid CLI, Docker Desktop with Linux
+amd64 containers, and access to the pinned base and PostgreSQL images and
+platform Python dependencies. Initialization builds and tests an image locally.
+This is not a fully offline installer. Do not use an unverified bundle or
+calculate its hash as a substitute for an independently approved digest.
 
-    atlas-dev pack-runtime --build-context BUILD --output RUNTIME.zip
+## Verify the delivered bundle
 
-Record the SHA256 through the independent approved delivery channel. Deliver the runtime context ZIP, exact package wheels and dependency requirements, and installation documentation separately from the source repository. The ZIP contains only the generated context (including required container code, approved wheels and built frontend) and its build receipt. It does not contain private platform state, credentials, database volumes, or the builder's frontend dependency tree. A digest is integrity, not authorization: the expected digest must be independently obtained from the approved release owner.
+From the repository root, use the CLI in the installed environment. Replace
+the example path with the actual delivered file.
 
-## Application developer (fresh environment only)
+```powershell
+$cli = (Resolve-Path .\.venv\Scripts\supervoid.exe).Path
+$runtime = Read-Host "Approved runtime ZIP path"
+$pin = Read-Host "Approved SHA-256 from release owner"
+& $cli verify-runtime --runtime-bundle $runtime --runtime-sha256 $pin
+if ($LASTEXITCODE -ne 0) { throw "Runtime verification failed" }
+```
 
-Install the verified seven-wheel candidate in a fresh Python 3.12 environment with approved pinned platform dependencies. Set PATH to the installed atlas-dev executable or invoke its exact path. No Node or React build is needed when using a qualified bundle. Docker Desktop Linux amd64, the pinned postgres image and access to the approved base image and platform Python dependencies are still required: the existing initialization builds and tests the Docker image locally. This is not a fully offline image installer.
+Verification does not start services. Stop if the release owner cannot supply
+a compatible bundle and approved digest. Do not reuse an old bundle solely
+because it passed on a different release.
 
-    atlas-dev verify-runtime --runtime-bundle RUNTIME.zip --runtime-sha256 AUDITED_DIGEST
-    atlas-dev init --runtime-bundle RUNTIME.zip --runtime-sha256 AUDITED_DIGEST
-    atlas-dev start
-    atlas-dev open
-    atlas-dev login
+## Initialize a fresh instance
 
-Replace placeholders; stop on any nonzero exit. Do not compute a digest from an untrusted ZIP and treat it as approval. Verification refuses unsafe paths, duplicate/case-colliding members, excess size, invalid receipt/inventory and digest mismatch. The temporary extracted context is removed after verification or initialization. The existing Windows ACL, Docker endpoint, port, fresh-state, image, regression, cluster and receipt checks remain in force. No migration, override, or deletion of existing initialized state is authorized. Default project and port remain unchanged for legacy compatibility. To install another isolated instance alongside the existing portal, every lifecycle invocation MUST include the same validated options, e.g. `atlas-dev --instance phase1-qualification --portal-port 18766 init --runtime-bundle RUNTIME.zip --runtime-sha256 AUDITED_DIGEST`; subsequently `atlas-dev --instance phase1-qualification --portal-port 18766 start`, `status`, `login`, `open`, `logout`, `stop`. Do not invoke unqualified default `init`, `start` or `stop` in an occupied legacy deployment. A custom instance receives its own Docker project, private state and secrets, image tag, database volume, browser URL and localhost Host/Origin gate. Mismatched instance names or ports fail closed; a single command's flags are not persisted into future shell invocations. The actual Windows Docker coexistence test is pending. Follow the integrated acceptance guide for controlled stop/logout and persistence tests.
+Choose an unused instance name and free loopback port. The examples use
+`dev-review` and `18766`. Change both consistently if needed. Initialization
+creates local state, a Docker image, a database volume and credentials.
+Use a new name and port for each qualification instance.
 
-## Current limits
+```powershell
+$instance = "dev-review"
+$port = 18766
+& $cli --instance $instance --portal-port $port init --runtime-bundle $runtime --runtime-sha256 $pin
+if ($LASTEXITCODE -ne 0) { throw "Initialization refused; preserve state" }
+& $cli --instance $instance --portal-port $port start
+if ($LASTEXITCODE -ne 0) { throw "Start failed; preserve state" }
+& $cli --instance $instance --portal-port $port status
+if ($LASTEXITCODE -ne 0) { throw "Status failed" }
+& $cli --instance $instance --portal-port $port open
+if ($LASTEXITCODE -ne 0) { throw "Open failed" }
+& $cli --instance $instance --portal-port $port login
+if ($LASTEXITCODE -ne 0) { throw "Login failed" }
+```
 
-The transport and CLI dispatch have component tests. Actual runtime bundle creation from the pinned production frontend build, Windows ACL/Docker deployment, PostgreSQL and browser acceptance remain pending. No production runtime bundle is supplied until that build succeeds. Native assessment, actual evidence ingestion and report synchronization remain on hold. Registry choice/publishing is explicitly deferred to MVP Phase 2.
+Enter the short-lived token privately in the browser. Never paste it into
+chat or save it in a script. Use the same instance and port on every
+invocation. The CLI does not persist shell variables or flags between sessions.
+
+## Stop and resume
+
+```powershell
+& $cli --instance $instance --portal-port $port logout
+if ($LASTEXITCODE -ne 0) { throw "Logout failed; inspect state" }
+& $cli --instance $instance --portal-port $port stop
+if ($LASTEXITCODE -ne 0) { throw "Stop failed; preserve state" }
+```
+
+Stop preserves the volume. To resume, use `start`, `status`, `open` and
+`login` with the same flags. Do not delete a volume to recover a report.
+For refusals, inspect the error, Docker availability, instance identity and
+port. Preserve existing state.
+
+## Release owner responsibilities
+
+The release owner builds and qualifies the exact source and wheels using the
+pinned environment and `tools/build_local.py`. Only after the build gate
+passes should the owner run `supervoid pack-runtime --build-context BUILD
+--output RUNTIME.zip` with a new output path outside the build context.
+Deliver the bundle and its independently authenticated digest through the
+approved channel. The bundle contains generated context and a receipt,
+excluding credentials and database volumes. A digest proves integrity relative
+to the supplied pin; it does not authenticate the publisher.

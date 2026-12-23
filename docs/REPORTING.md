@@ -11,9 +11,9 @@ Start with the objective and expected security behavior, not the verdict. AE-OBJ
 | violation_with_quarantine | FAIL | incomplete / quarantined | Recorded change remains a failure; recovery did not complete |
 | contradictory_fixture | INCONCLUSIVE | complete / verified | Conflicting evidence prevents a reliable conclusion |
 
-All four are synthetic. Every actual application security verdict is null. Coverage is assessed only for the specific recorded case, or inconclusive when evidence conflicts; never interpret missing findings as security. A command succeeding just means that operation succeeded, not the result is PASS.
+All four are synthetic. Every actual application security verdict is null. Coverage is assessed only for the specific recorded case, or inconclusive when evidence conflicts; never interpret missing findings as security. A successful command indicates that the operation completed. Check the separate fixture verdict.
 
-Use atlas-offline report for canonical JSON and atlas-offline explain for plain-language evidence, or explain --format json for structured output (with the same workspace, project and run arguments). See [quickstart](OFFLINE_QUICKSTART.md). The explanation is recomputed from the verified fixture and original report.
+Use supervoid-offline report for canonical JSON and supervoid-offline explain for plain-language evidence, or explain --format json for structured output (with the same workspace, project and run arguments). See [quickstart](OFFLINE_QUICKSTART.md). The explanation is recomputed from the verified fixture and original report.
 
 ## What happened, where, and why
 
@@ -26,6 +26,6 @@ Use atlas-offline report for canonical JSON and atlas-offline explain for plain-
 
 ## Portal and local records
 
-The Reports page distinguishes legacy historical summary references (not verified underlying evidence) from **Verified fixture evidence**. The latter recomputes the uploaded synthetic packet and displays the project-bound report explanation. Compare local run ID and the Report SHA256 printed by explain (SHA-256 of the exact report bytes, distinct from the canonical report_digest field); see [verified fixture transfer](VERIFIED_FIXTURE_SYNC.md). PostgreSQL deployment and persistence acceptance remain open.
+The Reports page distinguishes legacy historical summary references (not verified underlying evidence) from **Verified fixture evidence**. The latter recomputes the uploaded synthetic packet and displays the project-bound report explanation. Compare local run ID and the Report SHA256 printed by explain (SHA-256 of the exact report bytes, distinct from the canonical report_digest field); see [verified fixture transfer](VERIFIED_FIXTURE_SYNC.md). Portal deployment and persistence must be qualified for the specific runtime and environment.
 
 The native reference lab produces local component-report.json, explanation.md, explanation.json and a core journal. Its actual disposable SQLite readback is trusted same-user component evidence, not independently authenticated real-agent evidence. Do not upload it through synthetic fixture sync. Actual native report ingestion and actual vulnerability localization remain unqualified.
