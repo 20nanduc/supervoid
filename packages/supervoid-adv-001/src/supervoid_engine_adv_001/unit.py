@@ -199,7 +199,7 @@ class EvidenceGate:
 class ReviewUnit:
     api_version=1
     unit_id=ID
-    version="0.1.0"
+    version="0.1.1"
     objectives=(OBJ,)
     objective_ids=(OBJ.id,)
     def __init__(self, gate=None):

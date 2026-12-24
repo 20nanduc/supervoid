@@ -14,6 +14,7 @@ def main():
     sys.path[:0] = [str(backend/"src"), str(backend/"tests")]
     from test_portal import PortalTests, uid
     from supervoid_engine_backend import portal_api
+    from fastapi.testclient import TestClient
     if not Path(portal_api.__file__).resolve().is_relative_to(backend):
         raise ValueError("backend import origin")
     PortalTests.setUpClass()
@@ -44,6 +45,19 @@ def main():
         doc["reports_second"]=receipt(t.get(t.history+"?limit=2&after="+doc["reports_first"]["body"]["next_after"]),200)
         doc["reports_denied"]=receipt(t.get(t.history,"foreign"),404)
         doc["second"] = receipt(t.get("/api/v1/projects?limit=1&after="+doc["first"]["body"]["next_after"]),200)
+        # Capture the actual read-only catalog response from the same candidate
+        # wheel and metadata used by the packaged local runtime.
+        context = backend.parent
+        platform = context if (context/"objective_catalog.json").is_file() else context/"supervoid-platform"
+        wheels = context/"wheelhouse" if platform == context else context/"release"/"wheelhouse"
+        sys.path.insert(0, str(platform))
+        from catalog_manifest import load_runtime_catalog
+        catalog = load_runtime_catalog(platform/"objective_catalog.json", wheels)
+        api = portal_api.build_portal_app(human=t.human, projects=t.projects, reports=t.reports,
+                                         portal=t.portal, objective_preview=catalog)
+        with TestClient(api) as catalog_client:
+            doc["objective_preview"] = receipt(catalog_client.get(
+                "/api/v1/portal/objectives-preview?limit=25", headers=t.h()), 200)
     finally:
         t.doCleanups()
         PortalTests.tearDownClass()

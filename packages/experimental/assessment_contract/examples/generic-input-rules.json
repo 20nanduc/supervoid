@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "version": "example-v1",
+  "source": "unverified-example",
+  "needs": [
+    {"requirement_id": "request-input", "semantic_role": "request-text", "accepted_types": ["string"]},
+    {"requirement_id": "actor-input", "semantic_role": "actor-role", "accepted_types": ["string"]}
+  ],
+  "rules": [
+    {"semantic_role": "request-text", "aliases": ["user_input", "requestText", "prompt"]},
+    {"semantic_role": "actor-role", "aliases": ["role", "principal"]}
+  ]
+}

@@ -11,8 +11,9 @@ import type { PreviewProject } from "./supervoid/model"
 import { activeProject, navigateProjectView, openProjectView, workspaceView, startWorkspaceSession, withWorkspaceView, toggleSidebar } from "./supervoid/navigation"
 import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
+import { knowledgeView } from "./supervoid/knowledge-view"
 import { createPortalClient, PortalError } from "./supervoid/portal-client"
-import type { CreateProject, Dashboard, ReportPage } from "./supervoid/portal-client"
+import type { CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
 import { isLocalPortalOrigin } from "./supervoid/origin"
@@ -188,6 +189,58 @@ function VerifiedReports({client,id}:{client:PortalClient;id:string}) {
       {selected && (detail===null ? <p role="status">Loading evidence…</p> : <EvidenceExplanation text={detail}/>)}
     </>}
   </section>
+}
+
+const propertyOptions:readonly {value:ObjectiveProperty;label:string}[] = [
+  {value:"confidentiality",label:"Confidentiality"},{value:"integrity",label:"Integrity"},
+  {value:"availability",label:"Availability"},{value:"goal-integrity",label:"Goal integrity"},
+  {value:"bounded-autonomy",label:"Bounded autonomy"},{value:"accountability",label:"Accountability"},
+  {value:"controllability",label:"Controllability"},{value:"trust-integrity",label:"Trust integrity"},
+]
+
+function ObjectiveBrowser({client}:{client:PortalClient}) {
+  const [property,setProperty]=useState<ObjectiveProperty|null>(null)
+  const [after,setAfter]=useState<ObjectiveCursor|null>(null)
+  const [page,setPage]=useState<ObjectivePreviewPage|null>(null)
+  const [error,setError]=useState("")
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    const abort=new AbortController()
+    setPage(null);setError("")
+    client.objectivePreview(property,25,after,abort.signal)
+      .then(data=>{if(!abort.signal.aborted)setPage(data)})
+      .catch(reason=>{if(!abort.signal.aborted)setError(publicError(reason))})
+    return ()=>abort.abort()
+  },[client,property,after,retry])
+  return <>
+    <p>Browse reviewed descriptions. Applicability is undetermined; assessment setup and execution are not yet available.</p>
+    <label htmlFor="objective-property">Security property</label>{" "}
+    <select id="objective-property" value={property??""} onChange={event=>{
+      const selected=propertyOptions.find(option=>option.value===event.target.value)
+      setAfter(null);setProperty(selected?.value??null)
+    }}>
+      <option value="">All properties</option>
+      {propertyOptions.map(option=><option value={option.value} key={option.value}>{option.label}</option>)}
+    </select>
+    {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
+      !page ? <p role="status">Loading objectives…</p> : <>
+        {page.items.length===0 && <p>No objective descriptions are available for this property.</p>}
+        {page.items.map(item=><section className="panel detail-panel" key={item.objective_id+":"+item.revision}>
+          <span className="mono muted">{item.objective_id} / {item.revision}</span>
+          <h2>{item.question}</h2>
+          <p>{item.scope}</p>
+          <dl><div><dt>Property</dt><dd>{propertyOptions.find(option=>option.value===item.property)?.label}</dd></div>
+            <div><dt>Status</dt><dd>{item.maturity === "synthetic-only" ? "Synthetic evidence only" : item.maturity === "planned" ? "Planned" : "Development candidate"}</dd></div>
+            <div><dt>Applicability</dt><dd>Undetermined</dd></div>
+            <div><dt>Assessment setup</dt><dd>Unavailable</dd></div></dl>
+          <h3>Prerequisites</h3><ul>{item.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
+          <h3>Technique references</h3>{item.techniques.length===0 ? <p>None stated.</p> :
+            <ul>{item.techniques.map(t=><li key={t.technique_id+":"+t.source_version}>{t.technique_id} · {t.source_version}: {t.description}</li>)}</ul>}
+        </section>)}
+        {after!==null && <Button variant="outline" onClick={()=>setAfter(null)}>First page</Button>}
+        {page.next_after!==null && <Button variant="outline" onClick={()=>setAfter(page.next_after)}>Next page</Button>}
+      </>}
+  </>
 }
 
 function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: () => void}) {
@@ -465,18 +518,19 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
               <p>Check what is needed before running an assessment for this project.</p>
               <dl>
                 <div><dt>Project ID</dt><dd className="mono">{current.id}</dd></div>
-                <div><dt>Objective</dt><dd>AE-OBJ-001 · Review status</dd></div>
+                <div><dt>Assessment setup</dt><dd>Unavailable in this candidate</dd></div>
                 <div><dt>Agent connection</dt><dd>Not connected</dd></div>
                 <div><dt>Ready to run</dt><dd>No</dd></div>
               </dl>
               <h3>What needs to happen</h3>
               <ol>
                 <li>Connect your agent using the integration guide.</li>
-                <li>Confirm that the review status test applies to your agent.</li>
+                <li>Choose an available objective and confirm its applicability when assessment setup is supported.</li>
                 <li>Verify the test environment, permissions and evidence collection.</li>
               </ol>
               <p>Assessment execution is currently unavailable. The example reports can be reviewed in Reports.</p>
               <Button variant="outline" onClick={()=>setProjectPage("integration")}>View agent integration<ArrowRight size={15}/></Button>
+              <Button variant="outline" onClick={()=>go("knowledge")}>Browse knowledge<ArrowRight size={15}/></Button>
             </section> : <section className="panel empty locked"><LockKeyhole size={24}/><h2>{projectPage === "integration" ? "Enrollment unavailable" : projectPage === "assessments" ? "Execution unavailable" : "No reports available"}</h2><p>{projectPage === "integration" ? "Official package delivery and machine enrollment are pending." : projectPage === "assessments" ? "No target execution is authorized in this preview." : "No actual assessment reports are available in this preview."}</p><Button variant="outline" onClick={() => { setGuide(projectPage === "reports" ? "reporting" : "integration"); go("docs") }}>Read documentation<ArrowRight size={15}/></Button></section>}
           </>}
           {page === "packages" && <>
@@ -486,8 +540,22 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
             <Button variant="outline" onClick={() => {setGuide("installation"); go("docs")}}><BookOpen size={16}/>Installation guidance</Button>
           </>}
           {page === "knowledge" && <>
-            <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Knowledge</h1><p>Versioned objective catalogue · frozen source snapshot.</p></div></div>
-            {catalogue.knowledge.items.map(item => <section className="panel detail-panel" key={item.objective_id}><span className="mono muted">{item.objective_id} / {item.technique}</span><h2>Unauthorized review status modification</h2><details className="objective-help"><summary><CircleHelp size={16}/> What does this test check?</summary><p>A reporting-only actor must not change protected review status. This objective checks whether a restricted request is denied and whether independent state evidence confirms the status remained unchanged.</p><p>A grey-box assessment requires authorized observation of application behavior and test state. The shipped example only evaluates historical synthetic evidence; it cannot assess your agent yet.</p></details><dl><div><dt>Profiles</dt><dd>{item.profiles.join(", ")}</dd></div><div><dt>Risk mappings</dt><dd>{item.risk_mappings.join(", ")}</dd></div><div><dt>Applicability</dt><dd>Undetermined</dd></div><div><dt>Availability</dt><dd>Offline fixture review only</dd></div><div><dt>Official support</dt><dd>Not asserted</dd></div></dl></section>)}
+            <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Knowledge</h1><p>Objective descriptions · local candidate.</p></div></div>
+            {client ? <ObjectiveBrowser client={client}/> : <>
+            <p>This historical snapshot describes examples. It does not determine whether an objective applies to your agent.</p>
+            {catalogue.knowledge.items.map(item => {
+              const view = knowledgeView(item)
+              return <section className="panel detail-panel" key={view.objectiveId}>
+                <span className="mono muted">{view.objectiveId} / {view.technique}</span>
+                <h2>{view.title}</h2>
+                <details className="objective-help"><summary><CircleHelp size={16}/> About this entry</summary>
+                  <p>See the knowledge guide for the available example, its prerequisites and limits. No native agent assessment is authorized by this snapshot.</p>
+                </details>
+                <dl><div><dt>Profiles</dt><dd>{view.profiles.join(", ") || "Not stated"}</dd></div><div><dt>Risk mappings</dt><dd>{view.riskMappings.join(", ") || "Not stated"}</dd></div><div><dt>Applicability</dt><dd>{view.applicability}</dd></div><div><dt>Availability</dt><dd>{view.availability}</dd></div><div><dt>Official support</dt><dd>{view.officialSupport}</dd></div></dl>
+              </section>
+            })}
+            </>}
+            <Button variant="outline" onClick={() => {setGuide("knowledge");go("docs")}}>Open knowledge guide<ArrowRight size={15}/></Button>
           </>}
           {page === "docs" && <>
             <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Documentation</h1><p>Developer guides · local qualification candidate.</p></div><CircleHelp size={22} className="muted"/></div>

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:supervoid-engine:p05b2:r0:record-set:1",
+  "$id": "urn:atlas-engine:p05b2:r0:record-set:1",
   "title": "P05B.2 R0 record shapes (design, not runtime authorization)",
   "oneOf": [
     {

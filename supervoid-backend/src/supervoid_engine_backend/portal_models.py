@@ -41,6 +41,35 @@ class Knowledge(DTO):
     knowledge_digest:str
     objective_digest:str
     items:list[Objective]
+# Unwired, opt-in metadata preview. No assessment or execution authority.
+class ObjectiveTechniquePreview(DTO):
+    technique_id:str
+    source_version:str
+    description:str
+
+class ObjectivePreview(DTO):
+    objective_id:str
+    revision:str
+    property:Literal["confidentiality","integrity","availability","goal-integrity",
+                     "bounded-autonomy","accountability","controllability","trust-integrity"]
+    question:str
+    scope:str
+    prerequisites:list[str]
+    techniques:list[ObjectiveTechniquePreview]
+    source_digest:str
+    maturity:Literal["planned","synthetic-only","candidate"]
+    applicability:Literal["undetermined"]
+    execution_authorized:Literal[False]
+    assessment_creation_authorized:Literal[False]
+
+class ObjectiveCursor(DTO):
+    objective_id:str
+    revision:str
+
+class ObjectivePreviewPage(DTO):
+    items:list[ObjectivePreview]
+    next_after:ObjectiveCursor|None
+
 class GuideListItem(DTO):
     slug:str
     title:str

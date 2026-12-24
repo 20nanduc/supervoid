@@ -12,11 +12,18 @@ import sys
 
 FRONT=("src","public","tests",".supervoid-contracts","index.html","package.json","package-lock.json","tsconfig.app.json","tsconfig.node.json","tsconfig.json","vite.config.ts","components.json","eslint.config.js")
 BACK=("src","tests","docs","contracts","migrations","pyproject.toml","README.md")
-PLATFORM=("Dockerfile",".dockerignore","requirements.txt","asset_loader.py","container_app.py","provision.py","database.py","test_container.py","local_auth.py","auth_admin.py","test_auth_transport.py","test_instance_host.py","compose.yaml","empty.env")
-TESTS=("model.test.mjs","navigation.test.mjs","portal-client.test.mjs","connected-state.test.mjs","service-health.test.mjs")
+PLATFORM=("Dockerfile",".dockerignore","requirements.txt","asset_loader.py","container_app.py","catalog_manifest.py","objective_catalog.json","provision.py","database.py","test_container.py","local_auth.py","auth_admin.py","test_auth_transport.py","test_instance_host.py","compose.yaml","empty.env")
 ROOT=Path(__file__).absolute().parent.parent
+from importlib.util import spec_from_file_location,module_from_spec
+profile_spec=spec_from_file_location("foundation_build_profile",ROOT/"packages/supervoid-dev/src/supervoid_engine_dev/build_profile.py")
+profile=module_from_spec(profile_spec);profile_spec.loader.exec_module(profile)
+TESTS=profile.FRONTEND_TEST_FILES
 def need(ok,label):
     if not ok: raise RuntimeError(label)
+def check_profile_sources(front,back):
+    need(set(back)==set(profile.BACKEND_FILES),"backend source inventory")
+    need({n for n in front if n.startswith("tests/") and n.endswith(".test.mjs")}==
+         {"tests/"+n for n in TESTS},"frontend test inventory")
 def check(p):
     for q in (*p.parents,p):
         if q.exists() or q.is_symlink():
@@ -67,11 +74,17 @@ def main():
     runtime_cs=dict(cs)
     (context/"compose.yaml").write_bytes(template.read_bytes())
     runtime_cs["compose.yaml"]=hashlib.sha256(template.read_bytes()).hexdigest()
-    need(len(bs)==44,"backend source count")
+    check_profile_sources(fs,bs)
     wheel_root=a.wheels.absolute();check(wheel_root)
     from importlib.util import spec_from_file_location,module_from_spec
     spec=spec_from_file_location("atlas_build_wheels",ROOT/"tools/build_wheels.py")
     mod=module_from_spec(spec);spec.loader.exec_module(mod);PINS=mod.PINS
+    from importlib.metadata import version
+    need(all(version(name)==expected for name,expected in PINS.items()),"installed wheel versions")
+    from supervoid_engine_dev import build_profile as installed_profile
+    need(all(getattr(installed_profile,name)==getattr(profile,name) for name in
+             ("PROFILE_ID","BACKEND_TEST_COUNT","FRONTEND_TEST_COUNT","BACKEND_FILES","FRONTEND_TEST_FILES")),
+         "installed build profile mismatch")
     names=("supervoid-engine","supervoid-engine-ske","supervoid-engine-adv-001","supervoid-engine-offline")
     inventory=json.loads((wheel_root/"wheel-inventory.json").read_bytes())
     wheels={}
@@ -101,17 +114,17 @@ def main():
         "r=unittest.TextTestRunner().run("
         "unittest.defaultTestLoader.discover(str(root/'tests'))); "
         "sys.exit(0 if r.wasSuccessful() and "
-        "r.testsRun==124 and not r.skipped else 2)"
+        "r.testsRun=="+str(profile.BACKEND_TEST_COUNT)+" and not r.skipped else 2)"
     )
     cmd([sys.executable,"-I","-B","-c",backend_test,context/"backend"],out,env)
-    print("CANONICAL BACKEND REGRESSION: 124/124 PASS",flush=True)
+    print(f"CANONICAL BACKEND REGRESSION: {profile.BACKEND_TEST_COUNT}/{profile.BACKEND_TEST_COUNT} PASS",flush=True)
     fixture=out/"synthetic-api-responses.json"
     cmd([sys.executable,"-I","-B",ROOT/"tools/capture_synthetic_fixture.py","--backend",context/"backend","--out",fixture],out,env)
     env["ATLAS_PORTAL_FIXTURE_PATH"]=str(fixture)
     cmd([a.node,a.npm_cli,"ci","--no-audit","--no-fund"],front,env)
     result=subprocess.run([str(a.node),"--experimental-strip-types","--test","--test-reporter=tap",*(str(front/"tests"/n) for n in TESTS)],cwd=front,env=env,check=False,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace")
     print(result.stdout,flush=True)
-    need(result.returncode==0 and all(re.search(r"(?m)^# "+k+" "+str(v)+r"$",result.stdout) for k,v in {"tests":55,"pass":55,"fail":0,"skipped":0,"cancelled":0,"todo":0}.items()),"frontend tests")
+    need(result.returncode==0 and all(re.search(r"(?m)^# "+k+" "+str(v)+r"$",result.stdout) for k,v in {"tests":profile.FRONTEND_TEST_COUNT,"pass":profile.FRONTEND_TEST_COUNT,"fail":0,"skipped":0,"cancelled":0,"todo":0}.items()),"frontend tests")
     cmd([a.node,front/"node_modules/typescript/bin/tsc","-b"],front,env)
     cmd([a.node,front/"node_modules/vite/bin/vite.js","build"],front,env)
     sys.path.insert(0,str(context))
@@ -125,8 +138,8 @@ def main():
     for base,items,expected in ((f,FRONT,fs),(b,BACK,bs),(c,PLATFORM,cs),(front,FRONT,fs),(context/"backend",BACK,bs),(context,PLATFORM,runtime_cs)):
         need(tree(base,items)==expected,"source drift")
     need(all(hashlib.sha256((context/n).read_bytes()).hexdigest()==h for n,h in wheels.items()),"wheel drift")
-    (out/"build-receipt.json").write_text(json.dumps({"frontend_tests":55,"host_gate_mode":"loopback-instance-v1","backend_sources":len(bs),"frontend":fs,"backend":bs,"platform":runtime_cs,"wheels":wheels,"assets":pins,"execution_authorized":False},sort_keys=True,indent=2),encoding="utf-8")
-    print("PRODUCT INTEGRATION BUILD CONTEXT PASS; 55 FRONTEND TESTS; NO SERVICE START")
+    (out/"build-receipt.json").write_text(json.dumps({"build_profile":profile.PROFILE_ID,"backend_tests":profile.BACKEND_TEST_COUNT,"frontend_test_files":list(TESTS),"frontend_tests":profile.FRONTEND_TEST_COUNT,"host_gate_mode":"loopback-instance-v1","backend_sources":len(bs),"frontend":fs,"backend":bs,"platform":runtime_cs,"wheels":wheels,"assets":pins,"execution_authorized":False},sort_keys=True,indent=2),encoding="utf-8")
+    print(f"PRODUCT INTEGRATION BUILD CONTEXT PASS; {profile.FRONTEND_TEST_COUNT} FRONTEND TESTS; NO SERVICE START")
 if __name__=="__main__":
     try:main()
     except Exception as e:print("BUILD REFUSED:",type(e).__name__,str(e) if isinstance(e,RuntimeError) else "",file=sys.stderr);sys.exit(2)

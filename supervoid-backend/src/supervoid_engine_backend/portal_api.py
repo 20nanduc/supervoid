@@ -7,12 +7,18 @@ from .projects import Projects,Invalid,Missing
 from .reports import Reports
 from .portal import Portal
 from . import portal_models as models
+from .objective_catalog_candidate import ObjectiveCatalog,Property
+from .assessments import label
 from .portal_catalogue import package_catalogue,knowledge_catalogue,guides,guide,status
 
-def build_portal_app(*,human=None,projects=None,reports=None,portal=None):
+def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objective_preview=None):
     if any(x is not None for x in (human,projects,reports,portal)) and not (
         type(human) is HumanAccess and type(projects) is Projects and type(reports) is Reports and type(portal) is Portal):
         raise ValueError("complete portal composition required")
+    # Candidate preview is opt-in only: the production composition does not
+    # supply it. The caller owns authentication of every input descriptor.
+    if objective_preview is not None and (type(objective_preview) is not ObjectiveCatalog or human is None):
+        raise ValueError("complete preview composition required")
     app=build_app(access=human,project_service=projects)
     app.title="ATLAS ENGINE Developer Portal"
     app.version="0.1.4"
@@ -31,6 +37,32 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None):
         except Missing:return error(404,"resource not found")
         except Invalid:return error(400,"invalid request")
         except Exception:return error(503,"portal unavailable")
+    if objective_preview is not None:
+        @app.get("/api/v1/portal/objectives-preview",response_model=models.ObjectivePreviewPage,include_in_schema=False)
+        def objective_cards(request:Request):
+            def get(_):
+                q=request.query_params
+                limit=q.get("limit","25")
+                if not limit.isascii() or not limit.isdecimal() or len(limit)>2 or not 1<=int(limit)<=50:
+                    raise Invalid("invalid page size")
+                try:
+                    prop=Property(q["property"]) if "property" in q else None
+                except ValueError:
+                    raise Invalid("invalid property") from None
+                aid=q.get("after_id"); rev=q.get("after_revision")
+                if (aid is None)!=(rev is None):
+                    raise Invalid("invalid cursor")
+                if aid is not None:
+                    label(aid);label(rev)
+                items=objective_preview.list(prop)
+                if aid is not None:
+                    items=[item for item in items if (item["objective_id"],item["revision"])>(aid,rev)]
+                limit=int(limit)
+                cursor=({"objective_id":items[limit-1]["objective_id"],"revision":items[limit-1]["revision"]}
+                        if len(items)>limit else None)
+                return {"items":items[:limit],"next_after":cursor}
+            return invoke(request,get,models.ObjectivePreviewPage,("property","limit","after_id","after_revision"))
+
     @app.get("/api/v1/portal/status",response_model=models.PortalStatus)
     def portal_status(request:Request):return invoke(request,lambda _:status(),models.PortalStatus)
     @app.get("/api/v1/portal/packages",response_model=models.Packages)

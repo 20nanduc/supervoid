@@ -1,0 +1,115 @@
+"""Disposable session-bound assessment repository experiment.
+
+The injected trusted connection factory receives an already authenticated
+HumanPrincipal and must return a new idle PostgreSQL connection. This module
+checks the database session's independently mapped identity on that *same*
+transaction before each operation. It is not a credential broker, a production
+migration, or a guarantee against compromise of the application or factory.
+"""
+from contextlib import closing
+from datetime import datetime, timezone
+from uuid import UUID
+
+from .assessment_postgres_candidate import ObjectiveUnavailable
+from .assessments import Assessment, NewAssessment
+from .projects import Conflict, HumanPrincipal, Invalid, Missing, uuid4_text
+
+
+class SessionBoundAssessmentCandidate:
+    def __init__(self, connect, *, acknowledge_disposable_identity_risk=False):
+        if acknowledge_disposable_identity_risk is not True:
+            raise ValueError("session identity experiment: disposable tests only")
+        if not callable(connect):
+            raise ValueError("connection factory required")
+        self._connect = connect
+
+    @staticmethod
+    def _identity(cur, principal):
+        cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", ())
+        cur.execute("SELECT organization_id,user_id FROM public.sv_candidate_session_identity()", ())
+        row = cur.fetchone()
+        if row is None:
+            raise Missing("assessment not found")
+        if not isinstance(row, tuple) or len(row) != 2:
+            raise Invalid("invalid database identity")
+        try:
+            actual = tuple(UUID(str(value)) for value in row)
+        except (ValueError, TypeError, AttributeError):
+            raise Invalid("invalid database identity") from None
+        if actual != (UUID(principal.organization_id), UUID(principal.user_id)):
+            raise Missing("assessment not found")
+
+    @staticmethod
+    def _principal(principal):
+        if type(principal) is not HumanPrincipal:
+            raise Invalid("human principal required")
+
+    @staticmethod
+    def _record(row):
+        if not isinstance(row, tuple) or len(row) != 6:
+            raise Invalid("invalid database record")
+        timestamp = row[5]
+        if not isinstance(timestamp, datetime) or timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise Invalid("invalid database record")
+        return Assessment(str(row[0]), str(row[1]), row[2], row[3], row[4],
+                          timestamp.astimezone(timezone.utc).isoformat(timespec="milliseconds"))
+
+    def create(self, principal, command, candidate):
+        self._principal(principal)
+        if type(command) is not NewAssessment or type(candidate) is not Assessment:
+            raise Invalid("invalid assessment")
+        if (candidate.name, candidate.objective_id, candidate.objective_revision) != (
+                command.name, command.objective_id, command.objective_revision):
+            raise Invalid("invalid assessment")
+        with closing(self._connect(principal)) as conn:
+            try:
+                with conn.cursor() as cur:
+                    self._identity(cur, principal)
+                    cur.execute("SELECT * FROM public.sv_candidate_create_for_session(%s,%s,%s,%s,%s,%s,%s)",
+                        (UUID(candidate.project_id), UUID(command.request_id), UUID(candidate.assessment_id),
+                         candidate.name, candidate.objective_id, candidate.objective_revision,
+                         datetime.fromisoformat(candidate.created_at)))
+                    row = cur.fetchone()
+                    if not isinstance(row, tuple) or len(row) != 7:
+                        raise Invalid("invalid database result")
+                    if row[0] == "not_found":
+                        raise Missing("assessment not found")
+                    if row[0] == "unavailable":
+                        raise ObjectiveUnavailable("objective unavailable")
+                    if row[0] == "conflict":
+                        raise Conflict("request conflict")
+                    if row[0] not in ("created", "replayed"):
+                        raise Invalid("invalid database result")
+                    record = self._record(row[1:])
+                    if (record.project_id != candidate.project_id or
+                        (record.name, record.objective_id, record.objective_revision) !=
+                            (candidate.name, candidate.objective_id, candidate.objective_revision) or
+                        (row[0] == "created" and record.assessment_id != candidate.assessment_id)):
+                        raise Invalid("invalid database result")
+                    result = (record, row[0] == "created")
+                conn.commit()
+                return result
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def get(self, principal, project_id, assessment_id):
+        self._principal(principal)
+        uuid4_text(project_id)
+        uuid4_text(assessment_id)
+        with closing(self._connect(principal)) as conn:
+            try:
+                with conn.cursor() as cur:
+                    self._identity(cur, principal)
+                    cur.execute("SELECT * FROM public.sv_candidate_get_for_session(%s,%s)",
+                                (UUID(project_id), UUID(assessment_id)))
+                    row = cur.fetchone()
+                    result = None if row is None else self._record(row)
+                    if result is not None and (result.project_id != project_id or
+                                               result.assessment_id != assessment_id):
+                        raise Invalid("invalid database result")
+                conn.commit()
+                return result
+            except BaseException:
+                conn.rollback()
+                raise

@@ -23,12 +23,25 @@ def verify(path,pin):
             names.add(n);folded.add(n.casefold())
         need(z.testzip() is None,"ZIP CRC")
         m=json.loads(z.read("source-manifest.json"))
-        expected={"source/"+n:h for n,h in m["source_sha256"].items()}|{"wheelhouse/"+n:h for n,h in m["wheel_sha256"].items()}|m["extra_sha256"]
+        need(m.get("format")=="supervoid-i01-v1","delivery format")
+        source=m["source_sha256"]
+        wheels=m["wheel_sha256"]
+        need(set(m["extra_sha256"])=={"changes.patch", "program/Supervoid_Resume_I01.md",
+            "program/Supervoid_Development_and_Research_Plan.md", "program/Supervoid_Production_Audit_and_Plan.md",
+            "program/Supervoid_Acceptance_Register.csv", "program/Supervoid_Carry_Forward_Checklist.html",
+            "program/I01-checkpoint.json"},"delivery extras")
+        need(all(k.endswith(".whl") and "/" not in k for k in wheels),"wheel names")
+        need(not any(k.endswith(".whl") for k in source),"unexpected source wheel")
+        expected={"supervoid/"+n:h for n,h in source.items()}|{
+            "supervoid/release/wheelhouse/"+n:h for n,h in wheels.items()}|m["extra_sha256"]
         need(names==set(expected)|{"source-manifest.json"},"inventory")
-        need(len(m["source_sha256"])==m["source_file_count"] and len(m["wheel_sha256"])==7,"source/wheel count")
+        need(len(source)==m["source_file_count"] and len(wheels)==8,"source/wheel count")
         for n,h in expected.items():need(digest(z.read(n))==h,"member digest: "+n)
+        inv=z.read("supervoid/release/wheel-inventory.json")
+        need(digest(inv)=="5803c1e172b793df37bdee83b5e0e3a8017413e194b58f42083b18546112eb80"
+             and json.loads(inv)==wheels,"candidate inventory")
         need(m["promotion_authorized"] is False and m["execution_authorized"] is False,"release boundary")
-        print(f"ARCHIVE VERIFIED: {len(rows)} entries; {m['source_file_count']} source files; 7 wheels; qualification only")
+        print(f"ARCHIVE VERIFIED: {len(rows)} entries, {len(source)} source files, 8 wheels, qualification only")
         return m
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("archive",type=Path);p.add_argument("--expected",required=True)

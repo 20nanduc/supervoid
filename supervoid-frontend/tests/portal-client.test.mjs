@@ -17,6 +17,14 @@ test('real in-process list response; explicit relative URL and credential policy
     assert.equal(init.cache,'no-store'); assert.equal(init.headers.Authorization,'Bearer '+token)
   }).list()
   assert.deepEqual(result,fixture.list.body); assert.equal(Object.isFrozen(result.items),true)
+  const objectives=await client(fixture.objective_preview,(path,init)=>{
+    assert.equal(path,'/api/v1/portal/objectives-preview?limit=25')
+    assert.equal(init.headers.Authorization,'Bearer '+token)
+  }).objectivePreview()
+  assert.deepEqual(objectives,fixture.objective_preview.body)
+  assert.equal(objectives.items[0].objective_id,'AE-OBJ-001')
+  assert.equal(objectives.items[0].execution_authorized,false)
+  assert.equal(objectives.items[0].assessment_creation_authorized,false)
 })
 test('real first and second cursor pages',async()=>{
   const first=await client(fixture.first).list(1)

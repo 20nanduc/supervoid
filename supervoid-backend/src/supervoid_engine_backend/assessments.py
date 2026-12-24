@@ -1,0 +1,127 @@
+"""Named-assessment service contracts; not wired to the portal or a database.
+
+The repository MUST atomically verify project membership, write permission,
+objective eligibility and idempotency. HumanPrincipal represents a previously
+verified identity, not proof of authentication.
+"""
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Protocol
+from uuid import uuid4
+import re
+
+from .projects import HumanPrincipal, Invalid, Missing, text, uuid4_text
+
+_LABEL = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}\Z", re.ASCII)
+
+
+def label(value):
+    if type(value) is not str or _LABEL.fullmatch(value) is None:
+        raise Invalid("invalid objective reference")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class NewAssessment:
+    request_id: str
+    name: str
+    objective_id: str
+    objective_revision: str
+
+    def __post_init__(self):
+        uuid4_text(self.request_id)
+        object.__setattr__(self, "name", text(self.name, maximum=120))
+        label(self.objective_id)
+        label(self.objective_revision)
+
+
+@dataclass(frozen=True, slots=True)
+class Assessment:
+    assessment_id: str
+    project_id: str
+    name: str
+    objective_id: str
+    objective_revision: str
+    created_at: str
+
+    def __post_init__(self):
+        uuid4_text(self.assessment_id)
+        uuid4_text(self.project_id)
+        if self.assessment_id == self.project_id:
+            raise Invalid("invalid identifier")
+        object.__setattr__(self, "name", text(self.name, maximum=120))
+        label(self.objective_id)
+        label(self.objective_revision)
+        if type(self.created_at) is not str or len(self.created_at) > 48:
+            raise Invalid("invalid timestamp")
+        try:
+            parsed = datetime.fromisoformat(self.created_at)
+        except ValueError:
+            raise Invalid("invalid timestamp") from None
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise Invalid("invalid timestamp")
+
+    def public(self):
+        return {"assessment_id": self.assessment_id, "project_id": self.project_id,
+                "name": self.name, "objective_id": self.objective_id,
+                "objective_revision": self.objective_revision, "created_at": self.created_at,
+                "state": "draft", "execution_authorized": False}
+
+
+class AssessmentRepository(Protocol):
+    """Explicit injection only; no default storage or auth implementation.
+
+    create is atomic: authenticate upstream, then enforce current membership and
+    write access, exact eligible objective revision, scoped idempotency and
+    immutable binding in the same trusted transaction. A retry returns the
+    original (record, False); differing content raises Conflict. Missing scope
+    must not disclose existence. get enforces current read access and scope.
+    """
+    def create(self, principal: HumanPrincipal, command: NewAssessment,
+               candidate: Assessment) -> tuple[Assessment, bool]: ...
+    def get(self, principal: HumanPrincipal, project_id: str,
+            assessment_id: str) -> Assessment | None: ...
+
+
+class Assessments:
+    """Unwired service. Construction does not enable any endpoint or execution."""
+    def __init__(self, repository: AssessmentRepository):
+        if not callable(getattr(repository, "create", None)) or not callable(getattr(repository, "get", None)):
+            raise ValueError("complete repository required")
+        self.repository = repository
+
+    @staticmethod
+    def _principal(principal):
+        if type(principal) is not HumanPrincipal:
+            raise Invalid("human principal required")
+
+    def create(self, principal, project_id, command):
+        self._principal(principal)
+        uuid4_text(project_id)
+        if type(command) is not NewAssessment:
+            raise Invalid("assessment command required")
+        candidate = Assessment(str(uuid4()), project_id, command.name, command.objective_id,
+                               command.objective_revision,
+                               datetime.now(timezone.utc).isoformat(timespec="milliseconds"))
+        result = self.repository.create(principal, command, candidate)
+        if type(result) is not tuple or len(result) != 2 or type(result[1]) is not bool:
+            raise Invalid("invalid repository result")
+        record, created = result
+        if (type(record) is not Assessment or record.project_id != project_id
+            or (record.name, record.objective_id, record.objective_revision) !=
+               (command.name, command.objective_id, command.objective_revision)
+            or (created and record.assessment_id != candidate.assessment_id)):
+            raise Invalid("invalid repository result")
+        return record, created
+
+    def get(self, principal, project_id, assessment_id):
+        self._principal(principal)
+        uuid4_text(project_id)
+        uuid4_text(assessment_id)
+        result = self.repository.get(principal, project_id, assessment_id)
+        if result is None:
+            raise Missing("assessment not found")
+        if (type(result) is not Assessment or result.project_id != project_id
+            or result.assessment_id != assessment_id):
+            raise Invalid("invalid repository result")
+        return result

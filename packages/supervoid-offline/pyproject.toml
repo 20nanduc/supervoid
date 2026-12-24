@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "supervoid-engine-offline"
-version = "0.1.3"
+version = "0.1.4"
 description = "ATLAS ENGINE local historical fixture review SDK (no target execution)"
 requires-python = ">=3.12"
-dependencies = ["supervoid-engine==1.0.0", "supervoid-engine-ske==0.1.0", "supervoid-engine-adv-001==0.1.0"]
+dependencies = ["supervoid-engine==1.0.0", "supervoid-engine-ske==0.1.1", "supervoid-engine-adv-001==0.1.1"]
 
 [project.scripts]
 supervoid-offline = "supervoid_engine_local.cli:main"

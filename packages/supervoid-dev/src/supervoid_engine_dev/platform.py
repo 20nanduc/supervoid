@@ -5,8 +5,9 @@ from hashlib import sha256
 from importlib.metadata import version
 import base64, json, os, re, secrets, shutil, socket, stat, subprocess, sys
 from uuid import UUID
+from . import build_profile as foundation_profile
 
-PINS={"supervoid-engine":"1.0.0","supervoid-engine-ske":"0.1.0","supervoid-engine-adv-001":"0.1.0","supervoid-engine-integration":"0.1.1","supervoid-engine-admission":"0.1.1","supervoid-engine-offline":"0.1.3","supervoid-engine-dev":"0.1.16"}
+PINS={"supervoid-engine":"1.0.0","supervoid-engine-ske":"0.1.1","supervoid-engine-adv-001":"0.1.1","supervoid-engine-integration":"0.1.2","supervoid-engine-admission":"0.1.2","supervoid-engine-offline":"0.1.4","supervoid-engine-dev":"0.1.18"}
 PROJECT="supervoid-engine-integrated-local"
 IMAGE="supervoid-engine-local:fix06-0.1.9"
 COMPOSE=Path(__file__).with_name("compose.yaml")
@@ -19,7 +20,7 @@ def instance_contract(instance=None,port=None):
     need(type(instance) is str and INSTANCE_PATTERN.fullmatch(instance) is not None and not instance.endswith("-"),"invalid instance identifier")
     need(type(port) is int and 1024<=port<=65535 and port!=8766,"explicit non-default loopback port required")
     need("supervoid-engine-"+instance!=PROJECT,"existing project identifier reserved")
-    return "supervoid-engine-"+instance,port,"supervoid-engine-local:instance-"+instance+"-0.1.16","ATLAS-ENGINE-INSTANCE-"+instance
+    return "supervoid-engine-"+instance,port,"supervoid-engine-local:instance-"+instance+"-0.1.18","ATLAS-ENGINE-INSTANCE-"+instance
 
 def instance_compose(project,port,image):
     original=COMPOSE.read_text(encoding="utf-8")
@@ -55,10 +56,26 @@ def digest(p): return sha256(p.read_bytes()).hexdigest()
 def write(p,b):
     with p.open("xb") as f: f.write(b)
 def read(p): return json.loads(checked(p,"file").read_text(encoding="utf-8"))
-def verify_build(out):
+def verify_build_profile(out):
     out=checked(out,"dir"); r=read(out/"build-receipt.json"); ctx=checked(out/"context","dir")
-    need(r["frontend_tests"]==55 and r["backend_sources"]==44 and r.get("host_gate_mode")=="loopback-instance-v1" and r["execution_authorized"] is False,"build receipt")
-    need(len(r["backend"])==44 and 0<len(r["assets"])<=100,"build inventory bounds")
+    need(r.get("host_gate_mode")=="loopback-instance-v1" and r.get("execution_authorized") is False,"build receipt")
+    if "build_profile" not in r:
+        # Preserve the original verified 0.1.17 receipt profile exactly.
+        need(r["frontend_tests"]==55 and r["backend_sources"]==44 and len(r["backend"])==44,"legacy build receipt")
+        backend_test_count=124
+    else:
+        need(r.get("build_profile")==foundation_profile.PROFILE_ID,"unknown build profile")
+        need(type(r.get("frontend_tests")) is int and r["frontend_tests"]==foundation_profile.FRONTEND_TEST_COUNT
+             and type(r.get("backend_tests")) is int and r["backend_tests"]==foundation_profile.BACKEND_TEST_COUNT
+             and type(r.get("backend_sources")) is int and r["backend_sources"]==len(foundation_profile.BACKEND_FILES)
+             and r.get("frontend_test_files")==list(foundation_profile.FRONTEND_TEST_FILES)
+             and type(r.get("frontend")) is dict
+             and {n for n in r["frontend"] if n.startswith("tests/") and n.endswith(".test.mjs")}==
+                 {"tests/"+n for n in foundation_profile.FRONTEND_TEST_FILES}
+             and type(r.get("backend")) is dict
+             and set(r["backend"])==set(foundation_profile.BACKEND_FILES),"foundation build receipt")
+        backend_test_count=foundation_profile.BACKEND_TEST_COUNT
+    need(0<len(r["assets"])<=100,"build inventory bounds")
     expected={**{"backend/"+n:h for n,h in r["backend"].items()},**{"dist/"+n:h for n,h in r["assets"].items()},**r["platform"],**r["wheels"]}
     need(set(r["wheels"])=={"offline-requirements.txt"}|{"wheelhouse/"+n.replace("-","_")+"-"+PINS[n]+"-py3-none-any.whl" for n in ("supervoid-engine","supervoid-engine-ske","supervoid-engine-adv-001","supervoid-engine-offline")},"wheel receipt")
     files={}
@@ -69,7 +86,9 @@ def verify_build(out):
     need(all(files[n]==h for n,h in expected.items()),"build drift")
     need(read(ctx/"assets.json")==r["assets"],"asset manifest")
     need((ctx/"compose.yaml").read_bytes()==COMPOSE.read_bytes(),"canonical compose mismatch")
-    return ctx
+    return ctx,backend_test_count
+def verify_build(out):
+    return verify_build_profile(out)[0]
 def clean_env():
     env=os.environ.copy()
     for n in env:
@@ -212,7 +231,7 @@ foreach($item in $items){
     def init(self):
         self._setup()
         need(self.build_context is not None,"init requires --build-context R3B build output")
-        ctx=verify_build(self.build_context)
+        ctx,backend_test_count=verify_build_profile(self.build_context)
         if self.private.exists():self._empty_private()
         self._port_free()
         need(not self._d("ps","-aq","--filter","label=com.docker.compose.project="+self.project,capture=True).strip(),"project containers already exist")
@@ -229,7 +248,7 @@ foreach($item in $items){
             self._d("build","--tag",self.image,str(ctx))
             image=self._image()
             run=["run","--rm","--pull","never","--network","none","--read-only","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777","--cap-drop","ALL","--security-opt","no-new-privileges",self.image]
-            self._d(*run,"python","-B","-c","import unittest; r=unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('/app/backend/tests')); assert r.wasSuccessful() and r.testsRun==124 and not r.skipped")
+            self._d(*run,"python","-B","-c","import unittest; r=unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('/app/backend/tests')); assert r.wasSuccessful() and r.testsRun=="+str(backend_test_count)+" and not r.skipped")
             self._d(*run,"python","-B","/app/test_auth_transport.py")
             self._d(*run,"python","-B","/app/test_instance_host.py")
             self._c("config","--quiet")

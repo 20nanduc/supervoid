@@ -16,12 +16,16 @@ with tempfile.TemporaryDirectory() as d:
  (ctx/'dist').mkdir();(ctx/'dist/index.html').write_bytes(b'fixture')
  (ctx/'assets.json').write_text(json.dumps(assets))
  wheels={}
- for n in ['supervoid_engine-1.0.0-py3-none-any.whl','supervoid_engine_ske-0.1.0-py3-none-any.whl','supervoid_engine_adv_001-0.1.0-py3-none-any.whl','supervoid_engine_offline-0.1.3-py3-none-any.whl']:
+ for n in ['supervoid_engine-1.0.0-py3-none-any.whl','supervoid_engine_ske-0.1.1-py3-none-any.whl','supervoid_engine_adv_001-0.1.1-py3-none-any.whl','supervoid_engine_offline-0.1.4-py3-none-any.whl']:
   p=ctx/'wheelhouse'/n;p.parent.mkdir(exist_ok=True);shutil.copyfile(b.ROOT/'release/wheelhouse'/n,p);wheels['wheelhouse/'+n]=H(p.read_bytes())
  (ctx/'offline-requirements.txt').write_bytes(b'fixture');wheels['offline-requirements.txt']=H(b'fixture')
- receipt={'frontend_tests':55,'backend_sources':len(back),'host_gate_mode':'loopback-instance-v1','execution_authorized':False,'backend':back,'platform':platform,'assets':assets,'wheels':wheels}
+ receipt={'build_profile':b.profile.PROFILE_ID,'backend_tests':b.profile.BACKEND_TEST_COUNT,
+          'frontend_test_files':list(b.TESTS),'frontend_tests':b.profile.FRONTEND_TEST_COUNT,
+          'backend_sources':len(back),'host_gate_mode':'loopback-instance-v1','execution_authorized':False,
+          'frontend':b.tree(b.ROOT/'supervoid-frontend',b.FRONT),
+          'backend':back,'platform':platform,'assets':assets,'wheels':wheels}
  (root/'build-receipt.json').write_text(json.dumps(receipt))
- assert len(back)==44
+ assert set(back)==set(b.profile.BACKEND_FILES)
  verify_build(root)
  archive=Path(d)/'runtime.zip';pin=package_bundle(root,archive)
  with open_bundle(archive,pin) as extracted: verify_build(extracted)

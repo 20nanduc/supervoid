@@ -26,6 +26,16 @@ export type RunnerReference = Readonly<{project_id:string;run_id:string;report_s
   provenance:"owner-submitted-unverified-reference";actual_security_verdict:null;execution_authorized:false}>
 export type RunnerPage = Readonly<{items:readonly RunnerReference[];next_after:string|null}>
 export type CreateProject = Readonly<{request_id: string; name: string; description?: string}>
+export type ObjectiveProperty = "confidentiality" | "integrity" | "availability" | "goal-integrity" |
+  "bounded-autonomy" | "accountability" | "controllability" | "trust-integrity"
+export type ObjectiveCursor = Readonly<{objective_id:string; revision:string}>
+export type ObjectivePreview = Readonly<{
+  objective_id:string; revision:string; property:ObjectiveProperty; question:string; scope:string
+  prerequisites:readonly string[]; techniques:readonly Readonly<{technique_id:string;source_version:string;description:string}>[]
+  source_digest:string; maturity:"planned"|"synthetic-only"|"candidate"; applicability:"undetermined"
+  execution_authorized:false; assessment_creation_authorized:false
+}>
+export type ObjectivePreviewPage = Readonly<{items:readonly ObjectivePreview[];next_after:ObjectiveCursor|null}>
 type FailureCode = "invalid-input" | "authentication-required" | "forbidden" | "not-found" | "conflict" | "unavailable" | "invalid-response" | "cancelled"
 export class PortalError extends Error {
   readonly code: FailureCode
@@ -45,6 +55,63 @@ function normalized(value: unknown, max: number, empty: boolean, code: FailureCo
   const result = value.normalize("NFC").trim()
   if ((!empty && !result) || [...result].length > max) throw new PortalError(code)
   return result
+}
+const objectiveProperties:readonly ObjectiveProperty[] = ["confidentiality","integrity","availability","goal-integrity",
+  "bounded-autonomy","accountability","controllability","trust-integrity"]
+function objectiveLabel(value:unknown,code:FailureCode):string {
+  if(typeof value!=="string" || !/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(value)) throw new PortalError(code)
+  return value
+}
+function objectiveText(value:unknown,max:number):string {
+  const text=normalized(value,max,false,"invalid-response")
+  if(text!==value) throw new PortalError("invalid-response")
+  return text
+}
+function objectivePage(value:unknown,property:ObjectiveProperty|null,limit:number,after:ObjectiveCursor|null):ObjectivePreviewPage {
+  const page=obj(value,["items","next_after"])
+  if(!Array.isArray(page.items) || page.items.length>limit) throw new PortalError("invalid-response")
+  let previous:ObjectiveCursor|null=after
+  const items:ObjectivePreview[]=page.items.map(value=>{
+    const x=obj(value,["objective_id","revision","property","question","scope","prerequisites","techniques",
+      "source_digest","maturity","applicability","execution_authorized","assessment_creation_authorized"])
+    const objective_id=objectiveLabel(x.objective_id,"invalid-response"),revision=objectiveLabel(x.revision,"invalid-response")
+    if(previous && (objective_id<previous.objective_id || (objective_id===previous.objective_id && revision<=previous.revision)))
+      throw new PortalError("invalid-response")
+    previous={objective_id,revision}
+    if(!objectiveProperties.includes(x.property as ObjectiveProperty) || (property!==null && x.property!==property) ||
+      !Array.isArray(x.prerequisites) || x.prerequisites.length<1 || x.prerequisites.length>32 ||
+      !Array.isArray(x.techniques) || x.techniques.length>32 ||
+      typeof x.source_digest!=="string" || !/^[0-9a-f]{64}$/.test(x.source_digest) ||
+      typeof x.maturity!=="string" || !["planned","synthetic-only","candidate"].includes(x.maturity) || x.applicability!=="undetermined" ||
+      x.execution_authorized!==false || x.assessment_creation_authorized!==false) throw new PortalError("invalid-response")
+    const prerequisites=x.prerequisites.map((v:unknown)=>objectiveText(v,500))
+    if(new Set(prerequisites).size!==prerequisites.length) throw new PortalError("invalid-response")
+    const seen=new Set<string>()
+    const techniques=x.techniques.map((value:unknown)=>{
+      const t=obj(value,["technique_id","source_version","description"])
+      const technique_id=objectiveLabel(t.technique_id,"invalid-response")
+      if(typeof t.source_version!=="string" || !/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$/.test(t.source_version))
+        throw new PortalError("invalid-response")
+      const key=technique_id+"\0"+t.source_version
+      if(seen.has(key)) throw new PortalError("invalid-response")
+      seen.add(key)
+      return Object.freeze({technique_id,source_version:t.source_version,description:objectiveText(t.description,500)})
+    })
+    return Object.freeze({objective_id,revision,property:x.property as ObjectiveProperty,
+      question:objectiveText(x.question,500),scope:objectiveText(x.scope,1000),
+      prerequisites:Object.freeze(prerequisites),techniques:Object.freeze(techniques),source_digest:x.source_digest,
+      maturity:x.maturity as ObjectivePreview["maturity"],applicability:"undetermined" as const,
+      execution_authorized:false as const,assessment_creation_authorized:false as const})
+  })
+  let next_after:ObjectiveCursor|null=null
+  if(page.next_after!==null) {
+    const next=obj(page.next_after,["objective_id","revision"])
+    next_after=Object.freeze({objective_id:objectiveLabel(next.objective_id,"invalid-response"),
+      revision:objectiveLabel(next.revision,"invalid-response")})
+    if(items.length!==limit || !previous || next_after.objective_id!==previous.objective_id || next_after.revision!==previous.revision)
+      throw new PortalError("invalid-response")
+  }
+  return Object.freeze({items:Object.freeze(items),next_after})
 }
 function project(value: unknown): PortalProject {
   const p = obj(value, ["project_id","name","description","created_at","role","setup_state"])
@@ -205,6 +272,20 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
+    async objectivePreview(property:ObjectiveProperty|null=null,limit=25,after:ObjectiveCursor|null=null,signal?:AbortSignal):Promise<ObjectivePreviewPage> {
+      if(property!==null && !objectiveProperties.includes(property)) throw new PortalError("invalid-input")
+      if(!Number.isSafeInteger(limit) || limit<1 || limit>50) throw new PortalError("invalid-input")
+      let cursor:ObjectiveCursor|null=null
+      const query=new URLSearchParams({limit:String(limit)})
+      if(property!==null) query.set("property",property)
+      if(after!==null) {
+        if(typeof after!=="object" || Array.isArray(after) || Object.keys(after).length!==2 ||
+           !Object.hasOwn(after,"objective_id") || !Object.hasOwn(after,"revision")) throw new PortalError("invalid-input")
+        cursor={objective_id:objectiveLabel(after.objective_id,"invalid-input"),revision:objectiveLabel(after.revision,"invalid-input")}
+        query.set("after_id",cursor.objective_id);query.set("after_revision",cursor.revision)
+      }
+      return objectivePage(await call("/api/v1/portal/objectives-preview?"+query.toString(),"GET",[200],undefined,signal),property,limit,cursor)
+    },
     async list(limit = 25, after: string | null = null, signal?: AbortSignal): Promise<ProjectPage> {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new PortalError("invalid-input")
       const cursor = after === null ? "" : "&after="+uuid(after)

@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "supervoid"
-version = "0.2.0"
+version = "0.2.1rc2"
 description = "Supervoid developer entry point for the agent security assessment platform"
 requires-python = ">=3.12,<3.13"
-dependencies = ["supervoid-engine-dev==0.1.16"]
+dependencies = ["supervoid-engine-dev==0.1.18"]
 
 [project.scripts]
 supervoid = "supervoid.cli:main"

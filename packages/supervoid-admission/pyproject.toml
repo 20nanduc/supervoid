@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "supervoid-engine-admission"
-version = "0.1.1"
+version = "0.1.2"
 description = "ATLAS ENGINE synthetic-only governed admission contract"
 requires-python = ">=3.12"
-dependencies = ["supervoid-engine-integration==0.1.1"]
+dependencies = ["supervoid-engine-integration==0.1.2"]
 [tool.setuptools.packages.find]
 where = ["src"]
