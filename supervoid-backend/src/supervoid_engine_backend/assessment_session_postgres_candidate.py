@@ -8,11 +8,16 @@ migration, or a guarantee against compromise of the application or factory.
 """
 from contextlib import closing
 from datetime import datetime, timezone
+from enum import IntEnum
 from uuid import UUID
 
 from .assessment_postgres_candidate import ObjectiveUnavailable
 from .assessments import Assessment, NewAssessment
 from .projects import Conflict, HumanPrincipal, Invalid, Missing, uuid4_text
+
+
+class AssessmentConnectionUnavailable(RuntimeError):
+    """The candidate connection cannot safely start an assessment transaction."""
 
 
 class SessionBoundAssessmentCandidate:
@@ -22,6 +27,25 @@ class SessionBoundAssessmentCandidate:
         if not callable(connect):
             raise ValueError("connection factory required")
         self._connect = connect
+
+    @staticmethod
+    def _require_idle_connection(conn):
+        """Reject unsuitable psycopg-style connections before issuing SQL.
+
+        The factory must still provide exclusive ownership of a new connection;
+        inspecting connection properties cannot prove that promise or prevent
+        a malicious factory from changing state after this check.
+        """
+        try:
+            mode = conn.autocommit
+            closed = conn.closed
+            broken = conn.broken
+            status = conn.info.transaction_status
+        except Exception:
+            raise AssessmentConnectionUnavailable("unsuitable database connection") from None
+        if (mode is not False or closed is not False or broken is not False or
+                not (type(status) is int or isinstance(status, IntEnum)) or int(status) != 0):
+            raise AssessmentConnectionUnavailable("unsuitable database connection")
 
     @staticmethod
     def _identity(cur, principal):
@@ -62,6 +86,7 @@ class SessionBoundAssessmentCandidate:
                 command.name, command.objective_id, command.objective_revision):
             raise Invalid("invalid assessment")
         with closing(self._connect(principal)) as conn:
+            self._require_idle_connection(conn)
             try:
                 with conn.cursor() as cur:
                     self._identity(cur, principal)
@@ -98,6 +123,7 @@ class SessionBoundAssessmentCandidate:
         uuid4_text(project_id)
         uuid4_text(assessment_id)
         with closing(self._connect(principal)) as conn:
+            self._require_idle_connection(conn)
             try:
                 with conn.cursor() as cur:
                     self._identity(cur, principal)

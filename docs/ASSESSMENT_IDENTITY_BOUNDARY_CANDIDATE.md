@@ -64,6 +64,18 @@ real PostgreSQL before claiming the integrated checks work. Even a successful
 trial does not protect against a compromised authentication service or factory
 that deliberately selects another valid user's credentials and principal.
 
+The disposable session repository rejects connections before issuing SQL if
+they are closed, broken, in autocommit mode, or not in the idle transaction
+state. Scripted connection tests exercise both reads and writes; the disposable
+PostgreSQL harness also contains checks using actual connections, which must be
+run before claiming database-level verification. These checks cannot prove that
+a factory returned a fresh, exclusively owned connection or prevent another
+actor from changing its state after inspection. Pool ownership, cleanup,
+credentials, revocation, and production identity binding remain unresolved.
+An unsuitable connection is a service failure rather than an invalid client
+request. The unwired assessment API returns a generic 503 for that case; this
+does not establish that other database failures are correctly classified.
+
 ## Qualification required before a persistence path is exposed
 
 - Document the threat model, trusted components, identity issuer and precise

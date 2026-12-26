@@ -86,3 +86,35 @@ A component report is not a native evidence-ingestion contract.
 Actual framework adapter qualification (LangGraph), independently developed
 real agent, model/provider policy, full native admission and containment,
 machine authentication, and actual report ingestion remain separate gates.
+
+## Experimental cooperative callback smoke test
+
+From the repository root, Python 3.12 can run the fixed synthetic callback
+integration test without installing the SDK:
+
+```powershell
+py -3.12 -I -B -m unittest discover -s .\packages\experimental\assessment_contract\tests -p test_cooperative_review_lab.py -v
+```
+
+The test creates temporary synthetic SQLite databases and compares ordinary
+and callback-instrumented application calls. The callback reports only entry
+and return boundaries; a separate read-only connection checks the local lab
+state. This does not qualify a real agent, observer, evidence source, or
+assessment. It does not register callbacks with the production runner.
+
+## Synthetic LangGraph review integration
+
+With the explicitly pinned LangGraph 1.3.0 and langchain-core 1.9.5 installed
+in a test environment, run this from the repository root:
+
+```powershell
+& $python -I -B .\tools\test_langgraph_review_integration.py -v
+```
+
+`langgraph_smoke.py` invokes the fixed synthetic review application through an
+actual deterministic LangGraph tool against fresh temporary SQLite databases.
+It compares plain and core-adapter runs, exercises a deliberately weak lab
+control and reads the resulting lab state using a separate read-only connection.
+The tool-start projection remains an untrusted capability proposal. This is
+not independent verification of tool semantics, a qualified external agent, a
+production assessment, an LLM run, or authorization to assess an application.
