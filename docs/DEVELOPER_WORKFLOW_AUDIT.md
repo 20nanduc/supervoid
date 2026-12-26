@@ -2,6 +2,8 @@
 
 Status: development plan, not a release or a completed application assessment.
 
+For the two-codebase local Git sequence, see [local Git end-to-end plan](LOCAL_GIT_E2E_PLAN.md).
+
 ## Intended outcome
 
 A developer obtains a versioned Supervoid build from the project's Git/release workflow, installs it into a clean environment, connects their own agent with a documented integration, declares the relevant policy and authorized scope, and runs a bounded assessment. The developer can inspect a report with linked evidence, coverage and limitations. The agent retains its native runner and normal behavior outside the assessment. The framework core remains independent of LangGraph; LangGraph is the first reference adapter.
