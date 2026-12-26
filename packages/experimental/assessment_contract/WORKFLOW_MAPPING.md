@@ -172,3 +172,172 @@ command does not create an assessment or run an agent. Results and ambiguities
 may expose application structure and should be reviewed before sharing. An
 experimental planning wrapper binds the complete rule content and source
 inspection to the proposal snapshot so changing either makes choices stale.
+
+## Adapter-reported workflow and state metadata
+
+The separate `observation_mapping` experiment accepts a bounded immutable
+sequence of metadata events supplied by a caller. A run context names the
+project, assessment, run, execution, application profile, objective and plan
+revision, prior plan snapshot, and a caller-provided workflow fingerprint.
+Events can describe an input, tool, state capability, or transition between
+steps. Event IDs and strictly increasing sequence numbers prevent accidental
+mixing and duplication; a different application, run, assessment, objective,
+or prior plan is refused. Missing sequence ranges are recorded without filling
+in events.
+
+Matching reported kind and logical resource group adds provisional candidates
+to the existing plan while retaining event references. `OBSERVED` here means
+**the caller reported that origin**; neither the adapter identity nor event
+contents have been independently authenticated. Declared, inferred and reported
+sources remain distinguishable. A trace with no detected sequence gaps is not
+proof of complete observation, and an empty trace is not proof that no action
+occurred. All traces report observation incomplete and independently
+unverified; the resulting plan remains unassessed and cannot authorize a run.
+
+The event contract has no argument, output or state-value fields and is not a
+general secret scrubber: metadata labels may still be sensitive. The module
+does not connect to an agent, register callbacks, enforce passive behavior,
+observe a real workflow, establish ownership of IDs, verify fingerprints,
+validate transitions against an actual graph, manage external state, or
+capture independent evidence. Duplicate delivery and concurrent executions
+need adapter- and state-manager-level controls before product integration.
+
+# Experimental bounded metadata receiver
+
+`metadata_collector.py` accepts preconstructed caller-supplied events for one
+exact run context in a bounded in-memory buffer. Duplicate IDs, foreign contexts
+and non-increasing sequence numbers are rejected. A full or closed collector
+returns an explicit result; snapshots expose rejected, capacity-drop and late
+event counters. Each counter saturates at 1,000,000, which means at least that
+many events were refused. Snapshots are immutable, so obtain a fresh snapshot
+to see attempts made after an earlier snapshot or close.
+
+This is a receiver, not an agent hook, independent observer or completeness
+proof. It does not register callbacks, inspect application state or execute the
+target. Sequence numbers and event provenance are supplied by the caller;
+even a gap-free, loss-free snapshot cannot establish that all events were
+reported. Labels may contain sensitive metadata. Its lock and in-memory
+storage are experimental and have not been qualified for production or for
+non-interference with an application's runtime. No assessment is authorized.
+
+## Experimental mapping of collector snapshots
+
+`collected_mapping.py` provides an opt-in mapping path that retains a snapshot
+alongside provisional reported-event mappings. The derived plan identifier
+includes the trace, refusal counters and closed state; selections against an
+older derived plan fail when a fresh snapshot produces a different identifier.
+This is mismatch detection, not authentication. Counter values are bounded and
+saturate, so further refusals after saturation do not change the identifier.
+The caller must get and map a current snapshot before checking selections: a
+previously returned snapshot or proposal cannot update itself. Late arrivals
+can happen even after a collector has closed.
+
+The existing trace-only mapping API remains available and does not carry
+receiver loss counts. Consumers that need these counts must retain the
+`CollectedProposal` and its snapshot; the contained proposal plan alone does
+not display the counters. Caller-constructed snapshots can contain false
+claims. A zero loss count, a closed receiver or matching identifiers do not prove
+complete or independent observation, nor do they authorize execution.
+
+## Experimental cooperative callback
+
+`cooperative_observer.py` provides an opt-in callback that a workflow must call
+itself with a registered signal key. It never installs a hook or calls the
+application. Descriptors are configured before use and may describe input,
+tool, state or transition metadata; the callback does not capture arguments,
+outputs or state values. Invalid calls and ordinary internal failures are
+counted without storing their supplied values. Receiver loss and callback
+failure counts are carried into the cooperative mapping identifier. Tests use
+synthetic workflows only.
+
+Callbacks can affect timing and consume resources, and the code uses locks.
+Non-interference is not established. Interpreter-level exceptions, process
+termination, missing callbacks, caller impersonation, tampering and sensitive
+configured labels are not controlled. Snapshots and descriptors are untrusted,
+counts saturate, and callers must take a fresh snapshot for subsequent changes.
+No independent evidence, observation completeness or execution authorization
+follows from these callbacks or a no-loss result. This is not connected to the
+existing disabled execution bridge, portal or an external agent.
+
+## Fixed synthetic review workflow integration
+
+The repository's `examples/native_review_lab/cooperative_smoke.py` runs the
+existing deterministic review application in a fresh temporary SQLite
+database. Its opt-in callback reports only wrapper entry and return or error;
+it does not observe a tool call, authorization decision or database write.
+A separate read-only connection reads the lab's committed status. Tests
+compare instrumented and ordinary runs and exercise protected and deliberately
+weak synthetic cases. Their identical boundary metadata with different
+readbacks shows why callback reports cannot determine an objective verdict.
+
+The example is limited to two fixed lab actors and control variants and removes
+its temporary directory after use. It neither accepts a target application path
+nor attaches to the production runner. The local readback is same-user lab
+code, not an authenticated independent examiner. This experiment cannot establish
+an external application's security, actual agent coverage, execution authority,
+observer non-interference, or evidence completeness.
+
+## Experimental native runtime event projection
+
+`native_event_mapping.py` projects selected `tool.started` events from an
+existing core `StructuredExecution` into the provisional mapping contract.
+The caller must supply bounded, explicit exact-component rules, including the
+proposed capability, kind and resource; a matching name is not proof of those
+semantics. The projection checks the run, execution, application, release and
+workflow fingerprint against the supplied context, verifies core record shape,
+and retains links to the original event IDs. Project and assessment identifiers
+are absent from the core execution reference and remain caller assertions.
+
+The projection stores the native status and events, reports core truncation and
+sequence gaps, refuses excessive matching events and binds the derived plan to
+the source and rule metadata. Projected UUIDs are generated once per projection;
+re-projecting identical input generates new IDs and invalidates old selections.
+All labels, source records, fingerprints and mappings remain untrusted. Neither
+a complete runtime status nor a matching event establishes completeness,
+independent evidence, assessment readiness or execution authority. The helper
+never invokes a graph or installs callbacks. A separate deterministic test
+exercises the existing LangGraph adapter when its pinned dependencies exist.
+
+The optional `tools/test_langgraph_review_integration.py` additionally invokes
+the repository's fixed synthetic SQLite review application through a real
+LangGraph tool and the existing core adapter. It compares ordinary and adapter
+execution, exercises protected and deliberately weak controls, and reads the
+lab's final state through a separate read-only connection. The matching tool
+event does not establish the decision, committed state, source authenticity,
+complete observation or any external application's verdict. This is not an
+integration with the production portal or with a third-party agent.
+
+## Experimental tool-name inventory and suggestions
+
+`native_tool_suggestions.py` groups reported core tool-start component labels,
+retains their source event IDs, counts unnamed starts and refuses more than
+512 tool-start records. It compares each eligible component name against
+explicit caller-supplied, exact normalized aliases for existing objective
+requirement IDs. A cross-requirement collision remains ambiguous; several
+tools matching one requirement remain separate suggestions. Unmatched and
+unsupported labels remain visible without becoming proposals.
+
+Suggested associations are `INFERRED`: a label does not establish the tool's
+semantics, authority or resource. There is no automatic rule selection,
+resource binding, execution or assessment verdict. Even an empty or gap-free
+inventory is not complete, and truncation is surfaced. The inventory and
+vocabulary identifiers detect changed inputs, not authenticity. Runtime names
+may themselves contain sensitive information. No portal, third-party agent
+or production assessment path consumes this experiment.
+
+## Explicit selection of inferred native tool suggestions
+
+`native_tool_selection.py` allows a caller to select a non-ambiguous suggested
+component for a specific requirement and explicitly supply a resource label.
+Each selection is bound to the complete suggestion snapshot. Stale, unknown,
+ambiguous, duplicated, over-cardinality or cross-resource choices are refused.
+The resulting mapping retains each reported native event reference and marks
+the associated tool capability as `INFERRED`; existing declared proposals
+remain distinct. Nothing is selected automatically, and the resource label
+is a caller assertion rather than verified access or ownership.
+
+The ordinary mapping's `missing_requirements` describes selections only. Even
+when it is empty, the result is unassessed, source claims are unauthenticated,
+observation and tool semantics are not verified, and execution is not
+authorized. This API is experimental and is not connected to the portal or
+the production runner.

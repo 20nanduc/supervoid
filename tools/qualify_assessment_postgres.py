@@ -59,7 +59,8 @@ def main():
     from supervoid_engine_backend.assessments import Assessments, NewAssessment
     from supervoid_engine_backend.assessment_postgres_candidate import (
         PostgresAssessmentCandidate, ObjectiveUnavailable)
-    from supervoid_engine_backend.assessment_session_postgres_candidate import SessionBoundAssessmentCandidate
+    from supervoid_engine_backend.assessment_session_postgres_candidate import (
+        AssessmentConnectionUnavailable, SessionBoundAssessmentCandidate)
 
     require(docker("info", "--format", "{{.OSType}}").stdout.strip() == "linux",
             "Docker Linux containers required")
@@ -584,6 +585,33 @@ def main():
                     WHERE request_id IN (%s,%s)""",(viewer_request,foreign_request)).fetchone()[0]
                 require(denied_count == 0, "session API denied request wrote a record")
 
+        # Exercise the repository's connection precondition with actual psycopg
+        # connections; these credentials and the database are disposable.
+        print("SESSION EXPERIMENT: checking unsuitable connections", flush=True)
+        for mode in ("autocommit", "active"):
+            for operation in ("create", "get"):
+                connection = psycopg.connect(**login_details("owner"), autocommit=(mode == "autocommit"))
+                if mode == "active":
+                    connection.execute("SELECT 1")
+                rejected_request = uid()
+                candidate_service = Assessments(SessionBoundAssessmentCandidate(
+                    lambda actor: connection, acknowledge_disposable_identity_risk=True))
+                try:
+                    if operation == "create":
+                        candidate_service.create(principal, project.project_id,
+                            NewAssessment(rejected_request, "Rejected connection", "OBJ-TEST", "v1"))
+                    else:
+                        candidate_service.get(principal, project.project_id, record["assessment_id"])
+                except AssessmentConnectionUnavailable:
+                    pass
+                else:
+                    raise RuntimeError("unsuitable connection accepted")
+                require(connection.closed, "rejected connection not closed")
+                with psycopg.connect(**dsn) as probe:
+                    require(probe.execute("SELECT count(*) FROM sv_candidate_assessment WHERE request_id=%s",
+                                         (rejected_request,)).fetchone()[0] == 0,
+                            "unsuitable connection wrote a record")
+
         # Mapping revocation wins when its transaction holds the row first.
         session_appname = "svmap_" + uuid4().hex
         print("SESSION EXPERIMENT: checking mapping revocation", flush=True)
@@ -629,7 +657,8 @@ def main():
                              "viewer", "disabled objective", "restricted role lock refusal",
                              "definer caller privileges", "function idempotency", "function conflict",
                              "concurrent demotion", "revoked member", "session-bound login experiment",
-                             "authenticated session API candidate", "mapping revocation race", "cleanup"],
+                             "authenticated session API candidate", "unsuitable connection refusal",
+                             "mapping revocation race", "cleanup"],
                   "principal_binding_qualified": False,
                   "session_login_experiment": "pass",
                   "session_api_experiment": "pass",

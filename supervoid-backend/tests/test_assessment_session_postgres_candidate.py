@@ -1,5 +1,6 @@
 """Scripted transaction checks; these do not qualify PostgreSQL or credentials."""
 from datetime import datetime, timezone
+from types import SimpleNamespace
 import unittest
 from uuid import UUID, uuid4
 
@@ -29,6 +30,10 @@ class Connection:
     def __init__(self, rows):
         self.rows, self.queries = list(rows), []
         self.commits = self.rollbacks = self.closes = 0
+        self.autocommit = False
+        self.closed = False
+        self.broken = False
+        self.info = SimpleNamespace(transaction_status=0)
     def cursor(self): return Cursor(self)
     def commit(self): self.commits += 1
     def rollback(self): self.rollbacks += 1
