@@ -7,6 +7,7 @@ from supervoid_engine_backend.portal_api import build_portal_app
 from supervoid_engine_backend.auth import BROWSER_LIFETIME,Unauthenticated,Forbidden
 COOKIE="atlas_local_session"
 SESSION="/api/v1/session"
+OBJECTIVES="/api/v1/portal/objectives-preview"
 from asset_loader import load_assets,HEADERS,MIME
 HOST=b"127.0.0.1:8766"
 UUID=r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
@@ -17,13 +18,15 @@ RUNNER_READ=re.compile(r"/api/v1/projects/"+UUID+r"/runner-reports(?:/"+UUID+r")
 GUIDE=re.compile(r"/api/v1/portal/docs/[a-z0-9-]{1,80}")
 FIXED={"/api/v1/projects","/api/v1/portal/status","/api/v1/portal/packages","/api/v1/portal/knowledge","/api/v1/portal/docs"}
 class Gate:
-    def __init__(self,assets,probe,api=None,human=None,host_port=8766):
+    def __init__(self,assets,probe,api=None,human=None,host_port=8766,objective_preview=False):
         if type(host_port) is not int or not 1024<=host_port<=65535:raise ValueError("invalid local host port")
+        if type(objective_preview) is not bool:raise ValueError("invalid objective preview setting")
         self.host=("127.0.0.1:"+str(host_port)).encode("ascii")
         # Cookies are host-scoped, not port-scoped. Distinct names prevent two
         # localhost instances from overwriting each other's browser sessions.
         self.cookie=COOKIE if host_port==8766 else COOKIE+"_"+str(host_port)
         self.assets=dict(assets); self.probe=probe; self.api=api; self.human=human
+        self.objective_preview=objective_preview
     async def __call__(self,scope,receive,send):
         if scope["type"]=="websocket":
             return await send({"type":"websocket.close","code":1008})
@@ -109,13 +112,13 @@ class Gate:
             if write and h(b"origin")!=[b"http://"+self.host]:
                 return await reply({"detail":"session request refused"},403)
             scope={**scope,"headers":[*scope["headers"],(b"authorization",b"AtlasBrowser "+handle.encode("ascii"))]}
-        if not (path in FIXED or PROJECT.fullmatch(path) or GUIDE.fullmatch(path) or VERIFIED_READ.fullmatch(path) or RUNNER_READ.fullmatch(path) or (write and path in (VERIFIED,VERIFIED+"/enroll",VERIFIED+"/revoke"))):
+        if not (path in FIXED or (self.objective_preview and path==OBJECTIVES and scope["method"]=="GET") or PROJECT.fullmatch(path) or GUIDE.fullmatch(path) or VERIFIED_READ.fullmatch(path) or RUNNER_READ.fullmatch(path) or (write and path in (VERIFIED,VERIFIED+"/enroll",VERIFIED+"/revoke"))):
             return await reply({"detail":"service request refused"},404)
         from urllib.parse import parse_qsl
         try:
             q=parse_qsl(scope.get("query_string",b"").decode("ascii"),keep_blank_values=True,strict_parsing=True,max_num_fields=4)
         except (ValueError,UnicodeError):return await reply({"detail":"invalid query"},400)
-        allowed={"limit","after"} if path=="/api/v1/projects" else {"limit","after","fixture_verdict"} if path.endswith("/reports") else {"after"} if RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports") else {"after"} if VERIFIED_READ.fullmatch(path) and path.count("/")==4 else set()
+        allowed={"limit","property","after_id","after_revision"} if path==OBJECTIVES and self.objective_preview else {"limit","after"} if path=="/api/v1/projects" else {"limit","after","fixture_verdict"} if path.endswith("/reports") else {"after"} if RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports") else {"after"} if VERIFIED_READ.fullmatch(path) and path.count("/")==4 else set()
         if len({k for k,v in q})!=len(q) or any(k not in allowed for k,v in q):return await reply({"detail":"invalid query"},400)
         if self.api is None:return await reply({"detail":"service unavailable"},404 if write else 503)
         async def guarded(m):
@@ -142,7 +145,9 @@ def main():
         config=load_config(Path("/run/secrets/auth_config"))
         reads=PostgresPortalReads(e)
         human=HumanAccess(policy_for(config),PostgresIdentityDirectory(e))
-        api=build_portal_app(human=human,projects=Projects(PostgresProjects(e)),reports=Reports(reads),portal=Portal(reads))
+        from catalog_manifest import load_runtime_catalog
+        catalog=load_runtime_catalog(Path("/app/objective_catalog.json"),Path("/app/wheelhouse"))
+        api=build_portal_app(human=human,projects=Projects(PostgresProjects(e)),reports=Reports(reads),portal=Portal(reads),objective_preview=catalog)
         from supervoid_engine_backend.verified_sync import attach_verified_sync
         from supervoid_engine_backend.verified_postgres import PostgresVerifiedSync
         attach_verified_sync(api,human=human,repository=PostgresVerifiedSync(e))
@@ -152,7 +157,7 @@ def main():
         raw_port=os.environ.get("ATLAS_PUBLIC_PORT","8766")
         if not raw_port.isascii() or not re.fullmatch(r"[0-9]{4,5}",raw_port) or not 1024<=int(raw_port)<=65535:
             raise ValueError("invalid portal host-port configuration")
-        app=Gate(assets,lambda:verify_runtime(e),api,human,host_port=int(raw_port))
+        app=Gate(assets,lambda:verify_runtime(e),api,human,host_port=int(raw_port),objective_preview=True)
         uvicorn.run(app,host="0.0.0.0",port=8766,workers=1,proxy_headers=False,access_log=False,server_header=False,ws="none",http="h11",lifespan="off",log_level="critical",limit_concurrency=24,timeout_keep_alive=5)
     finally:e.dispose()
 if __name__=="__main__":

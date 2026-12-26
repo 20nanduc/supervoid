@@ -12,6 +12,7 @@ from zipfile import ZipFile, ZipInfo
 
 from supervoid_engine_dev import platform as p
 from supervoid_engine_dev import runtime_bundle as b
+from supervoid_engine_dev import build_profile as profile
 from supervoid_engine_dev.cli import main
 
 
@@ -51,6 +52,26 @@ class RuntimeBundleTests(unittest.TestCase):
                 z.writestr(n, data)
         return sha256(self.archive.read_bytes()).hexdigest()
 
+    def foundation_receipt(self):
+        receipt=self.build/"build-receipt.json"
+        row=json.loads(receipt.read_text())
+        for name in row["backend"]:
+            (self.ctx/"backend"/name).unlink()
+        backend={}
+        for name in profile.BACKEND_FILES:
+            target=self.ctx/"backend"/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes(b"TEST_ONLY")
+            backend[name]=sha256(b"TEST_ONLY").hexdigest()
+        row.update(build_profile=profile.PROFILE_ID,backend_tests=profile.BACKEND_TEST_COUNT,
+                   frontend_tests=profile.FRONTEND_TEST_COUNT,
+                   frontend_test_files=list(profile.FRONTEND_TEST_FILES),
+                   frontend={"tests/"+name:sha256(b"TEST_ONLY").hexdigest()
+                             for name in profile.FRONTEND_TEST_FILES},
+                   backend_sources=len(backend),backend=backend)
+        receipt.write_text(json.dumps(row))
+        return receipt,row
+
     def reject(self, pin):
         with self.assertRaises((p.Refused, KeyError, OSError, ValueError)):
             with b.open_bundle(self.archive, pin):
@@ -61,6 +82,62 @@ class RuntimeBundleTests(unittest.TestCase):
         row=json.loads(receipt.read_text())
         row["frontend_tests"]=52
         receipt.write_text(json.dumps(row))
+        with self.assertRaises(p.Refused):p.verify_build(self.build)
+
+    def test_legacy_and_foundation_profiles_choose_exact_test_counts(self):
+        self.assertEqual(p.verify_build_profile(self.build)[1],124)
+        self.foundation_receipt()
+        self.assertEqual(p.verify_build_profile(self.build)[1],profile.BACKEND_TEST_COUNT)
+        pin=self.pack()
+        with b.open_bundle(self.archive,pin) as root:
+            self.assertEqual(p.verify_build_profile(root)[1],profile.BACKEND_TEST_COUNT)
+
+    def test_unknown_profile_and_wrong_test_counts_refused(self):
+        receipt,row=self.foundation_receipt()
+        for change in ({"build_profile":"unknown"},{"frontend_tests":55},
+                       {"backend_tests":124},{"backend_tests":True},{"backend_sources":44}):
+            with self.subTest(change=change):
+                receipt.write_text(json.dumps(row|change))
+                with self.assertRaises(p.Refused):p.verify_build(self.build)
+
+    def test_foundation_receipt_cannot_be_relabelled_as_legacy(self):
+        receipt,row=self.foundation_receipt()
+        row.pop("build_profile")
+        row.update(frontend_tests=55,backend_sources=44)
+        receipt.write_text(json.dumps(row))
+        with self.assertRaises(p.Refused):p.verify_build(self.build)
+
+    def test_missing_or_duplicated_frontend_test_registration_refused(self):
+        receipt,row=self.foundation_receipt()
+        tests=row["frontend_test_files"]
+        for altered in (tests[:-1],tests[:-1]+[tests[0]],list(reversed(tests))):
+            with self.subTest(altered=altered):
+                receipt.write_text(json.dumps(row|{"frontend_test_files":altered}))
+                with self.assertRaises(p.Refused):p.verify_build(self.build)
+
+    def test_frontend_snapshot_must_match_registered_test_files(self):
+        receipt,row=self.foundation_receipt()
+        frontend=dict(row["frontend"])
+        frontend.pop(next(iter(frontend)))
+        for changed in (frontend, row["frontend"]|{"tests/unregistered.test.mjs":"0"*64}):
+            with self.subTest(frontend=changed):
+                receipt.write_text(json.dumps(row|{"frontend":changed}))
+                with self.assertRaises(p.Refused):p.verify_build(self.build)
+
+    def test_substituted_backend_name_with_same_count_refused(self):
+        receipt,row=self.foundation_receipt()
+        backend=dict(row["backend"])
+        backend["tests/replaced.py"]=backend.pop(next(iter(backend)))
+        self.assertEqual(len(backend),len(profile.BACKEND_FILES))
+        receipt.write_text(json.dumps(row|{"backend":backend}))
+        with self.assertRaises(p.Refused):p.verify_build(self.build)
+
+    def test_foundation_profile_missing_or_changed_file_refused(self):
+        receipt,row=self.foundation_receipt()
+        target=self.ctx/"backend"/profile.BACKEND_FILES[0]
+        target.write_bytes(b"tampered")
+        with self.assertRaises(p.Refused):p.verify_build(self.build)
+        target.unlink()
         with self.assertRaises(p.Refused):p.verify_build(self.build)
 
     def test_previous_build_without_instance_host_gate_is_refused(self):

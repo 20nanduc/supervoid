@@ -171,4 +171,64 @@ class BrowserSessionTests(unittest.TestCase):
         self.assertEqual(self.c.get("/api/v1/projects",headers={"Cookie":f"atlas_local_session={cookie}; atlas_local_session={cookie}"}).status_code,401)
         self.assertEqual(self.c.post("/api/v1/execute",json={},headers=self.origin).status_code,404)
 
+    def test_objective_catalog_transport_is_opt_in_authenticated_and_read_only(self):
+        from pathlib import Path
+        from fixture_repository import FixtureProjects
+        from fixture_reports import FixtureReports
+        from fixture_portal import FixturePortal
+        from supervoid_engine_backend.projects import Projects
+        from supervoid_engine_backend.reports import Reports
+        from supervoid_engine_backend.portal import Portal
+        from catalog_manifest import load_runtime_catalog
+        base=Path(__file__).resolve().parent
+        wheels=base/"wheelhouse" if (base/"wheelhouse").is_dir() else base.parent/"release/wheelhouse"
+        catalog=load_runtime_catalog(base/"objective_catalog.json",wheels)
+        db=FixtureProjects(Path(self.tmp.name)/"objectives.sqlite",create=True)
+        api=build_portal_app(human=self.access,projects=Projects(db),
+            reports=Reports(FixtureReports(db,create=True)),portal=Portal(FixturePortal(db)),objective_preview=catalog)
+        path="/api/v1/portal/objectives-preview"
+        disabled=TestClient(Gate({},lambda:None,api,self.access),base_url="http://127.0.0.1:8766")
+        self.addCleanup(disabled.close)
+        self.assertEqual(disabled.get(path).status_code,404)
+        c=TestClient(Gate({},lambda:None,api,self.access,objective_preview=True),base_url="http://127.0.0.1:8766")
+        self.addCleanup(c.close)
+        self.assertEqual(c.get(path).status_code,401)
+        self.assertEqual(c.post("/api/v1/session/login",headers={**self.origin,"Authorization":"Bearer "+self.token}).status_code,200)
+        response=c.get(path+"?limit=1&property=integrity")
+        self.assertEqual(response.status_code,200,response.text)
+        item=response.json()["items"][0]
+        self.assertEqual(item["objective_id"],"AE-OBJ-001")
+        self.assertEqual(item["maturity"],"synthetic-only")
+        self.assertFalse(item["execution_authorized"])
+        self.assertFalse(item["assessment_creation_authorized"])
+        self.assertEqual(c.get(path+"?limit=1&limit=2").status_code,400)
+        self.assertEqual(c.get(path+"?token=private").status_code,400)
+        self.assertEqual(c.get(path,headers={"Origin":"https://evil.invalid"}).status_code,403)
+        self.assertEqual(c.post(path,json={}).status_code,404)
+        self.assertEqual(c.get("/api/v2/portal/objectives").status_code,404)
+
+    def test_objective_manifest_rejects_invalid_sources_before_display(self):
+        import json,shutil,tempfile
+        from pathlib import Path
+        from catalog_manifest import load_runtime_catalog
+        base=Path(__file__).resolve().parent
+        wheelhouse=base/"wheelhouse" if (base/"wheelhouse").is_dir() else base.parent/"release/wheelhouse"
+        data=json.loads((base/"objective_catalog.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);wheels=root/"wheels";wheels.mkdir()
+            source=data["sources"][0]
+            shutil.copyfile(wheelhouse/source["wheel"],wheels/source["wheel"])
+            manifest=root/"manifest.json"
+            for change in ({"wheel":"../outside.whl"},{"wheel_sha256":"0"*64},
+                           {"objective_id":"OTHER"},{"property":"not-a-property"},
+                           {"maturity":"released"},{"unexpected":"field"}):
+                altered={"schema_version":1,"sources":[source|change]}
+                manifest.write_text(json.dumps(altered),encoding="utf-8")
+                with self.subTest(change=change),self.assertRaises(ValueError):
+                    load_runtime_catalog(manifest,wheels)
+            manifest.write_text('{"schema_version":1,"schema_version":1,"sources":[]}',encoding="utf-8")
+            with self.assertRaises(ValueError):load_runtime_catalog(manifest,wheels)
+            manifest.write_bytes(b" "*65537)
+            with self.assertRaises(ValueError):load_runtime_catalog(manifest,wheels)
+
 if __name__=="__main__":unittest.main()

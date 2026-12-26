@@ -38,7 +38,8 @@ def main():
             else:
                 raise AssertionError("source drift accepted")
         print(name+": exact pin/runtime source PASS; missing, changed and source drift refused")
-    print("5 approved artifacts; 15 refusal checks PASS")
+    need(bool(FROZEN), "no frozen wheels tested")
+    print(f"{len(FROZEN)} frozen artifact(s), {3*len(FROZEN)} refusal checks PASS")
 
 if __name__=="__main__":
     main()

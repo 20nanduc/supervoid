@@ -14,9 +14,9 @@ from importlib import metadata, util
 from zipfile import ZipFile
 
 PINS = {
-    "supervoid-engine": ("1.0.0", "supervoid_engine", "b599b9d72151a6261f8bcd0481e620c03e622fd1a270c0f0be2f6bc2dd86256f"),
-    "supervoid-engine-ske": ("0.1.0", "supervoid_engine_ske", "70bbe978d232846cb1fecf02a65ba6dac15a4f8a894cf7df8a80f0df20bb9c46"),
-    "supervoid-engine-adv-001": ("0.1.0", "supervoid_engine_adv_001", "4521b259aafde28ce81239f3df045f2f31023188f9280cfe3cd252c5346a9185"),
+    "supervoid-engine": ("1.0.0", "supervoid_engine", "1e7c2da0410a0482f70119ce2c7fd01e9e1cd6866c60a8584abe2c0ceebd8e2a"),
+    "supervoid-engine-ske": ("0.1.1", "supervoid_engine_ske", "7ed8debbecacb80db98ddb6c6fd790126489b2f233e953dd2146509a093a2350"),
+    "supervoid-engine-adv-001": ("0.1.1", "supervoid_engine_adv_001", "b79b8b605b4604e62fe21c8110efabd933a6f4007e1de62bf8a4355147e55d8f"),
 }
 HF02_HASH = "85e2c13eb36dd245f3c88df8caebe3ee7596264bed0eb86a814ff014bc7e932e"
 class PlanningError(ValueError):

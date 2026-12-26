@@ -1,5 +1,7 @@
 # Supervoid
 
+**Working candidate 0.2.1rc2** · [Run the single-objective review lab](docs/I01.md). This is the entry point for the local reference exercise. The installation notes below describe the previous development release.
+
 Supervoid is a local, developer-first agent security assessment research
 candidate. Version 0.2.0 supports historical synthetic evidence review and an
 optional local portal. Independent native agent assessment is not qualified.

@@ -64,6 +64,8 @@ def main():
     links = 0
     for doc in docs:
         content = doc.read_text(encoding="utf-8")
+        # PowerShell casts inside complete fenced examples are not Markdown links.
+        content = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$", "", content)
         for target in re.findall(r"\]\(([^)]+)\)", content):
             path = target.split("#", 1)[0]
             if not path or "://" in path:

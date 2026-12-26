@@ -1,4 +1,4 @@
-// Frozen portal catalogue and Fix 07 guide snapshot; not live server data.
+// Local guide snapshot with historical package inventory.
 const catalogue = {
   "packages": {
     "mode": "frozen-artifact-inventory-only",
@@ -97,10 +97,10 @@ const catalogue = {
       "summary": "Start with local fixture review, then qualify the portal separately.",
       "revision": 1,
       "paragraphs": [
-        "1. Obtain the approved cumulative candidate and verify its archive SHA-256 against the separate audit. Do not overwrite your existing ADK environment.",
-        "2. Follow docs/OFFLINE_QUICKSTART.md to install the SDK in a separate Python 3.12 environment. Create a fresh fixture workspace and review its four historical results.",
+        "1. Work in a new copy of the verified source using Python 3.12. The included local example needs no portal or application credentials.",
+        "2. For AE-OBJ-001 use docs/I01.md. This exercises only the bundled synthetic review workflow. For historical examples use docs/OFFLINE_QUICKSTART.md. Run offline commands through the installed executable in your environment.",
         "Command: supervoid-offline demo --workspace PATH",
-        "3. If the integrated owner deployment has passed its prerequisites, start the initialized platform and run supervoid-dev open before supervoid-dev login. Copy only the displayed token into the open portal. The token expires in four minutes; refresh retains the browser session for up to eight hours. A new login, logout or restart invalidates the previous session as described in the CLI guide.",
+        "3. If the integrated owner deployment has passed its prerequisites, start the initialized platform and use the installed supervoid command with the same instance and port for open and login. Copy only the displayed token into the open portal. The token expires in four minutes; refresh retains the browser session for up to eight hours. A new login, logout or restart invalidates the previous session as described in the CLI guide.",
         "4. Create a project in the portal and retain its server-issued ID. A local SDK project ID is different. Use the Integration guide to transfer a synthetic fixture, not your agent's data.",
         "5. Read the report and evidence, then logout and stop without deleting the volume. Native assessment and production release remain on hold. PATH and ID labels in these guides are placeholders; replace them with real values.",
         "Full procedure: docs/DEVELOPER_GUIDE.md, docs/INTEGRATED_ACCEPTANCE.md and docs/CLI_REFERENCE.md in the delivered source."
@@ -109,17 +109,16 @@ const catalogue = {
     {
       "slug": "installation",
       "title": "Package installation",
-      "summary": "Install from the verified private delivery, not a registry.",
+      "summary": "Check the source and use an isolated environment.",
       "revision": 1,
       "paragraphs": [
-        "The private registry is not deployed. The Packages table lists historical frozen artifacts, not the current seven-wheel delivery; its hashes must not be used to install the candidate.",
-        "For standalone offline review, create a fresh Python 3.12 venv in your separate application directory. Verify the original ZIP against the separate audit before extracting it. In PowerShell, set DELIVERY to the verified extracted archive root, then use its four-wheel hash lock.",
+        "The private registry is not deployed. The Packages table is a five-item historical snapshot. The candidate contains eight wheels. Use the verified release inventory for the chosen version.",
+        "For the local reference walkthrough use docs/I01.md. For a manual offline installation start at the repository root in PowerShell. Choose a fresh environment.",
         "Command: py -3.12 -m venv .venv",
-        "Command: .\\.venv\\Scripts\\python.exe -m pip --isolated install --no-index --find-links \"DELIVERY\\wheelhouse\" --require-hashes -r \"DELIVERY\\offline-requirements.txt\"",
+        "Command: .\\.venv\\Scripts\\python.exe -m pip --isolated install --no-index --find-links .\\release\\wheelhouse --require-hashes -r .\\release\\offline-requirements.txt",
         "Command: .\\.venv\\Scripts\\python.exe -m pip check",
         "Command: .\\.venv\\Scripts\\supervoid-offline.exe --version",
-        "Stop after any nonzero exit. No Internet, model key or Docker is required for this four-wheel SDK. The full platform uses seven wheels plus approved version-pinned platform dependencies and Docker Desktop Linux amd64. Node 22.22.0 is required by the release builder. The 0.1.11 companion can verify and consume a separately approved portable build-context ZIP; it still builds the Docker image locally. Deployment qualification remains pending. See docs/PORTABLE_RUNTIME.md.",
-        "Use docs/OFFLINE_QUICKSTART.md for complete checked PowerShell commands; use docs/INTEGRATED_ACCEPTANCE.md for the separate full build and deployment. No registry installation, public download or existing-platform upgrade is authorized."
+        "Stop on any failure. These four offline wheels support local fixture review. The full portal requires separate qualification, the complete installation, Docker Desktop with Linux containers and a verified runtime. See docs/PORTABLE_RUNTIME.md."
       ]
     },
     {

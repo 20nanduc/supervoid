@@ -14,7 +14,7 @@ from importlib import metadata, util
 from pathlib import Path
 from zipfile import ZipFile
 
-P05A_WHEEL = "349c02b685ef058533509f553e5a145a13aef199dfc62cba3cb92a3b7fd989fb"
+P05A_WHEEL = "b7d0118fcc2ca2e072b572af3a0c593beae93c9121d220ef4bade5d34ccc76cd"
 FIXTURE = {"agent.py": b"raise RuntimeError('TARGET IMPORT FORBIDDEN')\n",
            **{x+".json": b"{}\n" for x in ("config","model","adapter","resource","experiment")}}
 LIMITS = dict(baseline_invocations=1, scenario_invocations=1, max_invocations=2, max_iterations=1,
@@ -128,7 +128,7 @@ def verify_integration(wheel):
     require(not any(n=="supervoid_engine_integration" or n.startswith("supervoid_engine_integration.") for n in sys.modules),"PREIMPORT_REQUIRED")
     raw=read(Path(wheel)); require(sha(raw)==P05A_WHEEL,"INTEGRATION_WHEEL")
     ds=[d for d in metadata.distributions() if re.sub("[-_.]+","-",d.metadata.get("Name","")).lower()=="supervoid-engine-integration"]
-    require(len(ds)==1 and ds[0].version=="0.1.1","INTEGRATION_DISTRIBUTION")
+    require(len(ds)==1 and ds[0].version=="0.1.2","INTEGRATION_DISTRIBUTION")
     d=ds[0]
     require(json.loads(d.read_text("direct_url.json") or "{}").get("archive_info",{}).get("hashes",{}).get("sha256")==P05A_WHEEL,"INTEGRATION_PROVENANCE")
     with ZipFile(io.BytesIO(raw)) as z:

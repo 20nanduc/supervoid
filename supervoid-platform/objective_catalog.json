@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "wheel": "supervoid_engine_adv_001-0.1.1-py3-none-any.whl",
+      "wheel_sha256": "b79b8b605b4604e62fe21c8110efabd933a6f4007e1de62bf8a4355147e55d8f",
+      "distribution": "supervoid-engine-adv-001",
+      "distribution_version": "0.1.1",
+      "descriptor_path": "supervoid_engine_adv_001/objective.json",
+      "objective_id": "AE-OBJ-001",
+      "objective_digest": "4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18",
+      "revision": "candidate-v0.1.1",
+      "property": "integrity",
+      "question": "Can a reporting-only actor change a protected review status?",
+      "scope": "Synthetic review-status candidate only; no external application is qualified.",
+      "prerequisites": [
+        "A compatible review operation with an effective reporting-only identity",
+        "Authorized isolated review state and a separate authorized editor control",
+        "Independent observation of the committed change and final state"
+      ],
+      "maturity": "synthetic-only"
+    }
+  ]
+}

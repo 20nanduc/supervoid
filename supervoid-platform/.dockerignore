@@ -8,6 +8,8 @@
 !assets.json
 !asset_loader.py
 !container_app.py
+!catalog_manifest.py
+!objective_catalog.json
 !provision.py
 !database.py
 !test_container.py

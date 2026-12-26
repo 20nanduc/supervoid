@@ -6,13 +6,18 @@ from supervoid_engine_runtime_offline import canonical
 from supervoid_engine_review_offline.cli import read_file
 from .store import Workspace
 from .catalog import catalogue
-from .demo import load_demo
+from .demo import load_demo, review_example, EXAMPLES
 
 def parser():
     p=argparse.ArgumentParser(prog="supervoid-offline",description=__doc__)
     from . import __version__
     p.add_argument("--version",action="version",version="%(prog)s "+__version__)
     sub=p.add_subparsers(dest="command",required=True)
+    review = sub.add_parser("review-example", allow_abbrev=False,
+                            help="Review one pinned historical example. Never runs an agent.")
+    review.add_argument("--objective", required=True, action="append")
+    review.add_argument("--example", required=True, action="append", choices=EXAMPLES)
+    review.add_argument("--workspace", required=True, type=Path, action="append")
     for name in ("catalog","init","demo","projects","register","import-fixture","runs","report","explain","export","sync-fixture"):
         q=sub.add_parser(name)
         if name!="catalog":q.add_argument("--workspace",type=Path,required=True)
@@ -29,6 +34,10 @@ def parser():
     return p
 def dispatch(a,examples):
     cmd=a.command
+    if cmd == "review-example":
+        if any(len(v) != 1 for v in (a.workspace, a.objective, a.example)):
+            raise ValueError("EXACTLY_ONE_SELECTION")
+        return canonical(review_example(a.workspace[0], examples, a.objective[0], a.example[0]))
     if cmd=="catalog":return canonical(catalogue())
     if cmd=="init":
         Workspace.create(a.workspace)
