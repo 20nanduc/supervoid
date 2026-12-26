@@ -8,6 +8,8 @@ optional local portal. Independent native agent assessment is not qualified.
 
 ## Start here
 
+For the current first-target plan and its open gaps, see the [developer workflow audit](docs/DEVELOPER_WORKFLOW_AUDIT.md).
+
 1. [Install from GitHub](docs/PRIVATE_GITHUB_INSTALL.md) using Python 3.12 and
    the eight bundled internal wheels.
 2. [External developer guide](docs/SUPERVOID_ONBOARDING.md) explains the
