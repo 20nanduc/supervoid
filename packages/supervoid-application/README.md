@@ -1,5 +1,53 @@
 # Application graph binding: development candidate
 
+## Declaration preflight development candidate
+
+Version 0.1.0.dev2 adds the installed `supervoid-preflight` command. It
+reads a draft and a declaration manifest as JSON and proposes matches for
+AE-OBJ-001 revision `v1`. Its vocabulary is provisional. The output is
+unassessed, cannot authorize execution and does not establish that declarations
+are accurate. It does not load an application, execute a graph, connect to
+its database or call a model. The command reads the two files supplied by the
+developer.
+
+The draft format is:
+
+```json
+{"project_id":"11111111-1111-4111-8111-111111111111",
+ "assessment_id":"22222222-2222-4222-8222-222222222222",
+ "name":"Review","objective_id":"AE-OBJ-001","objective_revision":"v1"}
+```
+
+A manifest provides `schema_version: 1`, an `application` object with
+`application_id`, `release`, `input_schema_id` and `adapter_id`, and a
+`declarations` array. Each declaration has `capability`, `kind`,
+`resource_group`, `resource_ref` and `source`. The four provisional
+kind/group pairs are request/input, review-change/review,
+review-readback/review and boundary-evidence/review. Use a shared resource
+reference for the same review. Every label is a developer assertion.
+
+```powershell
+supervoid-preflight --draft draft.json --manifest manifest.json `
+  --project-id 11111111-1111-4111-8111-111111111111 `
+  --assessment-id 22222222-2222-4222-8222-222222222222 --application-id my-app
+```
+
+The command compares these identifiers and can compare a prior
+`--expected-snapshot`. These values are caller-supplied and do not
+authenticate the caller, draft or project. The current CLI does not retrieve
+the draft from the portal or persist a mapping. Snapshot identity is for change
+detection only. Matching labels do not prove review semantics, actor identity,
+state isolation, trusted boundary or examiner evidence. Duplicate and ambiguous
+candidate declarations remain visible. Do not treat a single candidate as a
+verified selection.
+
+The private mapping modules are copied from the experimental contracts with
+package-relative imports for this development candidate. Review and reconcile
+the copies before production. The existing `dev-wheelhouse` and
+`verify_wheel.py` refer to the previous dev1 build. Build dev2 in a clean
+environment and test its wheel separately. The developer CLI, portal,
+authenticated draft lookup, selection and actual assessment are future work.
+
 This separate installable candidate preserves a native graph's returned value while exposing the existing core adapter's structured observation. It is not the assessment runner, a security verdict, an authorization boundary, or a supported general adapter. The application owner must authorize and isolate runs; the existing runner and policy controls remain responsible for assessment execution.
 
 The wrapper is one-use and requires a fresh `ExecutionRef` for every run. Its `invoke` returns the native result or propagates the native exception; `observation` retains the core adapter status separately. An `INCOMPLETE` observation is not a success finding. The core adapter snapshots inputs and changes native configuration, so transparent behavior is not guaranteed; qualify output, side effects, errors, state, concurrency, lifecycle and cleanup against each target. The binding does not add lifecycle markers or fabricate tool events.
