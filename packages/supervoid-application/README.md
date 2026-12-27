@@ -2,6 +2,10 @@
 
 ## Declaration preflight development candidate
 
+Development version 0.1.0.dev3 additionally reports resource groups whose
+present candidate rows have no resource reference in common. This identifies
+conflicting declarations. A common reference remains an unverified claim.
+
 Version 0.1.0.dev2 adds the installed `supervoid-preflight` command. It
 reads a draft and a declaration manifest as JSON and proposes matches for
 AE-OBJ-001 revision `v1`. Its vocabulary is provisional. The output is

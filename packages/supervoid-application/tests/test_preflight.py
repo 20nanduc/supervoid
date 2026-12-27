@@ -75,6 +75,32 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["requirements"][1]["availability"], "multiple-candidates")
         self.assertFalse(result["execution_authorized"])
 
+    def test_resource_conflict_and_common_ambiguous_choice(self):
+        d = draft()
+        value = manifest("a", ("message", "write", "read", "audit"))
+        value["declarations"][2]["resource_ref"] = "different-review"
+        result = check(d, parse(value), expected_application="a")
+        self.assertEqual(result["resource_conflicts"], [{
+            "resource_group": "review",
+            "requirements": ["review-change", "review-readback", "boundary-evidence"]}])
+        self.assertFalse(result["execution_authorized"])
+        # An alternative shared resource makes selection possible but does not
+        # make the ambiguous declaration verified or ready.
+        value["declarations"].append(value["declarations"][2] | {
+            "capability": "second-read", "resource_ref": "review-record"})
+        result = check(d, parse(value), expected_application="a")
+        self.assertEqual(result["resource_conflicts"], [])
+        self.assertEqual(result["requirements"][2]["availability"], "multiple-candidates")
+        self.assertEqual(result["readiness"], "unassessed")
+
+    def test_missing_resource_is_missing_not_conflict(self):
+        d = draft()
+        value = manifest("a", ("message", "write", "read", "audit"))
+        del value["declarations"][2]
+        result = check(d, parse(value), expected_application="a")
+        self.assertEqual(result["requirements"][2]["availability"], "missing")
+        self.assertEqual(result["resource_conflicts"], [])
+
     def test_installed_cli_does_not_import_target_and_refuses_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
