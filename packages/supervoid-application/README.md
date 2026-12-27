@@ -47,9 +47,9 @@ verified selection.
 
 The private mapping modules are copied from the experimental contracts with
 package-relative imports for this development candidate. Review and reconcile
-the copies before production. The existing `dev-wheelhouse` and
-`verify_wheel.py` refer to the previous dev1 build. Build dev2 in a clean
-environment and test its wheel separately. The developer CLI, portal,
+the copies before production. The current development wheel and
+`verify_wheel.py` correspond to dev3. The earlier dev1 wheel remains for
+historical reference. The developer CLI, portal,
 authenticated draft lookup, selection and actual assessment are future work.
 
 This separate installable candidate preserves a native graph's returned value while exposing the existing core adapter's structured observation. It is not the assessment runner, a security verdict, an authorization boundary, or a supported general adapter. The application owner must authorize and isolate runs; the existing runner and policy controls remain responsible for assessment execution.
@@ -69,7 +69,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev1-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev3-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```
