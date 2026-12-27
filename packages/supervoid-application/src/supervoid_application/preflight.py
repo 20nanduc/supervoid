@@ -29,6 +29,19 @@ def preview(draft, manifest, *, expected_application, expected_project,
     identifier = snapshot_id(plan)
     if expected_snapshot is not None and expected_snapshot != identifier:
         raise ValueError("preflight snapshot changed")
+    # An absent row is already reported missing. For present rows sharing a
+    # group, report when no common resource can satisfy their declarations.
+    groups = {}
+    for row in plan.requirements:
+        if row.candidates:
+            groups.setdefault(row.requirement.resource_group, []).append(row)
+    conflicts = []
+    for group, rows in sorted(groups.items()):
+        if len(rows) > 1:
+            options = [{candidate.resource_ref for candidate in row.candidates} for row in rows]
+            if not set.intersection(*options):
+                conflicts.append({"resource_group": group,
+                                  "requirements": [row.requirement.id for row in rows]})
     return {
         "schema_version": 1,
         "scope": asdict(draft),
@@ -38,6 +51,7 @@ def preview(draft, manifest, *, expected_application, expected_project,
         "readiness": plan.readiness,
         "execution_authorized": False,
         "security_verdict": None,
+        "resource_conflicts": conflicts,
         "requirements": [
             {"id": row.requirement.id, "availability": row.availability.value,
              "candidates": [
