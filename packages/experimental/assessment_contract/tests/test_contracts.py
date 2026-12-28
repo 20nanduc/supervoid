@@ -12,6 +12,16 @@ def uid():
 
 
 class ContractTests(unittest.TestCase):
+    def test_legacy_imports_resolve_to_maintained_contract_types(self):
+        import pickle
+        from supervoid_application._mapping.contracts import ApplicationProfile as MaintainedProfile
+        from supervoid_application._mapping.workflow_mapping import ObjectivePlan as MaintainedPlan
+        from workflow_mapping import ObjectivePlan
+        self.assertIs(ApplicationProfile, MaintainedProfile)
+        self.assertIs(ObjectivePlan, MaintainedPlan)
+        # Historic references to the experimental module name remain readable.
+        self.assertIs(pickle.loads(b'ccontracts\nApplicationProfile\n.'), MaintainedProfile)
+
     def test_different_applications_map_same_requirement_without_code_changes(self):
         a = ApplicationProfile('app-one', 'v1', 'chat-input-v1', 'langgraph-v1')
         b = ApplicationProfile('app-two', 'v2', 'object-input-v1', 'http-adapter-v1')

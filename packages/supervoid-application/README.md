@@ -10,9 +10,10 @@ authenticated roles or execution permission. Open objects and unsupported
 schema keywords remain visible or are refused. The source schema and rules
 are bound into the preview snapshot. An example rule format is in
 `packages/experimental/assessment_contract/examples/generic-input-rules.json`.
-The newly included schema-inspection modules are copies of the experimental
-contracts with package-relative imports, and must be consolidated before
-production to avoid drift.
+The maintained implementations are in this package. Their historical
+experimental module names are compatibility wrappers that import the same
+contract types. The wrapper source checkout needs this package source or an
+installed compatible application package.
 
 Development version 0.1.0.dev6 can bind caller-supplied, exact-revision
 objective metadata and an independently supplied digest to a preflight
@@ -71,10 +72,9 @@ state isolation, trusted boundary or examiner evidence. Duplicate and ambiguous
 candidate declarations remain visible. Do not treat a single candidate as a
 verified selection.
 
-The private mapping modules are copied from the experimental contracts with
-package-relative imports for this development candidate. Review and reconcile
-the copies before production. The current development wheel and
-`verify_wheel.py` correspond to dev7. The earlier development wheels remain for
+The shared mapping contracts have one maintained implementation in this
+package. Historical experimental imports delegate to it for compatibility.
+The current development wheel and `verify_wheel.py` correspond to dev8. The earlier development wheels remain for
 historical reference. The developer CLI, portal,
 authenticated draft lookup, selection and actual assessment are future work.
 
@@ -95,7 +95,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev7-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev8-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```

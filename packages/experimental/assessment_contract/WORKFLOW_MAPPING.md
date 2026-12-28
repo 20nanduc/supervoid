@@ -1,8 +1,10 @@
 # Inert workflow mapping candidate
 
-This module explores a framework-independent planning contract. It is not wired
-to the CLI, database, portal, runner, observer, policy engine or an agent. It
-collects no application data and cannot run a workflow.
+These compatibility imports delegate shared mapping contracts to the
+`supervoid-application` package. Installed preflight uses a subset for inert
+declaration and optional input-schema suggestions. This does not connect the
+experimental contracts to a database, runner, policy engine or agent and it
+cannot run a workflow.
 
 An objective plan identifies a versioned set of logical requirements and a
 bounded directed acyclic graph of steps. A step references requirements and
