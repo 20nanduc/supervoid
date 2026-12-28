@@ -36,11 +36,21 @@ def main():
     from test_portal_assessment_candidate import PortalAssessmentTests
     from test_assessment_preflight_contract import AssessmentPreflightContractTests
     suite = unittest.TestSuite()
-    for cls in (PortalAssessmentTests, AssessmentPreflightContractTests):
+    expected = ((PortalAssessmentTests, {
+        "test_default_unwired_and_body_guards_remain_active",
+        "test_invalid_candidate_composition_rejected",
+        "test_later_registered_service_remains_reachable",
+        "test_objective_is_project_scoped_and_revision_must_match_exactly",
+        "test_scoped_creation_read_retry_and_revocation"}),
+        (AssessmentPreflightContractTests, {
+        "test_authenticated_record_maps_without_authorizing_execution",
+        "test_pinned_catalog_v1_reaches_preflight_without_aliasing",
+        "test_scoped_descriptor_to_installed_preview"}))
+    for cls, required in expected:
         # Only the tests declared here, not the inherited fixture suites.
         names = sorted(name for name in cls.__dict__ if name.startswith("test_") and callable(getattr(cls, name)))
-        if not names:
-            raise RuntimeError("integration tests missing")
+        if set(names) != required:
+            raise RuntimeError("integration test inventory changed")
         suite.addTests(cls(name) for name in names)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() and not result.skipped else 1
