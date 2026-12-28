@@ -93,3 +93,13 @@ does not establish that other database failures are correctly classified.
 
 This finding and its resolution apply to any agent integration. They do not
 change the security semantics of AE-OBJ-001 or qualify an external assessment.
+# Browser transport candidate
+
+The assessment API and loopback gate support an explicit test-only browser
+transport setting. The gate rejects externally supplied internal session
+headers and requires a same-origin request for browser writes. It translates a
+valid browser cookie into the internal scheme, which the assessment API accepts
+only when explicitly enabled. This must be composed behind the trusted gate;
+the backend alone cannot distinguish an externally injected internal header.
+Both settings remain disabled in the default runtime. The disposable repository
+does not establish production database identity or grant execution authority.

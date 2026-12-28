@@ -12,21 +12,24 @@ from asset_loader import load_assets,HEADERS,MIME
 HOST=b"127.0.0.1:8766"
 UUID=r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 PROJECT=re.compile(r"/api/v1/projects/"+UUID+r"(?:/dashboard|/reports(?:/"+UUID+r")?)?")
+ASSESSMENTS=re.compile(r"/api/v1/projects/"+UUID+r"/assessments(?:/"+UUID+r")?")
 VERIFIED="/api/v1/verified-fixtures"
 VERIFIED_READ=re.compile(VERIFIED+r"/"+UUID+r"(?:/"+UUID+r")?")
 RUNNER_READ=re.compile(r"/api/v1/projects/"+UUID+r"/runner-reports(?:/"+UUID+r")?")
 GUIDE=re.compile(r"/api/v1/portal/docs/[a-z0-9-]{1,80}")
 FIXED={"/api/v1/projects","/api/v1/portal/status","/api/v1/portal/packages","/api/v1/portal/knowledge","/api/v1/portal/docs"}
 class Gate:
-    def __init__(self,assets,probe,api=None,human=None,host_port=8766,objective_preview=False):
+    def __init__(self,assets,probe,api=None,human=None,host_port=8766,objective_preview=False,assessment_preview=False):
         if type(host_port) is not int or not 1024<=host_port<=65535:raise ValueError("invalid local host port")
         if type(objective_preview) is not bool:raise ValueError("invalid objective preview setting")
+        if type(assessment_preview) is not bool:raise ValueError("invalid assessment preview setting")
         self.host=("127.0.0.1:"+str(host_port)).encode("ascii")
         # Cookies are host-scoped, not port-scoped. Distinct names prevent two
         # localhost instances from overwriting each other's browser sessions.
         self.cookie=COOKIE if host_port==8766 else COOKIE+"_"+str(host_port)
         self.assets=dict(assets); self.probe=probe; self.api=api; self.human=human
         self.objective_preview=objective_preview
+        self.assessment_preview=assessment_preview
     async def __call__(self,scope,receive,send):
         if scope["type"]=="websocket":
             return await send({"type":"websocket.close","code":1008})
@@ -41,6 +44,7 @@ class Gate:
             or any(key.lower()==b"forwarded" or key.lower().startswith(b"x-forwarded-") for key,_ in scope["headers"])):
             return await reply({"detail":"service request refused"},403)
         write=scope["method"]=="POST" and path in ("/api/v1/projects",SESSION+"/login",SESSION+"/logout",VERIFIED,VERIFIED+"/enroll",VERIFIED+"/revoke") or (scope["method"]=="POST" and RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports"))
+        write = write or (self.assessment_preview and scope["method"]=="POST" and ASSESSMENTS.fullmatch(path) and path.endswith("/assessments"))
         if scope["method"]!="GET" and not write:return await reply({"detail":"service request refused"},404)
         if write:
             if scope.get("query_string") or h(b"transfer-encoding") or len(h(b"content-length"))!=1 or not re.fullmatch(rb"[0-9]{1,7}",h(b"content-length")[0]):
@@ -112,7 +116,7 @@ class Gate:
             if write and h(b"origin")!=[b"http://"+self.host]:
                 return await reply({"detail":"session request refused"},403)
             scope={**scope,"headers":[*scope["headers"],(b"authorization",b"AtlasBrowser "+handle.encode("ascii"))]}
-        if not (path in FIXED or (self.objective_preview and path==OBJECTIVES and scope["method"]=="GET") or PROJECT.fullmatch(path) or GUIDE.fullmatch(path) or VERIFIED_READ.fullmatch(path) or RUNNER_READ.fullmatch(path) or (write and path in (VERIFIED,VERIFIED+"/enroll",VERIFIED+"/revoke"))):
+        if not (path in FIXED or (self.objective_preview and path==OBJECTIVES and scope["method"]=="GET") or (self.assessment_preview and ASSESSMENTS.fullmatch(path)) or PROJECT.fullmatch(path) or GUIDE.fullmatch(path) or VERIFIED_READ.fullmatch(path) or RUNNER_READ.fullmatch(path) or (write and path in (VERIFIED,VERIFIED+"/enroll",VERIFIED+"/revoke"))):
             return await reply({"detail":"service request refused"},404)
         from urllib.parse import parse_qsl
         try:

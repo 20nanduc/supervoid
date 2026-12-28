@@ -64,7 +64,9 @@ class BodyGuard:
         self.app = app
 
 
-def build_assessment_candidate_app(*, human=None, service=None):
+def build_assessment_candidate_app(*, human=None, service=None, allow_browser_transport=False):
+    if type(allow_browser_transport) is not bool:
+        raise ValueError("invalid browser transport setting")
     if (human is None) != (service is None):
         raise ValueError("complete candidate composition required")
     if human is not None and (type(human) is not HumanAccess or type(service) is not Assessments):
@@ -91,8 +93,10 @@ def build_assessment_candidate_app(*, human=None, service=None):
         if human is None:
             raise AuthUnavailable()
         headers = request.headers.getlist("authorization")
-        # AtlasBrowser is internal transport syntax, not accepted from clients.
-        if len(headers) != 1 or headers[0].partition(" ")[0].lower() != "bearer":
+        # The internal scheme is allowed only when the caller explicitly
+        # composes this app behind a gate that rejects external injection.
+        scheme = headers[0].partition(" ")[0] if len(headers) == 1 else ""
+        if scheme.lower() != "bearer" and not (allow_browser_transport and scheme == "AtlasBrowser"):
             raise Unauthenticated()
         return human.authenticate(headers, action)
 

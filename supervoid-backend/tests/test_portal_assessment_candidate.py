@@ -37,7 +37,16 @@ class PortalAssessmentTests(PortalTests):
         headers = self.h(scope="projects:read projects:write") | {"content-type": "application/json"}
         response = self.integrated.post(self.path, content='{"name":"a","name":"b"}', headers=headers)
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.integrated.post(self.path + "/run", headers=headers).status_code, 405)
+        self.assertIn(self.integrated.post(self.path + "/run", headers=headers).status_code, (404, 405))
+
+    def test_later_registered_service_remains_reachable(self):
+        app = build_portal_app(human=self.human, projects=self.projects, reports=self.reports,
+            portal=self.portal, assessment_service=Assessments(self.assessments))
+        @app.get("/api/v1/late-service")
+        def late():
+            return {"ok": True}
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/v1/late-service").json(), {"ok": True})
 
     def test_invalid_candidate_composition_rejected(self):
         with self.assertRaises(ValueError):

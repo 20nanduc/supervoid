@@ -94,6 +94,21 @@ def preview(draft, manifest, *, expected_application, expected_project,
     }
 
 
+def preview_assessment_record(record, manifest, *, expected_application,
+                              expected_project, expected_assessment,
+                              expected_snapshot=None):
+    """Validate a supplied portal-shaped record and preview without execution.
+
+    This function does not retrieve or authenticate the record. Its result
+    retains caller-asserted identity and does not imply current access.
+    """
+    draft = draft_from_assessment(record, expected_project=expected_project,
+                                  expected_assessment=expected_assessment)
+    return preview(draft, manifest, expected_application=expected_application,
+                   expected_project=expected_project, expected_assessment=expected_assessment,
+                   expected_snapshot=expected_snapshot)
+
+
 def _read_bounded(path):
     with Path(path).open("rb") as stream:
         data = stream.read(MAX_BYTES + 1)

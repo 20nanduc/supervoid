@@ -10,10 +10,12 @@ from . import portal_models as models
 from .objective_catalog_candidate import ObjectiveCatalog,Property
 from .assessments import label
 from .assessments import Assessments
-from .assessment_api_candidate import build_assessment_candidate_app
+from .assessment_api_candidate import BodyGuard, build_assessment_candidate_app
 from .portal_catalogue import package_catalogue,knowledge_catalogue,guides,guide,status
 
-def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objective_preview=None,assessment_service=None):
+def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objective_preview=None,assessment_service=None,assessment_browser_transport=False):
+    if type(assessment_browser_transport) is not bool or (assessment_browser_transport and assessment_service is None):
+        raise ValueError("invalid assessment transport")
     if any(x is not None for x in (human,projects,reports,portal)) and not (
         type(human) is HumanAccess and type(projects) is Projects and type(reports) is Reports and type(portal) is Portal):
         raise ValueError("complete portal composition required")
@@ -100,11 +102,14 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
     @app.get("/api/v1/projects/{project_id}/reports/{run_id}",response_model=models.Report)
     def report(project_id:str,run_id:str,request:Request):
         return invoke(request,lambda p:reports.get(p,project_id,run_id),models.Report)
-    # Keep the candidate's own request guards and authentication middleware.
-    # Its repository and principal-binding guarantees remain the caller's
-    # responsibility; default production composition does not enable it.
+    # Attach only explicit routes, so other services registered later remain
+    # reachable. Keep the candidate's bounded JSON guard on the parent app.
+    # Repository guarantees remain the caller's responsibility.
     if assessment_service is not None:
-        app.mount("/", build_assessment_candidate_app(human=human, service=assessment_service))
+        candidate = build_assessment_candidate_app(human=human, service=assessment_service,
+                  allow_browser_transport=assessment_browser_transport)
+        app.add_middleware(BodyGuard)
+        app.router.routes.extend(candidate.router.routes)
     original_openapi=app.openapi
     def openapi():
         schema=original_openapi()

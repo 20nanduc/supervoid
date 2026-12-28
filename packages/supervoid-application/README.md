@@ -2,6 +2,10 @@
 
 ## Declaration preflight development candidate
 
+Development version 0.1.0.dev5 adds a function that combines assessment-record
+validation and preflight preview. It does not retrieve records or establish
+their authenticity, freshness, permissions, or execution readiness.
+
 Development version 0.1.0.dev4 adds a strict metadata projection function for
 an assessment record. The function validates exact scope and objective revision
 but does not authenticate, retrieve or establish freshness of the record. The
@@ -53,7 +57,7 @@ verified selection.
 The private mapping modules are copied from the experimental contracts with
 package-relative imports for this development candidate. Review and reconcile
 the copies before production. The current development wheel and
-`verify_wheel.py` correspond to dev4. The earlier dev1 and dev3 wheels remain for
+`verify_wheel.py` correspond to dev5. The earlier development wheels remain for
 historical reference. The developer CLI, portal,
 authenticated draft lookup, selection and actual assessment are future work.
 
@@ -74,7 +78,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev4-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev5-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```

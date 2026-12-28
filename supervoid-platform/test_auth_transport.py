@@ -94,6 +94,41 @@ class BrowserSessionTests(unittest.TestCase):
         self.origin={"Origin":"http://127.0.0.1:8766"}
     def login(self):
         return self.c.post("/api/v1/session/login",headers={**self.origin,"Authorization":"Bearer "+self.token})
+    def test_assessment_preview_browser_transport_is_scoped_and_opt_in(self):
+        from fixture_repository import FixtureProjects
+        from fixture_assessments import FixtureAssessments
+        from fixture_reports import FixtureReports
+        from fixture_portal import FixturePortal
+        from supervoid_engine_backend.projects import Projects, NewProject
+        from supervoid_engine_backend.assessments import Assessments
+        from supervoid_engine_backend.reports import Reports
+        from supervoid_engine_backend.portal import Portal
+        from pathlib import Path
+        db=FixtureProjects(Path(self.tmp.name)/"assessment.sqlite",create=True)
+        project=Projects(db).create(self.binding.principal,NewProject(self.uid(),"Review"))[0]
+        repo=FixtureAssessments(db);repo.install_fixture_schema()
+        with db.connection() as con:
+            con.execute("INSERT INTO fixture_objective VALUES (?,?,?)",("AE-OBJ-001","v1",1))
+        api=build_portal_app(human=self.access,projects=Projects(db),
+            reports=Reports(FixtureReports(db,create=True)),portal=Portal(FixturePortal(db)),
+            assessment_service=Assessments(repo),assessment_browser_transport=True)
+        client=TestClient(Gate({},lambda:None,api,self.access,assessment_preview=True),
+                          base_url="http://127.0.0.1:8766")
+        self.addCleanup(client.close)
+        path="/api/v1/projects/"+project.project_id+"/assessments"
+        payload={"request_id":self.uid(),"name":"Review","objective_id":"AE-OBJ-001","objective_revision":"v1"}
+        self.assertEqual(self.c.post(path,json=payload).status_code,404)
+        self.assertEqual(client.post(path,json=payload).status_code,401)
+        self.assertEqual(client.post("/api/v1/session/login",headers={**self.origin,"Authorization":"Bearer "+self.token}).status_code,200)
+        self.assertEqual(client.post(path,json=payload).status_code,403)
+        created=client.post(path,json=payload,headers=self.origin)
+        self.assertEqual(created.status_code,201,created.text)
+        record=created.json();self.assertFalse(record["execution_authorized"])
+        self.assertEqual(client.get(path+"/"+record["assessment_id"]).json(),record)
+        self.assertEqual(client.get(path+"/"+record["assessment_id"],headers={"Authorization":"AtlasBrowser "+client.cookies.get("atlas_local_session")}).status_code,401)
+        self.assertEqual(client.post(path+"/"+record["assessment_id"]+"/run",json={},headers=self.origin).status_code,404)
+        self.revoked.add(self.jti)
+        self.assertEqual(client.get(path+"/"+record["assessment_id"]).status_code,401)
     def test_session_survives_login_token_expiry_and_refresh(self):
         from unittest.mock import patch
         r=self.login();self.assertEqual(r.status_code,200,r.text)
