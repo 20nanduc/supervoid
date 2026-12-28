@@ -26,9 +26,11 @@ def main():
     if version("supervoid-application") != metadata["project"]["version"]:
         raise RuntimeError("installed application version differs from the checkout")
     def payload(directory):
-        return {p.relative_to(directory).as_posix(): p.read_bytes()
-                for p in directory.rglob("*")
-                if p.is_file() and "__pycache__" not in p.parts and not p.is_symlink()}
+        items = list(directory.rglob("*"))
+        if any(p.is_symlink() for p in items):
+            raise RuntimeError("linked application payload refused")
+        return {p.relative_to(directory).as_posix(): p.read_bytes() for p in items
+                if p.is_file() and "__pycache__" not in p.parts}
     if not source.is_dir() or payload(source) != payload(location.parent):
         raise RuntimeError("installed application payload differs from the checkout")
     from test_portal_assessment_candidate import PortalAssessmentTests
