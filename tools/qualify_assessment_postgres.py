@@ -383,6 +383,7 @@ def main():
                        "(uuid,uuid,uuid,text,text,text,timestamptz)")
         identity_sig = "public.sv_candidate_session_identity()"
         get_sig = "public.sv_candidate_get_for_session(uuid,uuid)"
+        list_sig = "public.sv_candidate_list_for_session(uuid,uuid,integer)"
         users = {}
         for label_name in ("owner", "other_owner", "viewer", "unmapped"):
             users[label_name] = ("sv_login_" + uuid4().hex, secrets.token_hex(32))
@@ -395,6 +396,8 @@ def main():
             connection.execute(sql.SQL("ALTER FUNCTION " + identity_sig + " OWNER TO {}")
                                .format(owner_ident))
             connection.execute(sql.SQL("ALTER FUNCTION " + get_sig + " OWNER TO {}")
+                               .format(owner_ident))
+            connection.execute(sql.SQL("ALTER FUNCTION " + list_sig + " OWNER TO {}")
                                .format(owner_ident))
             for label_name, (login_name, login_password) in users.items():
                 login_ident = sql.Identifier(login_name)
@@ -411,6 +414,8 @@ def main():
                                    .format(login_ident))
                 connection.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + get_sig + " TO {}")
                                    .format(login_ident))
+                connection.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + list_sig + " TO {}")
+                                   .format(login_ident))
             for label_name, actor in (("owner", principal), ("other_owner", other_owner),
                                       ("viewer", viewer)):
                 connection.execute("""INSERT INTO public.sv_candidate_db_identity
@@ -421,7 +426,7 @@ def main():
                     .fetchone()[0] == 3, "identity mappings incomplete")
             require(not connection.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
                     (outsider_name,session_sig)).fetchone()[0], "PUBLIC session function execution allowed")
-            for sig in (identity_sig,get_sig):
+            for sig in (identity_sig,get_sig,list_sig):
                 require(not connection.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
                         (outsider_name,sig)).fetchone()[0], "PUBLIC session helper execution allowed")
 
@@ -540,6 +545,19 @@ def main():
                                         {"trial":trial_public}),TrialDirectory())
         session_service = Assessments(SessionBoundAssessmentCandidate(
             connection_for_actor,acknowledge_disposable_identity_risk=True))
+        listing = session_service.list(principal,project.project_id,limit=1)
+        require(len(listing["items"]) == 1 and listing["next_after"] is not None,
+                "session list first page missing")
+        following = session_service.list(principal,project.project_id,after=listing["next_after"],limit=1)
+        require(len(following["items"]) == 1 and
+                following["items"][0]["assessment_id"] > listing["items"][0]["assessment_id"],
+                "session list ordering failed")
+        try:
+            session_service.list(foreign,project.project_id)
+        except Missing:
+            pass
+        else:
+            raise RuntimeError("foreign session listed assessments")
         def headers_for(subject):
             now = int(time.time())
             token = jwt.encode({"iss":"https://trial.example","aud":"portal","sub":subject,

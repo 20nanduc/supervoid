@@ -28,6 +28,7 @@ export type RunnerPage = Readonly<{items:readonly RunnerReference[];next_after:s
 export type CreateProject = Readonly<{request_id: string; name: string; description?: string}>
 export type AssessmentDraft = Readonly<{assessment_id:string;project_id:string;name:string;
   objective_id:string;objective_revision:string;created_at:string;state:"draft";execution_authorized:false}>
+export type AssessmentPage = Readonly<{items:readonly AssessmentDraft[];next_after:string|null}>
 export type CreateAssessment = Readonly<{request_id:string;name:string;objective_id:string;objective_revision:string}>
 export type ObjectiveProperty = "confidentiality" | "integrity" | "availability" | "goal-integrity" |
   "bounded-autonomy" | "accountability" | "controllability" | "trust-integrity"
@@ -289,6 +290,24 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
+    async listAssessments(projectId:string,limit=25,after:string|null=null,signal?:AbortSignal):Promise<AssessmentPage> {
+      const project=uuid(projectId)
+      if(!Number.isSafeInteger(limit) || limit<1 || limit>100) throw new PortalError("invalid-input")
+      const cursor=after===null?null:uuid(after)
+      const value=obj(await call("/api/v1/projects/"+project+"/assessments?limit="+limit+
+        (cursor===null?"":"&after="+cursor),"GET",[200],undefined,signal),["items","next_after"])
+      if(!Array.isArray(value.items) || value.items.length>limit) throw new PortalError("invalid-response")
+      let previous=cursor
+      const items=value.items.map(item=>{
+        const result=assessment(item,project)
+        if(previous!==null && result.assessment_id<=previous) throw new PortalError("invalid-response")
+        previous=result.assessment_id
+        return result
+      })
+      const next=value.next_after===null?null:uuid(value.next_after,"invalid-response")
+      if(next!==null && (items.length!==limit || previous!==next)) throw new PortalError("invalid-response")
+      return Object.freeze({items:Object.freeze(items),next_after:next})
+    },
     async createAssessment(projectId:string,input:CreateAssessment,signal?:AbortSignal):Promise<AssessmentDraft> {
       const project=uuid(projectId),request_id=uuid(input.request_id)
       const name=normalized(input.name,120,false,"invalid-input")

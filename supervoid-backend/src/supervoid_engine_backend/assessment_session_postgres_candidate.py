@@ -139,3 +139,38 @@ class SessionBoundAssessmentCandidate:
             except BaseException:
                 conn.rollback()
                 raise
+
+    def list(self, principal, project_id, after, limit):
+        self._principal(principal)
+        uuid4_text(project_id)
+        if after is not None:
+            uuid4_text(after)
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise Invalid("invalid page size")
+        with closing(self._connect(principal)) as conn:
+            self._require_idle_connection(conn)
+            try:
+                with conn.cursor() as cur:
+                    self._identity(cur, principal)
+                    cur.execute("SELECT * FROM public.sv_candidate_list_for_session(%s,%s,%s)",
+                                (UUID(project_id), UUID(after) if after else None, limit))
+                    rows = cur.fetchall()
+                    if type(rows) is not list or len(rows) > limit:
+                        raise Invalid("invalid database page")
+                    if len(rows) == 1 and isinstance(rows[0], tuple) and rows[0] == ("not_found", None, None, None, None, None, None):
+                        raise Missing("assessment not found")
+                    records = []
+                    previous = after
+                    for row in rows:
+                        if not isinstance(row, tuple) or len(row) != 7 or row[0] != "ok":
+                            raise Invalid("invalid database page")
+                        record = self._record(row[1:])
+                        if record.project_id != project_id or (previous is not None and record.assessment_id <= previous):
+                            raise Invalid("invalid database page")
+                        records.append(record)
+                        previous = record.assessment_id
+                conn.commit()
+                return records
+            except BaseException:
+                conn.rollback()
+                raise

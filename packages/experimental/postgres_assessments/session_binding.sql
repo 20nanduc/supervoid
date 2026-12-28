@@ -95,3 +95,41 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.sv_candidate_get_for_session(uuid,uuid) FROM PUBLIC;
+
+-- Candidate-only page. The explicit sentinel distinguishes an empty page
+-- from missing membership without revealing whether the project exists.
+CREATE FUNCTION public.sv_candidate_list_for_session(p_project uuid, p_after uuid, p_limit integer)
+RETURNS TABLE (outcome text, assessment_id uuid, project_id uuid, name text,
+               objective_id text, revision text, created_at timestamptz)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+    v_org uuid;
+    v_user uuid;
+    v_role text;
+BEGIN
+    IF p_project IS NULL OR p_limit IS NULL OR p_limit < 1 OR p_limit > 101 THEN
+        RAISE EXCEPTION 'invalid request' USING ERRCODE = '22023';
+    END IF;
+    SELECT s.organization_id, s.user_id INTO v_org, v_user
+    FROM public.sv_candidate_session_identity() AS s;
+    IF FOUND THEN
+        SELECT m.role INTO v_role FROM public.project_member AS m
+        WHERE m.organization_id=v_org AND m.project_id=p_project AND m.user_id=v_user
+        FOR SHARE;
+    END IF;
+    IF v_role IS NULL THEN
+        RETURN QUERY SELECT 'not_found'::text, NULL::uuid, NULL::uuid, NULL::text,
+                            NULL::text, NULL::text, NULL::timestamptz;
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT 'ok'::text, a.assessment_id, a.project_id, a.name::text,
+                        a.objective_id::text, a.revision::text, a.created_at
+    FROM public.sv_candidate_assessment AS a
+    WHERE a.organization_id=v_org AND a.project_id=p_project
+      AND (p_after IS NULL OR a.assessment_id > p_after)
+    ORDER BY a.assessment_id LIMIT p_limit;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.sv_candidate_list_for_session(uuid,uuid,integer) FROM PUBLIC;

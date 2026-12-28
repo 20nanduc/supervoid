@@ -29,9 +29,23 @@ class PortalAssessmentTests(PortalTests):
         path = self.path + "/" + first.json()["assessment_id"]
         self.assertEqual(self.integrated.get(path, headers=headers).json(), first.json())
         self.assertEqual(self.integrated.get(path, headers=self.h("foreign")).status_code, 404)
+        second=self.integrated.post(self.path,json=self.body|{"request_id":uid()},headers=headers)
+        self.assertEqual(second.status_code,201)
+        first_page=self.integrated.get(self.path+"?limit=1",headers=headers)
+        self.assertEqual(first_page.status_code,200)
+        page=first_page.json();self.assertEqual(len(page["items"]),1)
+        self.assertIsNotNone(page["next_after"])
+        next_page=self.integrated.get(self.path+"?limit=1&after="+page["next_after"],headers=headers).json()
+        self.assertEqual(len(next_page["items"]),1)
+        self.assertNotEqual(page["items"][0]["assessment_id"],next_page["items"][0]["assessment_id"])
+        self.assertIsNone(next_page["next_after"])
+        self.assertEqual(self.integrated.get(self.path,headers=self.h("foreign")).status_code,404)
+        self.assertEqual(self.integrated.get(self.path+"?limit=1&limit=2",headers=headers).status_code,400)
+        self.assertEqual(self.integrated.get(self.path+"?after=bad",headers=headers).status_code,422)
         with self.db.connection() as db:
             db.execute("DELETE FROM project_member WHERE project_id=? AND user_id=?", (self.pid, self.p.user_id))
         self.assertEqual(self.integrated.get(path, headers=headers).status_code, 404)
+        self.assertEqual(self.integrated.get(self.path, headers=headers).status_code, 404)
 
     def test_default_unwired_and_body_guards_remain_active(self):
         self.assertEqual(self.client.get(self.path + "/" + uid(), headers=self.h()).status_code, 404)
@@ -78,3 +92,15 @@ class PortalAssessmentTests(PortalTests):
     def test_invalid_candidate_composition_rejected(self):
         with self.assertRaises(ValueError):
             build_portal_app(assessment_service=Assessments(self.assessments))
+
+    def test_listing_refuses_missing_or_malformed_repository_capability(self):
+        class OldRepository:
+            def create(self,*args): raise AssertionError("not used")
+            def get(self,*args): raise AssertionError("not used")
+        with self.assertRaises(RuntimeError):
+            Assessments(OldRepository()).list(self.p,self.pid)
+        class BadRepository(OldRepository):
+            def list(self,*args): return [object()]
+        from supervoid_engine_backend.projects import Invalid
+        with self.assertRaises(Invalid):
+            Assessments(BadRepository()).list(self.p,self.pid)

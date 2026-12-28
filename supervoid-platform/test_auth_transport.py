@@ -129,6 +129,8 @@ class BrowserSessionTests(unittest.TestCase):
         self.assertEqual(created.status_code,201,created.text)
         record=created.json();self.assertFalse(record["execution_authorized"])
         self.assertEqual(client.get(path+"/"+record["assessment_id"]).json(),record)
+        self.assertEqual(client.get(path+"?limit=1").json()["items"],[record])
+        self.assertEqual(client.get(path+"?limit=1&limit=2").status_code,400)
         objective=path+"/"+record["assessment_id"]+"/objective"
         self.assertEqual(client.get(objective).json()["source_digest"],"a"*64)
         self.assertEqual(client.post(objective,json={},headers=self.origin).status_code,404)

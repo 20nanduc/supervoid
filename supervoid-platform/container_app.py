@@ -122,7 +122,7 @@ class Gate:
         try:
             q=parse_qsl(scope.get("query_string",b"").decode("ascii"),keep_blank_values=True,strict_parsing=True,max_num_fields=4)
         except (ValueError,UnicodeError):return await reply({"detail":"invalid query"},400)
-        allowed={"limit","property","after_id","after_revision"} if path==OBJECTIVES and self.objective_preview else {"limit","after"} if path=="/api/v1/projects" else {"limit","after","fixture_verdict"} if path.endswith("/reports") else {"after"} if RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports") else {"after"} if VERIFIED_READ.fullmatch(path) and path.count("/")==4 else set()
+        allowed={"limit","property","after_id","after_revision"} if path==OBJECTIVES and self.objective_preview else {"limit","after"} if path=="/api/v1/projects" or (self.assessment_preview and ASSESSMENTS.fullmatch(path) and path.endswith("/assessments")) else {"limit","after","fixture_verdict"} if path.endswith("/reports") else {"after"} if RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports") else {"after"} if VERIFIED_READ.fullmatch(path) and path.count("/")==4 else set()
         if len({k for k,v in q})!=len(q) or any(k not in allowed for k,v in q):return await reply({"detail":"invalid query"},400)
         if self.api is None:return await reply({"detail":"service unavailable"},404 if write else 503)
         async def guarded(m):

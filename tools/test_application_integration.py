@@ -40,11 +40,13 @@ def main():
         "test_default_unwired_and_body_guards_remain_active",
         "test_invalid_candidate_composition_rejected",
         "test_later_registered_service_remains_reachable",
+        "test_listing_refuses_missing_or_malformed_repository_capability",
         "test_objective_is_project_scoped_and_revision_must_match_exactly",
         "test_scoped_creation_read_retry_and_revocation"}),
         (AssessmentPreflightContractTests, {
         "test_authenticated_record_maps_without_authorizing_execution",
         "test_pinned_catalog_v1_reaches_preflight_without_aliasing",
+        "test_session_listing_checks_identity_order_and_scope",
         "test_scoped_descriptor_to_installed_preview"}))
     for cls, required in expected:
         # Only the tests declared here, not the inherited fixture suites.

@@ -81,6 +81,8 @@ class AssessmentRepository(Protocol):
                candidate: Assessment) -> tuple[Assessment, bool]: ...
     def get(self, principal: HumanPrincipal, project_id: str,
             assessment_id: str) -> Assessment | None: ...
+    def list(self, principal: HumanPrincipal, project_id: str,
+             after: str | None, limit: int) -> list[Assessment]: ...
 
 
 class Assessments:
@@ -125,3 +127,27 @@ class Assessments:
             or result.assessment_id != assessment_id):
             raise Invalid("invalid repository result")
         return result
+
+    def list(self, principal, project_id, after=None, limit=25):
+        """Return bounded, currently authorized drafts in stable ID order."""
+        self._principal(principal)
+        uuid4_text(project_id)
+        if after is not None:
+            uuid4_text(after)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise Invalid("invalid page size")
+        fetch = getattr(self.repository, "list", None)
+        if not callable(fetch):
+            raise RuntimeError("assessment listing unavailable")
+        rows = fetch(principal, project_id, after, limit + 1)
+        if type(rows) is not list or len(rows) > limit + 1:
+            raise Invalid("invalid repository page")
+        previous = after
+        for row in rows:
+            if (type(row) is not Assessment or row.project_id != project_id or
+                    (previous is not None and row.assessment_id <= previous)):
+                raise Invalid("invalid repository page")
+            previous = row.assessment_id
+        items = rows[:limit]
+        return {"items": [row.public() for row in items],
+                "next_after": items[-1].assessment_id if len(rows) > limit else None}

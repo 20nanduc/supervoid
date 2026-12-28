@@ -1,5 +1,15 @@
 # Assessment identity boundary: development candidate
 
+## Project-scoped assessment listing
+
+The optional assessment candidate supports ID-ordered pagination and checks
+current membership for every page. Legacy repositories without a listing
+method report the operation unavailable. The session-bound PostgreSQL
+experiment includes a corresponding listing function and scripted transaction
+checks. Its SQL and role grants require a disposable PostgreSQL run before
+qualification. It is not installed by the production portal and creates no
+assessment execution authority.
+
 ## Objective revision in the candidate catalog
 
 The I01 knowledge record identifies `AE-OBJ-001` as revision 1 and refers to
@@ -114,3 +124,8 @@ only when explicitly enabled. This must be composed behind the trusted gate;
 the backend alone cannot distinguish an externally injected internal header.
 Both settings remain disabled in the default runtime. The disposable repository
 does not establish production database identity or grant execution authority.
+The frontend assessment workspace can list and select drafts when explicitly
+composed with this candidate API. It displays the matching reviewed objective
+but cannot create an assessment or authorize execution. The default runtime
+does not enable the candidate assessment service. Browser acceptance and the
+locked-dependency production build remain separate qualification gates.

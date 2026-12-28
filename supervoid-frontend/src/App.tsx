@@ -13,7 +13,7 @@ import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
 import { createPortalClient, PortalError } from "./supervoid/portal-client"
-import type { CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
+import type { AssessmentDraft, AssessmentPage, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
 import { isLocalPortalOrigin } from "./supervoid/origin"
@@ -241,6 +241,65 @@ function ObjectiveBrowser({client}:{client:PortalClient}) {
         {page.next_after!==null && <Button variant="outline" onClick={()=>setAfter(page.next_after)}>Next page</Button>}
       </>}
   </>
+}
+
+function assessmentError(reason:unknown) {
+  return reason instanceof PortalError && reason.code==="not-found"
+    ? "Assessment information is unavailable or project access has changed." : publicError(reason)
+}
+function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{client:PortalClient;projectId:string;onIntegration:()=>void;onKnowledge:()=>void}) {
+  const [after,setAfter]=useState<string|null>(null)
+  const [page,setPage]=useState<AssessmentPage|null>(null)
+  const [error,setError]=useState("")
+  const [retry,setRetry]=useState(0)
+  const [selected,setSelected]=useState<AssessmentDraft|null>(null)
+  const [objective,setObjective]=useState<ObjectivePreview|null>(null)
+  useEffect(()=>{
+    const abort=new AbortController()
+    setPage(null);setSelected(null);setObjective(null);setError("")
+    client.listAssessments(projectId,25,after,abort.signal)
+      .then(data=>{if(!abort.signal.aborted)setPage(data)})
+      .catch(reason=>{if(!abort.signal.aborted)setError(assessmentError(reason))})
+    return ()=>abort.abort()
+  },[client,projectId,after,retry])
+  useEffect(()=>{
+    setObjective(null)
+    if(!selected)return
+    const abort=new AbortController()
+    client.assessmentObjective(selected,abort.signal)
+      .then(data=>{if(!abort.signal.aborted)setObjective(data)})
+      .catch(reason=>{if(!abort.signal.aborted){setSelected(null);setPage(null);setError(assessmentError(reason))}})
+    return ()=>abort.abort()
+  },[client,selected])
+  function moveTo(cursor:string|null) {
+    setPage(null);setSelected(null);setObjective(null);setAfter(cursor)
+  }
+  return <section className="panel detail-panel">
+    <h2>Named assessments</h2>
+    <p>Review assessment drafts for this project. Assessment execution is unavailable until authority, policy and isolation are established.</p>
+    {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
+      !page ? <p role="status">Loading assessments…</p> : <>
+        {page.items.length===0 && <p>No assessment drafts are available on this page.</p>}
+        {page.items.map(item=><button type="button" className="project-row" key={item.assessment_id}
+          aria-pressed={selected?.assessment_id===item.assessment_id} onClick={()=>{if(selected?.assessment_id!==item.assessment_id){setObjective(null);setSelected(item)}}}>
+          <span className="project-text"><strong>{item.name}</strong><small className="mono">{item.assessment_id}</small>
+            <span>{item.objective_id} / {item.objective_revision} · Draft</span></span>
+        </button>)}
+        {after!==null && <Button variant="outline" onClick={()=>moveTo(null)}>First page</Button>}
+        {page.next_after!==null && <Button variant="outline" onClick={()=>moveTo(page.next_after)}>Next page</Button>}
+        {selected && <section aria-label="Selected assessment objective">
+          <h3>{selected.name}</h3>
+          {!objective ? <p role="status">Loading reviewed objective…</p> : <>
+            <p className="mono">{objective.objective_id} / {objective.revision}</p><h3>{objective.question}</h3><p>{objective.scope}</p>
+            <dl><div><dt>Applicability</dt><dd>Undetermined</dd></div><div><dt>Assessment state</dt><dd>Draft</dd></div>
+              <div><dt>Ready to run</dt><dd>No</dd></div></dl>
+            <h3>Prerequisites</h3><ul>{objective.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
+          </>}
+        </section>}
+      </>}
+    <Button variant="outline" onClick={onIntegration}>View agent integration<ArrowRight size={15}/></Button>
+    <Button variant="outline" onClick={onKnowledge}>Browse knowledge<ArrowRight size={15}/></Button>
+  </section>
 }
 
 function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: () => void}) {
@@ -513,25 +572,8 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                 <li><strong>Review the result.</strong> Open Reports to see the example evidence. It does not establish the security of your agent.</li>
               </ol>
               <Button variant="outline" onClick={()=>{setGuide("integration");go("docs")}}>Open integration guide<ArrowRight size={15}/></Button>
-            </section> : projectPage==="assessments" && client ? <section className="panel detail-panel">
-              <h2>Assessment readiness</h2>
-              <p>Check what is needed before running an assessment for this project.</p>
-              <dl>
-                <div><dt>Project ID</dt><dd className="mono">{current.id}</dd></div>
-                <div><dt>Assessment setup</dt><dd>Unavailable in this candidate</dd></div>
-                <div><dt>Agent connection</dt><dd>Not connected</dd></div>
-                <div><dt>Ready to run</dt><dd>No</dd></div>
-              </dl>
-              <h3>What needs to happen</h3>
-              <ol>
-                <li>Connect your agent using the integration guide.</li>
-                <li>Choose an available objective and confirm its applicability when assessment setup is supported.</li>
-                <li>Verify the test environment, permissions and evidence collection.</li>
-              </ol>
-              <p>Assessment execution is currently unavailable. The example reports can be reviewed in Reports.</p>
-              <Button variant="outline" onClick={()=>setProjectPage("integration")}>View agent integration<ArrowRight size={15}/></Button>
-              <Button variant="outline" onClick={()=>go("knowledge")}>Browse knowledge<ArrowRight size={15}/></Button>
-            </section> : <section className="panel empty locked"><LockKeyhole size={24}/><h2>{projectPage === "integration" ? "Enrollment unavailable" : projectPage === "assessments" ? "Execution unavailable" : "No reports available"}</h2><p>{projectPage === "integration" ? "Official package delivery and machine enrollment are pending." : projectPage === "assessments" ? "No target execution is authorized in this preview." : "No actual assessment reports are available in this preview."}</p><Button variant="outline" onClick={() => { setGuide(projectPage === "reports" ? "reporting" : "integration"); go("docs") }}>Read documentation<ArrowRight size={15}/></Button></section>}
+            </section> : projectPage==="assessments" && client ? <AssessmentWorkspace key={current.id} client={client} projectId={current.id}
+              onIntegration={()=>setProjectPage("integration")} onKnowledge={()=>go("knowledge")}/> : <section className="panel empty locked"><LockKeyhole size={24}/><h2>{projectPage === "integration" ? "Enrollment unavailable" : projectPage === "assessments" ? "Execution unavailable" : "No reports available"}</h2><p>{projectPage === "integration" ? "Official package delivery and machine enrollment are pending." : projectPage === "assessments" ? "No target execution is authorized in this preview." : "No actual assessment reports are available in this preview."}</p><Button variant="outline" onClick={() => { setGuide(projectPage === "reports" ? "reporting" : "integration"); go("docs") }}>Read documentation<ArrowRight size={15}/></Button></section>}
           </>}
           {page === "packages" && <>
             <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Packages</h1><p>Historical package inventory · not the current delivery.</p></div></div>

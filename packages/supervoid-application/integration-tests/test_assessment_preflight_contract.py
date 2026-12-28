@@ -8,6 +8,35 @@ from test_assessment_api_candidate import AssessmentApiTests
 
 
 class AssessmentPreflightContractTests(AssessmentApiTests):
+    def test_session_listing_checks_identity_order_and_scope(self):
+        from datetime import datetime, timezone
+        from uuid import UUID
+        from test_assessment_session_postgres_candidate import Connection, Cursor
+        from supervoid_engine_backend.assessments import Assessments
+        from supervoid_engine_backend.assessment_session_postgres_candidate import SessionBoundAssessmentCandidate
+        from supervoid_engine_backend.projects import Invalid, Missing
+        class ListCursor(Cursor):
+            def fetchall(self): return self.conn.rows.pop(0)
+        class ListConnection(Connection):
+            def cursor(self): return ListCursor(self)
+        identity=(UUID(self.owner.organization_id),UUID(self.owner.user_id))
+        aid=str(uuid4());stamp=datetime.now(timezone.utc)
+        row=("ok",UUID(aid),UUID(self.project.project_id),"Review","AE-OBJ-001","v1",stamp)
+        conn=ListConnection([identity,[row]])
+        service=Assessments(SessionBoundAssessmentCandidate(lambda _:conn,acknowledge_disposable_identity_risk=True))
+        self.assertEqual(service.list(self.owner,self.project.project_id)["items"][0]["assessment_id"],aid)
+        self.assertEqual((conn.commits,conn.rollbacks,conn.closes),(1,0,1))
+        conn=ListConnection([(UUID(self.owner.organization_id),uuid4())])
+        service=Assessments(SessionBoundAssessmentCandidate(lambda _:conn,acknowledge_disposable_identity_risk=True))
+        with self.assertRaises(Missing):service.list(self.owner,self.project.project_id)
+        self.assertEqual((conn.commits,conn.rollbacks,conn.closes),(0,1,1))
+        for rows,error in (([("not_found",None,None,None,None,None,None)],Missing),
+                           ([row,row],Invalid),([("ok",UUID(aid),UUID(str(uuid4())),"Review","AE-OBJ-001","v1",stamp)],Invalid)):
+            conn=ListConnection([identity,rows])
+            service=Assessments(SessionBoundAssessmentCandidate(lambda _:conn,acknowledge_disposable_identity_risk=True))
+            with self.assertRaises(error):service.list(self.owner,self.project.project_id)
+            self.assertEqual((conn.commits,conn.rollbacks,conn.closes),(0,1,1))
+
     def test_pinned_catalog_v1_reaches_preflight_without_aliasing(self):
         from pathlib import Path
         from fastapi.testclient import TestClient

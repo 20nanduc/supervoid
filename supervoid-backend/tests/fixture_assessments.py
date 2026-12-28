@@ -70,3 +70,17 @@ class FixtureAssessments:
                 WHERE a.organization_id=? AND a.project_id=? AND a.assessment_id=? AND m.user_id=?""",
                 (principal.organization_id,project_id,assessment_id,principal.user_id)).fetchone()
             return Assessment(*row) if row else None
+
+    def list(self, principal, project_id, after, limit):
+        with self.projects.connection() as db:
+            db.execute("BEGIN")
+            member = db.execute("""SELECT 1 FROM project_member
+                WHERE organization_id=? AND project_id=? AND user_id=?""",
+                (principal.organization_id, project_id, principal.user_id)).fetchone()
+            if member is None:
+                raise Missing("assessment not found")
+            rows = db.execute("""SELECT assessment_id,project_id,name,objective_id,revision,created_at
+                FROM fixture_assessment WHERE organization_id=? AND project_id=?
+                AND (? IS NULL OR assessment_id>?) ORDER BY assessment_id LIMIT ?""",
+                (principal.organization_id,project_id,after,after,limit)).fetchall()
+            return [Assessment(*row) for row in rows]

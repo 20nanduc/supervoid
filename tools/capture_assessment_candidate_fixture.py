@@ -40,12 +40,18 @@ def main():
             if created.status_code != 201:
                 raise ValueError("candidate assessment creation refused")
             record = created.json()
+            second = client.post(path, json=command | {"request_id": uid()}, headers=headers)
+            page1 = client.get(path + "?limit=1", headers=headers)
+            if second.status_code != 201 or page1.status_code != 200 or page1.json()["next_after"] is None:
+                raise ValueError("candidate assessment page refused")
+            page2 = client.get(path + "?limit=1&after=" + page1.json()["next_after"], headers=headers)
             objective = client.get(path + "/" + record["assessment_id"] + "/objective", headers=headers)
             foreign = client.get(path + "/" + record["assessment_id"], headers=fixture.h("foreign"))
-            if objective.status_code != 200 or foreign.status_code != 404:
+            if objective.status_code != 200 or foreign.status_code != 404 or page2.status_code != 200:
                 raise ValueError("candidate assessment scope refused")
             result = {"fixture_only": True, "command": command, "record": record,
-                      "objective": objective.json(), "foreign_status": foreign.status_code}
+                      "objective": objective.json(), "foreign_status": foreign.status_code,
+                      "page1": page1.json(), "page2": page2.json()}
         with args.out.open("x", encoding="utf-8") as output:
             json.dump(result, output, ensure_ascii=True, allow_nan=False)
     finally:

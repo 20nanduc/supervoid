@@ -125,6 +125,28 @@ def build_assessment_candidate_app(*, human=None, service=None, allow_browser_tr
     async def create(request: Request,project_id: str):
         return await create_impl(request,project_id)
 
+    @app.get("/api/v1/projects/{project_id}/assessments")
+    def list_assessments(request: Request,project_id: str):
+        try:
+            query = request.query_params
+            if any(key not in ("limit", "after") or len(query.getlist(key)) != 1 for key in query.keys()):
+                return error(400,"invalid query")
+            raw_limit = query.get("limit", "25")
+            if not raw_limit.isascii() or not raw_limit.isdecimal() or len(raw_limit) > 3:
+                return error(400,"invalid query")
+            principal = authenticate(request,"projects:read")
+            return service.list(principal,project_id,query.get("after"),int(raw_limit))
+        except Unauthenticated:
+            return error(401,"authentication required")
+        except (Forbidden, PermissionError):
+            return error(403,"access denied")
+        except Missing:
+            return error(404,"resource not found")
+        except Invalid:
+            return error(422,"invalid request")
+        except Exception:
+            return error(503,"assessment unavailable")
+
     @app.get("/api/v1/projects/{project_id}/assessments/{assessment_id}")
     def get(request: Request,project_id: str,assessment_id: str):
         if request.query_params:

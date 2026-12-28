@@ -34,6 +34,17 @@ test('read and objective match exact project assessment and revision',async()=>{
   const stale=createPortalClient(async()=>json({...objective,revision:'v2'}),()=>null,true)
   await assert.rejects(stale.assessmentObjective(got),refused('invalid-response'))
 })
+test('assessment pages enforce project scope, order and cursor',async()=>{
+  const c=createPortalClient(async(path)=>{
+    assert.equal(path,`/api/v1/projects/${project}/assessments?limit=1`)
+    return json({items:[draft],next_after:assessment})
+  },()=>null,true)
+  assert.deepEqual(await c.listAssessments(project,1),{items:[draft],next_after:assessment})
+  const bad=createPortalClient(async()=>json({items:[draft,draft],next_after:null}),()=>null,true)
+  await assert.rejects(bad.listAssessments(project,2),refused('invalid-response'))
+  const foreign=createPortalClient(async()=>json({items:[{...draft,project_id:'44444444-4444-4444-8444-444444444444'}],next_after:null}),()=>null,true)
+  await assert.rejects(foreign.listAssessments(project),refused('invalid-response'))
+})
 test('foreign, malformed and over-authorized records are rejected',async()=>{
   for(const change of [{project_id:'44444444-4444-4444-8444-444444444444'},
     {execution_authorized:true},{objective_revision:'v2'},{state:'ready'},{extra:'private'}]){

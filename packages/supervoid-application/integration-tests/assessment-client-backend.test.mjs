@@ -29,3 +29,10 @@ test('actual disposable foreign-scope status remains unavailable',async()=>{
   await assert.rejects(client.getAssessment(record.project_id,record.assessment_id),
     error=>error instanceof PortalError && error.code==='not-found')
 })
+test('actual disposable backend pagination is project-scoped and ordered',async()=>{
+  const client=createPortalClient(async(path)=>response(path.includes('&after=')?fixture.page2:fixture.page1,200),()=>null,true)
+  const first=await client.listAssessments(record.project_id,1)
+  const second=await client.listAssessments(record.project_id,1,first.next_after)
+  assert.deepEqual(first,fixture.page1);assert.deepEqual(second,fixture.page2)
+  assert.ok(first.items[0].assessment_id < second.items[0].assessment_id)
+})
