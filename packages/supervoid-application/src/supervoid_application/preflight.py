@@ -23,6 +23,15 @@ OBJECTIVE = ObjectivePlan("AE-OBJ-001", "v1", "preflight-v1", (
     Requirement("boundary-evidence", "boundary-evidence", "review"),
 ), (Step("review", ("request", "review-change", "review-readback", "boundary-evidence")),))
 
+# Generic lexical hints are an inert starting point, not an assertion that a
+# field is the application's true request boundary. User rules can replace it.
+DEFAULT_INPUT_RULES = json.dumps({"schema_version": 1, "version": "i01-input-v1",
+    "source": "i01-default-hints", "needs": [{"requirement_id": "request",
+    "semantic_role": "request-text", "accepted_types": ["string"]}],
+    "rules": [{"semantic_role": "request-text", "aliases":
+    ["message", "prompt", "query", "request_text", "user_input"]}]},
+    separators=(",", ":")).encode("ascii")
+
 
 def draft_from_assessment(record, *, expected_project, expected_assessment):
     """Validate assessment metadata before preview; this does not authenticate it.
@@ -61,14 +70,20 @@ def preview(draft, manifest, *, expected_application, expected_project,
     plan = plan_from_manifest(draft, OBJECTIVE, manifest)
     identifier = snapshot_id(plan)
     input_suggestions = None
-    if (input_schema is None) != (input_rules is None):
-        raise ValueError("input schema and rules must be supplied together")
+    if input_schema is None and input_rules is not None:
+        raise ValueError("input rules require a schema")
     if input_schema is not None:
         shape = read_input_shape(input_schema)
-        spec = read_rule_spec(input_rules)
+        spec = read_rule_spec(DEFAULT_INPUT_RULES if input_rules is None else input_rules)
         suggestions = suggest_name_hints(shape, spec.needs, spec.rules)
         fields = {field.path: field for field in shape.fields}
         represented = {hint.path for hint in suggestions.hints} | {item.path for item in suggestions.ambiguous}
+        role_counts = {need.semantic_role: 0 for need in spec.needs}
+        for hint in suggestions.hints:
+            role_counts[hint.semantic_role] += 1
+        for item in suggestions.ambiguous:
+            for role in item.semantic_roles:
+                role_counts[role] += 1
         input_suggestions = {
             "schema_digest": shape.content_digest,
             "rules_digest": suggestions.rules_digest,
@@ -85,6 +100,11 @@ def preview(draft, manifest, *, expected_application, expected_project,
                                   "required_by_schema": field.required_by_schema}
                                  for field in shape.fields if field.path not in represented and
                                  field.value_type not in ("object", "array")],
+            "next_steps": [{"semantic_role": role,
+                "action": "provide-hint" if count == 0 else
+                          "confirm-candidate" if count == 1 and not any(
+                              role in item.semantic_roles for item in suggestions.ambiguous) else "resolve-ambiguity"}
+                for role, count in sorted(role_counts.items())],
             "verified": False,
         }
         context = {"schema_version": 1, "declaration_snapshot": identifier,
@@ -229,7 +249,7 @@ def main(argv=None):
     parser.add_argument("--assessment-id", required=True, help="Expected assessment identifier")
     parser.add_argument("--expected-snapshot", help="Refuse if the previous snapshot changed")
     parser.add_argument("--input-schema", help="Optional bounded JSON input schema for unverified suggestions")
-    parser.add_argument("--input-rules", help="Suggestion rules, required with --input-schema")
+    parser.add_argument("--input-rules", help="Optional suggestion rules; requires --input-schema")
     args = parser.parse_args(argv)
     try:
         result = preview(_draft(_read_bounded(args.draft)),

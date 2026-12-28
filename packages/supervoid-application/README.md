@@ -2,8 +2,9 @@
 
 ## Declaration preflight development candidate
 
-Development version 0.1.0.dev7 accepts optional `--input-schema` and
-`--input-rules` JSON files together. It reports typed, name-based input
+Development version 0.1.0.dev9 accepts an optional `--input-schema` JSON file.
+It applies a small built-in vocabulary of request-text hints unless custom
+`--input-rules` are supplied. Rules without a schema are refused. It reports typed, name-based input
 suggestions and ambiguous matches without importing or running the target.
 These suggestions are inferred, never confirmed application capabilities,
 authenticated roles or execution permission. Open objects and unsupported
@@ -74,7 +75,7 @@ verified selection.
 
 The shared mapping contracts have one maintained implementation in this
 package. Historical experimental imports delegate to it for compatibility.
-The current development wheel and `verify_wheel.py` correspond to dev8. The earlier development wheels remain for
+The current development wheel and `verify_wheel.py` correspond to dev9. The earlier development wheels remain for
 historical reference. The developer CLI, portal,
 authenticated draft lookup, selection and actual assessment are future work.
 
@@ -95,7 +96,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev8-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev9-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```

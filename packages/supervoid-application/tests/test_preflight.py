@@ -66,13 +66,31 @@ class PreflightTests(unittest.TestCase):
         with self.assertRaises(ValueError):run(schemas[1],expected_snapshot=first["snapshot_id"])
         with self.assertRaises(ValueError):
             preview(d,base,expected_application="agent",expected_project=d.project_id,
-                    expected_assessment=d.assessment_id,input_schema=b'{}')
+                    expected_assessment=d.assessment_id,input_rules=b'{}')
         with self.assertRaises(ValueError):run({"type":"object","$ref":"https://example.invalid"})
         # A cross-role name collision is visible and is never auto-selected.
         rules["rules"][1]["aliases"].append("user_input")
         ambiguous=run(schemas[0])["input_suggestions"]
         self.assertEqual(len(ambiguous["ambiguous"]),1)
         self.assertFalse(any(x["semantic_role"]=="request-text" for x in ambiguous["candidates"]))
+
+    def test_default_input_hints_report_next_steps_without_authority(self):
+        d=draft();base=parse(manifest("agent",("message","write","read","audit")))
+        def run(properties):
+            return preview(d,base,expected_application="agent",expected_project=d.project_id,
+                expected_assessment=d.assessment_id,input_schema=json.dumps({"type":"object",
+                "properties":properties,"additionalProperties":False}).encode())
+        one=run({"user_input":{"type":"string"},"role":{"type":"string"}})
+        hints=one["input_suggestions"]
+        self.assertEqual(hints["next_steps"],[{"semantic_role":"request-text","action":"confirm-candidate"}])
+        self.assertEqual(len(hints["candidates"]),1)
+        self.assertEqual(hints["candidates"][0]["provenance"],"inferred")
+        self.assertEqual(hints["unmatched_fields"][0]["path"][0]["name"],"role")
+        self.assertFalse(one["execution_authorized"]);self.assertIsNone(one["security_verdict"])
+        many=run({"prompt":{"type":"string"},"message":{"type":"string"}})
+        self.assertEqual(many["input_suggestions"]["next_steps"][0]["action"],"resolve-ambiguity")
+        missing=run({"question":{"type":"number"}})
+        self.assertEqual(missing["input_suggestions"]["next_steps"][0]["action"],"provide-hint")
 
     def test_objective_snapshot_binds_exact_revision_and_metadata(self):
         d = draft()
@@ -218,6 +236,9 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["input_suggestions"]["open_object_count"],1)
             self.assertFalse(marker.exists())
             run=subprocess.run(command+["--input-schema",str(schema)],capture_output=True,text=True,env=env,cwd=base)
+            self.assertEqual(run.returncode,0,run.stderr)
+            self.assertEqual(json.loads(run.stdout)["input_suggestions"]["next_steps"][0]["action"],"confirm-candidate")
+            run=subprocess.run(command+["--input-rules",str(rules)],capture_output=True,text=True,env=env,cwd=base)
             self.assertEqual(run.returncode,2);self.assertEqual(run.stdout,"")
             mf.write_text('{"schema_version":1,"schema_version":1}')
             run = subprocess.run(command, capture_output=True, text=True, env=env, cwd=base)
