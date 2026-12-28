@@ -16,6 +16,16 @@ experimental module names are compatibility wrappers that import the same
 contract types. The wrapper source checkout needs this package source or an
 installed compatible application package.
 
+The `integration-tests` directory exercises the candidate portal and installed
+application package together. It requires backend test dependencies and an
+installed application wheel. These tests
+are separate from the frozen portal-only build profile and are required for
+this candidate's integration verification. From the repository root, run
+`python -I -B tools/test_application_integration.py` using the separate
+environment with the candidate wheel and backend test dependencies installed.
+The runner supplies the repository fixture paths and rejects a source-tree
+application import.
+
 Development version 0.1.0.dev6 can bind caller-supplied, exact-revision
 objective metadata and an independently supplied digest to a preflight
 snapshot. It does not authenticate the metadata or digest. A changed card

@@ -19,7 +19,7 @@ class AssessmentPreflightContractTests(AssessmentApiTests):
         from supervoid_engine_backend.portal import Portal
         from supervoid_engine_backend.reports import Reports
         from supervoid_engine_backend.portal_api import build_portal_app
-        root=Path(__file__).resolve().parents[2]
+        root=Path(__file__).resolve().parents[3]
         catalog=load_runtime_catalog(root/"supervoid-platform/objective_catalog.json",root/"release/wheelhouse")
         with self.projects_repo.connection() as db:
             db.execute("INSERT INTO fixture_objective VALUES (?,?,?)",("AE-OBJ-001","v1",1))
