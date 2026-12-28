@@ -1,5 +1,16 @@
 # Assessment identity boundary: development candidate
 
+## Objective revision in the candidate catalog
+
+The I01 knowledge record identifies `AE-OBJ-001` as revision 1 and refers to
+`AE-EXP-001`. The catalog exposes a separate `v1` card using the same pinned
+synthetic objective descriptor as the historical `candidate-v0.1.1` card.
+The latter describes a candidate artifact version and remains a distinct key.
+Existing assessments are never rewritten or silently aliased. The new card is
+synthetic-only and grants no assessment creation or execution authority. Hash
+pinning does not authenticate the source or replace independent review. The
+assessment revision must match the card used by preflight.
+
 ## Current finding
 
 The experimental PostgreSQL assessment repository accepts a `HumanPrincipal`

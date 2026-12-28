@@ -273,4 +273,29 @@ class BrowserSessionTests(unittest.TestCase):
             manifest.write_bytes(b" "*65537)
             with self.assertRaises(ValueError):load_runtime_catalog(manifest,wheels)
 
+    def test_objective_v1_is_additive_and_uses_the_pinned_descriptor(self):
+        import json
+        from pathlib import Path
+        from catalog_manifest import load_runtime_catalog
+        base=Path(__file__).resolve().parent
+        root=base.parent
+        wheels=base/"wheelhouse" if (base/"wheelhouse").is_dir() else root/"release/wheelhouse"
+        catalog=load_runtime_catalog(base/"objective_catalog.json",wheels)
+        legacy=catalog.get("AE-OBJ-001","candidate-v0.1.1")
+        v1=catalog.get("AE-OBJ-001","v1")
+        self.assertIsNotNone(legacy)
+        self.assertIsNotNone(v1)
+        self.assertEqual(v1["source_digest"],legacy["source_digest"])
+        self.assertEqual(v1["source_digest"],"4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18")
+        self.assertFalse(v1["execution_authorized"])
+        self.assertFalse(v1["assessment_creation_authorized"])
+        # The repository knowledge record identifies the objective's own
+        # revision. The wheel distribution version is a separate value.
+        knowledge=root/"packages/supervoid-ske/src/supervoid_engine_ske/data/knowledge.json"
+        if knowledge.is_file():
+            records=json.loads(knowledge.read_text())["records"]
+            objective=next(x for x in records if x["id"]=="AE-OBJ-001" and x["kind"]=="objective")
+            self.assertEqual(objective["rev"],1)
+            self.assertEqual(objective["data"]["expectation"]["id"],"AE-EXP-001")
+
 if __name__=="__main__":unittest.main()

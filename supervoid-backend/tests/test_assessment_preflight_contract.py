@@ -8,6 +8,41 @@ from test_assessment_api_candidate import AssessmentApiTests
 
 
 class AssessmentPreflightContractTests(AssessmentApiTests):
+    def test_pinned_catalog_v1_reaches_preflight_without_aliasing(self):
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from catalog_manifest import load_runtime_catalog
+        from fixture_reports import FixtureReports
+        from fixture_portal import FixturePortal
+        from supervoid_engine_backend.projects import Projects
+        from supervoid_engine_backend.assessments import Assessments
+        from supervoid_engine_backend.portal import Portal
+        from supervoid_engine_backend.reports import Reports
+        from supervoid_engine_backend.portal_api import build_portal_app
+        root=Path(__file__).resolve().parents[2]
+        catalog=load_runtime_catalog(root/"supervoid-platform/objective_catalog.json",root/"release/wheelhouse")
+        with self.projects_repo.connection() as db:
+            db.execute("INSERT INTO fixture_objective VALUES (?,?,?)",("AE-OBJ-001","v1",1))
+        app=build_portal_app(human=self.access,projects=Projects(self.projects_repo),
+            reports=Reports(FixtureReports(self.projects_repo,create=True)),
+            portal=Portal(FixturePortal(self.projects_repo)),assessment_service=Assessments(self.repository),
+            objective_preview=catalog)
+        with TestClient(app) as client:
+            created=client.post(self.path,json=self.body|{"objective_id":"AE-OBJ-001"},headers=self.headers())
+            self.assertEqual(created.status_code,201)
+            record=created.json();aid=record["assessment_id"]
+            response=client.get(self.path+"/"+aid+"/objective",headers=self.headers())
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(response.json()["revision"],"v1")
+            document={"schema_version":1,"application":{"application_id":"app","release":"v1",
+                "input_schema_id":"inputs-v1","adapter_id":"native-v1"},"declarations":[]}
+            result=preview_assessment_objective(record,response.json(),read_manifest(json.dumps(document).encode()),
+                expected_application="app",expected_project=self.project.project_id,expected_assessment=aid,
+                expected_objective_digest="4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18")
+            self.assertEqual(result["objective_assurance"],"caller-supplied-unverified")
+            self.assertFalse(result["execution_authorized"])
+            self.assertTrue(all(r["availability"]=="missing" for r in result["requirements"]))
+
     def test_scoped_descriptor_to_installed_preview(self):
         from fastapi.testclient import TestClient
         from fixture_reports import FixtureReports
