@@ -4,6 +4,7 @@ from fixture_assessments import FixtureAssessments
 from supervoid_engine_backend.assessments import Assessments
 from supervoid_engine_backend.portal_api import build_portal_app
 from test_portal import PortalTests, uid
+from supervoid_engine_backend.objective_catalog_candidate import ObjectiveCard, ObjectiveCatalog, Property, Maturity
 
 
 class PortalAssessmentTests(PortalTests):
@@ -47,6 +48,32 @@ class PortalAssessmentTests(PortalTests):
             return {"ok": True}
         with TestClient(app) as client:
             self.assertEqual(client.get("/api/v1/late-service").json(), {"ok": True})
+
+    def test_objective_is_project_scoped_and_revision_must_match_exactly(self):
+        def catalog(revision):
+            return ObjectiveCatalog((ObjectiveCard("AE-OBJ-001",revision,Property.INTEGRITY,
+                "Can a reporter change review status?","Synthetic scope",("Isolated review",),(),
+                "a"*64,Maturity.SYNTHETIC),))
+        def app(revision):
+            return build_portal_app(human=self.human,projects=self.projects,reports=self.reports,
+                portal=self.portal,assessment_service=Assessments(self.assessments),
+                objective_preview=catalog(revision))
+        headers=self.h(scope="projects:read projects:write")
+        with TestClient(app("v1")) as client:
+            created=client.post(self.path,json=self.body,headers=headers)
+            self.assertEqual(created.status_code,201)
+            path=self.path+"/"+created.json()["assessment_id"]+"/objective"
+            item=client.get(path,headers=headers)
+            self.assertEqual(item.status_code,200,item.text)
+            self.assertEqual(item.json()["source_digest"],"a"*64)
+            self.assertFalse(item.json()["execution_authorized"])
+            self.assertEqual(client.get(path,headers=self.h("foreign")).status_code,404)
+            self.assertEqual(client.get(path+"?token=x",headers=headers).status_code,400)
+            with TestClient(app("candidate-v0.1.1")) as stale:
+                self.assertEqual(stale.get(path,headers=headers).status_code,404)
+            with self.db.connection() as db:
+                db.execute("DELETE FROM project_member WHERE project_id=? AND user_id=?",(self.pid,self.p.user_id))
+            self.assertEqual(client.get(path,headers=headers).status_code,404)
 
     def test_invalid_candidate_composition_rejected(self):
         with self.assertRaises(ValueError):

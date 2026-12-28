@@ -12,7 +12,7 @@ from asset_loader import load_assets,HEADERS,MIME
 HOST=b"127.0.0.1:8766"
 UUID=r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 PROJECT=re.compile(r"/api/v1/projects/"+UUID+r"(?:/dashboard|/reports(?:/"+UUID+r")?)?")
-ASSESSMENTS=re.compile(r"/api/v1/projects/"+UUID+r"/assessments(?:/"+UUID+r")?")
+ASSESSMENTS=re.compile(r"/api/v1/projects/"+UUID+r"/assessments(?:/"+UUID+r"(?:/objective)?)?")
 VERIFIED="/api/v1/verified-fixtures"
 VERIFIED_READ=re.compile(VERIFIED+r"/"+UUID+r"(?:/"+UUID+r")?")
 RUNNER_READ=re.compile(r"/api/v1/projects/"+UUID+r"/runner-reports(?:/"+UUID+r")?")

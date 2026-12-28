@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from uuid import uuid4
 
-from supervoid_application.preflight import OBJECTIVE, preview, draft_from_assessment
+from supervoid_application.preflight import OBJECTIVE, preview, draft_from_assessment, preview_assessment_objective
 from supervoid_application._mapping.contracts import AssessmentDraft
 from supervoid_application._mapping.declaration_intake import read_manifest
 
@@ -37,6 +37,32 @@ def check(d, m, **kwargs):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_objective_snapshot_binds_exact_revision_and_metadata(self):
+        d = draft()
+        record = {"assessment_id": d.assessment_id, "project_id": d.project_id, "name": d.name,
+                  "objective_id": d.objective_id, "objective_revision": "v1",
+                  "created_at": "2026-12-28T05:00:00+00:00", "state": "draft", "execution_authorized": False}
+        card = {"objective_id":"AE-OBJ-001", "revision":"v1", "property":"integrity",
+                "question":"Can a reporter change review status?", "scope":"Synthetic review",
+                "prerequisites":["Isolated review"], "techniques":[], "source_digest":"a"*64,
+                "maturity":"synthetic-only", "applicability":"undetermined",
+                "execution_authorized":False, "assessment_creation_authorized":False}
+        m = parse(manifest("app", ("input", "write", "read", "audit")))
+        args = dict(expected_application="app", expected_project=d.project_id,
+                    expected_assessment=d.assessment_id, expected_objective_digest="a"*64)
+        result = preview_assessment_objective(record, card, m, **args)
+        self.assertEqual(result["objective_assurance"], "caller-supplied-unverified")
+        self.assertFalse(result["execution_authorized"])
+        self.assertEqual(preview_assessment_objective(record, card, m, expected_snapshot=result["snapshot_id"], **args), result)
+        for change in ({"revision":"candidate-v0.1.1"}, {"source_digest":"b"*64},
+                       {"property":"confidentiality"}, {"execution_authorized":0},
+                       {"maturity":"planned"}, {"extra":"unexpected"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                preview_assessment_objective(record,card|change,m,**args)
+        with self.assertRaises(ValueError):
+            preview_assessment_objective(record,card|{"question":"Changed"},m,
+                expected_snapshot=result["snapshot_id"],**args)
+
     def test_projected_assessment_rejects_foreign_stale_and_untrusted_metadata(self):
         d = draft()
         record = {"assessment_id": d.assessment_id, "project_id": d.project_id,

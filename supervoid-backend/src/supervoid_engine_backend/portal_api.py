@@ -69,6 +69,17 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                 return {"items":items[:limit],"next_after":cursor}
             return invoke(request,get,models.ObjectivePreviewPage,("property","limit","after_id","after_revision"))
 
+    if objective_preview is not None and assessment_service is not None:
+        @app.get("/api/v1/projects/{project_id}/assessments/{assessment_id}/objective", include_in_schema=False)
+        def assessment_objective(request:Request,project_id:str,assessment_id:str):
+            def get(principal):
+                assessment=assessment_service.get(principal,project_id,assessment_id)
+                card=objective_preview.get(assessment.objective_id,assessment.objective_revision)
+                if card is None:
+                    raise Missing("objective revision unavailable")
+                return card
+            return invoke(request,get,models.ObjectivePreview)
+
     @app.get("/api/v1/portal/status",response_model=models.PortalStatus)
     def portal_status(request:Request):return invoke(request,lambda _:status(),models.PortalStatus)
     @app.get("/api/v1/portal/packages",response_model=models.Packages)

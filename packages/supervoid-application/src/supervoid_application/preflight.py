@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sys
 from datetime import datetime
+from hashlib import sha256
+import re
 
 from ._mapping.contracts import AssessmentDraft
 from ._mapping.declaration_intake import plan_from_manifest, read_manifest, MAX_BYTES
@@ -107,6 +109,51 @@ def preview_assessment_record(record, manifest, *, expected_application,
     return preview(draft, manifest, expected_application=expected_application,
                    expected_project=expected_project, expected_assessment=expected_assessment,
                    expected_snapshot=expected_snapshot)
+
+
+def preview_assessment_objective(record, objective, manifest, *, expected_application,
+                                 expected_project, expected_assessment,
+                                 expected_objective_digest, expected_snapshot=None):
+    """Bind scoped, supplied metadata to an inert preview, without authenticating it."""
+    fields = {"objective_id", "revision", "property", "question", "scope", "prerequisites",
+              "techniques", "source_digest", "maturity", "applicability",
+              "execution_authorized", "assessment_creation_authorized"}
+    if type(objective) is not dict or set(objective) != fields:
+        raise ValueError("invalid objective metadata")
+    if (type(expected_objective_digest) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", expected_objective_digest) is None
+            or objective["source_digest"] != expected_objective_digest
+            or objective["objective_id"] != OBJECTIVE.objective_id
+            or objective["revision"] != OBJECTIVE.objective_revision
+            or objective["property"] != "integrity"
+            or objective["maturity"] not in ("synthetic-only", "candidate")
+            or objective["applicability"] != "undetermined"
+            or objective["execution_authorized"] is not False
+            or objective["assessment_creation_authorized"] is not False):
+        raise ValueError("objective metadata mismatch")
+    if (type(objective["question"]) is not str or not 1 <= len(objective["question"]) <= 500
+            or type(objective["scope"]) is not str or not 1 <= len(objective["scope"]) <= 1000
+            or type(objective["prerequisites"]) is not list
+            or not 1 <= len(objective["prerequisites"]) <= 32
+            or any(type(x) is not str or not 1 <= len(x) <= 500 for x in objective["prerequisites"])
+            or type(objective["techniques"]) is not list or len(objective["techniques"]) > 32):
+        raise ValueError("invalid objective metadata")
+    for technique in objective["techniques"]:
+        if (type(technique) is not dict or set(technique) != {"technique_id", "source_version", "description"}
+                or any(type(x) is not str or not 1 <= len(x) <= 500 for x in technique.values())):
+            raise ValueError("invalid objective technique")
+    result = preview_assessment_record(record, manifest, expected_application=expected_application,
+        expected_project=expected_project, expected_assessment=expected_assessment)
+    encoded = json.dumps({"schema_version": 1, "preview_snapshot": result["snapshot_id"],
+                          "objective": objective}, sort_keys=True, ensure_ascii=True,
+                         separators=(",", ":"), allow_nan=False).encode("ascii")
+    bound_snapshot = sha256(encoded).hexdigest()
+    if expected_snapshot is not None and expected_snapshot != bound_snapshot:
+        raise ValueError("preflight snapshot changed")
+    result["snapshot_id"] = bound_snapshot
+    result["objective_digest"] = expected_objective_digest
+    result["objective_assurance"] = "caller-supplied-unverified"
+    return result
 
 
 def _read_bounded(path):

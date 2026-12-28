@@ -95,6 +95,7 @@ class BrowserSessionTests(unittest.TestCase):
     def login(self):
         return self.c.post("/api/v1/session/login",headers={**self.origin,"Authorization":"Bearer "+self.token})
     def test_assessment_preview_browser_transport_is_scoped_and_opt_in(self):
+        from supervoid_engine_backend.objective_catalog_candidate import ObjectiveCard,ObjectiveCatalog,Property,Maturity
         from fixture_repository import FixtureProjects
         from fixture_assessments import FixtureAssessments
         from fixture_reports import FixtureReports
@@ -111,7 +112,10 @@ class BrowserSessionTests(unittest.TestCase):
             con.execute("INSERT INTO fixture_objective VALUES (?,?,?)",("AE-OBJ-001","v1",1))
         api=build_portal_app(human=self.access,projects=Projects(db),
             reports=Reports(FixtureReports(db,create=True)),portal=Portal(FixturePortal(db)),
-            assessment_service=Assessments(repo),assessment_browser_transport=True)
+            assessment_service=Assessments(repo),assessment_browser_transport=True,
+            objective_preview=ObjectiveCatalog((ObjectiveCard("AE-OBJ-001","v1",Property.INTEGRITY,
+                "Can a reporter change review status?","Synthetic scope",("Isolated review",),(),
+                "a"*64,Maturity.SYNTHETIC),)))
         client=TestClient(Gate({},lambda:None,api,self.access,assessment_preview=True),
                           base_url="http://127.0.0.1:8766")
         self.addCleanup(client.close)
@@ -125,6 +129,9 @@ class BrowserSessionTests(unittest.TestCase):
         self.assertEqual(created.status_code,201,created.text)
         record=created.json();self.assertFalse(record["execution_authorized"])
         self.assertEqual(client.get(path+"/"+record["assessment_id"]).json(),record)
+        objective=path+"/"+record["assessment_id"]+"/objective"
+        self.assertEqual(client.get(objective).json()["source_digest"],"a"*64)
+        self.assertEqual(client.post(objective,json={},headers=self.origin).status_code,404)
         self.assertEqual(client.get(path+"/"+record["assessment_id"],headers={"Authorization":"AtlasBrowser "+client.cookies.get("atlas_local_session")}).status_code,401)
         self.assertEqual(client.post(path+"/"+record["assessment_id"]+"/run",json={},headers=self.origin).status_code,404)
         self.revoked.add(self.jti)
