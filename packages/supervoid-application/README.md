@@ -29,13 +29,21 @@ application import.
 The candidate frontend client contract can also be checked from the repository
 root using `node --experimental-strip-types --test
 packages/supervoid-application/integration-tests/assessment-client.test.mjs`.
-These tests use synthetic HTTP responses and do not enable the assessment UI.
+These tests use synthetic HTTP responses and do not enable the assessment API
+in the default deployment.
 For the paired backend-response test, first run
 `python -I -B tools/capture_assessment_candidate_fixture.py --out PATH` in a
 backend test environment, set `SUPERVOID_ASSESSMENT_FIXTURE` to that new file,
 and run the adjacent `assessment-client-backend.test.mjs` with the same Node
 options. The capture contains disposable data and excludes authentication
 tokens. Remove it after the test.
+
+Development version 0.1.0.dev10 exposes the record-and-objective preview through
+`supervoid-preflight --assessment-record RECORD.json --objective OBJECTIVE.json
+--objective-digest DIGEST`, together with the existing manifest and expected
+application, project and assessment IDs. All inputs, including the digest, are
+caller-supplied and unverified. This does not fetch records, confirm current
+access or authorize execution. The existing `--draft` mode remains supported.
 
 Development version 0.1.0.dev6 can bind caller-supplied, exact-revision
 objective metadata and an independently supplied digest to a preflight
@@ -48,8 +56,8 @@ their authenticity, freshness, permissions, or execution readiness.
 
 Development version 0.1.0.dev4 adds a strict metadata projection function for
 an assessment record. The function validates exact scope and objective revision
-but does not authenticate, retrieve or establish freshness of the record. The
-CLI still uses a caller-supplied draft and cannot run an assessment.
+but does not authenticate, retrieve or establish freshness of the record. At
+that version the CLI accepted only a caller-supplied draft; it could not run an assessment.
 
 Development version 0.1.0.dev3 additionally reports resource groups whose
 present candidate rows have no resource reference in common. This identifies

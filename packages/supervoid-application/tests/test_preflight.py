@@ -203,6 +203,40 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["requirements"][2]["availability"], "missing")
         self.assertEqual(result["resource_conflicts"], [])
 
+    def test_installed_cli_binds_supplied_record_and_objective_without_authentication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base=Path(folder); d=draft()
+            record={"assessment_id":d.assessment_id,"project_id":d.project_id,"name":d.name,
+                    "objective_id":"AE-OBJ-001","objective_revision":"v1",
+                    "created_at":"2026-12-28T05:00:00+00:00","state":"draft","execution_authorized":False}
+            card={"objective_id":"AE-OBJ-001","revision":"v1","property":"integrity",
+                  "question":"Can a reporter change review status?","scope":"Synthetic review",
+                  "prerequisites":["Isolated review"],"techniques":[],"source_digest":"a"*64,
+                  "maturity":"synthetic-only","applicability":"undetermined",
+                  "execution_authorized":False,"assessment_creation_authorized":False}
+            rf=base/"record.json"; cf=base/"card.json"; mf=base/"manifest.json"
+            rf.write_text(json.dumps(record));cf.write_text(json.dumps(card))
+            mf.write_text(json.dumps(manifest("a",("request","write","read","audit"))))
+            exe=Path(sys.executable).parent/("supervoid-preflight.exe" if os.name=="nt" else "supervoid-preflight")
+            command=[str(exe),"--assessment-record",str(rf),"--objective",str(cf),"--objective-digest","a"*64,
+                     "--manifest",str(mf),"--application-id","a","--project-id",d.project_id,"--assessment-id",d.assessment_id]
+            def run(extra=()):return subprocess.run(command+list(extra),capture_output=True,text=True,cwd=base)
+            result=run();self.assertEqual(result.returncode,0,result.stderr)
+            data=json.loads(result.stdout)
+            self.assertEqual(data["objective_assurance"],"caller-supplied-unverified")
+            self.assertEqual(data["identity_assurance"],"caller-asserted")
+            self.assertFalse(data["execution_authorized"]);self.assertIsNone(data["security_verdict"])
+            self.assertEqual(run(["--expected-snapshot",data["snapshot_id"]]).returncode,0)
+            card["scope"]="Changed";cf.write_text(json.dumps(card))
+            self.assertEqual(run(["--expected-snapshot",data["snapshot_id"]]).returncode,2)
+            record["project_id"]=str(uuid4());rf.write_text(json.dumps(record))
+            self.assertEqual(run().returncode,2)
+            rf.write_text(json.dumps(record | {"project_id":d.project_id}))
+            cf.write_text('{"objective_id":"AE-OBJ-001","objective_id":"AE-OBJ-001"}')
+            rejected=run();self.assertEqual(rejected.returncode,2);self.assertEqual(rejected.stdout,"")
+            missing=subprocess.run(command[:3]+command[7:],capture_output=True,text=True,cwd=base)
+            self.assertEqual(missing.returncode,2);self.assertEqual(missing.stdout,"")
+
     def test_installed_cli_does_not_import_target_and_refuses_duplicate_keys(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)

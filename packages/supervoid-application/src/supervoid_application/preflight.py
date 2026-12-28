@@ -224,7 +224,7 @@ def _read_bounded(path):
     return data
 
 
-def _draft(raw):
+def _json_document(raw):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -232,8 +232,12 @@ def _draft(raw):
                 raise ValueError("duplicate field")
             result[key] = value
         return result
-    obj = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
-                     parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")))
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
+                      parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")))
+
+
+def _draft(raw):
+    obj = _json_document(raw)
     if type(obj) is not dict or set(obj) != {
             "project_id", "assessment_id", "name", "objective_id", "objective_revision"}:
         raise ValueError("invalid draft")
@@ -242,7 +246,11 @@ def _draft(raw):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Preview review assessment declarations without running the application.")
-    parser.add_argument("--draft", required=True, help="JSON metadata for an existing assessment draft")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--draft", help="Caller-supplied JSON draft metadata")
+    source.add_argument("--assessment-record", help="Caller-supplied portal-shaped assessment JSON")
+    parser.add_argument("--objective", help="Caller-supplied reviewed objective JSON; requires --assessment-record")
+    parser.add_argument("--objective-digest", help="Expected objective source digest; requires --assessment-record")
     parser.add_argument("--manifest", required=True, help="JSON application declarations")
     parser.add_argument("--application-id", required=True, help="Expected application identifier")
     parser.add_argument("--project-id", required=True, help="Expected project identifier")
@@ -251,14 +259,22 @@ def main(argv=None):
     parser.add_argument("--input-schema", help="Optional bounded JSON input schema for unverified suggestions")
     parser.add_argument("--input-rules", help="Optional suggestion rules; requires --input-schema")
     args = parser.parse_args(argv)
+    if bool(args.assessment_record) != bool(args.objective and args.objective_digest):
+        parser.error("--assessment-record requires both --objective and --objective-digest")
+    if args.draft and (args.objective or args.objective_digest):
+        parser.error("--objective and --objective-digest require --assessment-record")
     try:
-        result = preview(_draft(_read_bounded(args.draft)),
-                         read_manifest(_read_bounded(args.manifest)),
-                         expected_application=args.application_id, expected_project=args.project_id,
-                         expected_assessment=args.assessment_id,
-                         expected_snapshot=args.expected_snapshot,
-                         input_schema=_read_bounded(args.input_schema) if args.input_schema else None,
-                         input_rules=_read_bounded(args.input_rules) if args.input_rules else None)
+        manifest = read_manifest(_read_bounded(args.manifest))
+        options = dict(expected_application=args.application_id, expected_project=args.project_id,
+                       expected_assessment=args.assessment_id, expected_snapshot=args.expected_snapshot,
+                       input_schema=_read_bounded(args.input_schema) if args.input_schema else None,
+                       input_rules=_read_bounded(args.input_rules) if args.input_rules else None)
+        if args.assessment_record:
+            result = preview_assessment_objective(_json_document(_read_bounded(args.assessment_record)),
+                _json_document(_read_bounded(args.objective)), manifest,
+                expected_objective_digest=args.objective_digest, **options)
+        else:
+            result = preview(_draft(_read_bounded(args.draft)), manifest, **options)
     except (ValueError, TypeError, KeyError, UnicodeError, OSError, RecursionError):
         print("Preflight refused. Check draft, application scope and declarations.", file=sys.stderr)
         return 2

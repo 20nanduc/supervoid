@@ -71,6 +71,23 @@ class AssessmentPreflightContractTests(AssessmentApiTests):
             self.assertEqual(result["objective_assurance"],"caller-supplied-unverified")
             self.assertFalse(result["execution_authorized"])
             self.assertTrue(all(r["availability"]=="missing" for r in result["requirements"]))
+            # Exercise the installed command with the actual synthetic API response.
+            import os, subprocess, sys, tempfile
+            with tempfile.TemporaryDirectory() as folder:
+                folder=Path(folder)
+                record_path=folder/"record.json";card_path=folder/"objective.json";manifest_path=folder/"manifest.json"
+                record_path.write_text(json.dumps(record));card_path.write_text(json.dumps(response.json()))
+                manifest_path.write_text(json.dumps(document))
+                exe=Path(sys.executable).parent/("supervoid-preflight.exe" if os.name=="nt" else "supervoid-preflight")
+                command=[str(exe),"--assessment-record",str(record_path),"--objective",str(card_path),
+                         "--objective-digest","4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18",
+                         "--manifest",str(manifest_path),"--application-id","app","--project-id",self.project.project_id,
+                         "--assessment-id",aid]
+                completed=subprocess.run(command,capture_output=True,text=True,cwd=folder)
+                self.assertEqual(completed.returncode,0,completed.stderr)
+                self.assertEqual(json.loads(completed.stdout),result)
+                rejected=subprocess.run(command+["--assessment-id",str(uuid4())],capture_output=True,text=True,cwd=folder)
+                self.assertEqual(rejected.returncode,2);self.assertEqual(rejected.stdout,"")
 
     def test_scoped_descriptor_to_installed_preview(self):
         from fastapi.testclient import TestClient
