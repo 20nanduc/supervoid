@@ -9,9 +9,11 @@ from .portal import Portal
 from . import portal_models as models
 from .objective_catalog_candidate import ObjectiveCatalog,Property
 from .assessments import label
+from .assessments import Assessments
+from .assessment_api_candidate import build_assessment_candidate_app
 from .portal_catalogue import package_catalogue,knowledge_catalogue,guides,guide,status
 
-def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objective_preview=None):
+def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objective_preview=None,assessment_service=None):
     if any(x is not None for x in (human,projects,reports,portal)) and not (
         type(human) is HumanAccess and type(projects) is Projects and type(reports) is Reports and type(portal) is Portal):
         raise ValueError("complete portal composition required")
@@ -19,6 +21,8 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
     # supply it. The caller owns authentication of every input descriptor.
     if objective_preview is not None and (type(objective_preview) is not ObjectiveCatalog or human is None):
         raise ValueError("complete preview composition required")
+    if assessment_service is not None and (type(assessment_service) is not Assessments or human is None):
+        raise ValueError("complete assessment composition required")
     app=build_app(access=human,project_service=projects)
     app.title="ATLAS ENGINE Developer Portal"
     app.version="0.1.4"
@@ -96,6 +100,11 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
     @app.get("/api/v1/projects/{project_id}/reports/{run_id}",response_model=models.Report)
     def report(project_id:str,run_id:str,request:Request):
         return invoke(request,lambda p:reports.get(p,project_id,run_id),models.Report)
+    # Keep the candidate's own request guards and authentication middleware.
+    # Its repository and principal-binding guarantees remain the caller's
+    # responsibility; default production composition does not enable it.
+    if assessment_service is not None:
+        app.mount("/", build_assessment_candidate_app(human=human, service=assessment_service))
     original_openapi=app.openapi
     def openapi():
         schema=original_openapi()

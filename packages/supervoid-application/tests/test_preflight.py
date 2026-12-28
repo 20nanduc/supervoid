@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from uuid import uuid4
 
-from supervoid_application.preflight import OBJECTIVE, preview
+from supervoid_application.preflight import OBJECTIVE, preview, draft_from_assessment
 from supervoid_application._mapping.contracts import AssessmentDraft
 from supervoid_application._mapping.declaration_intake import read_manifest
 
@@ -37,6 +37,27 @@ def check(d, m, **kwargs):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_projected_assessment_rejects_foreign_stale_and_untrusted_metadata(self):
+        d = draft()
+        record = {"assessment_id": d.assessment_id, "project_id": d.project_id,
+                  "name": d.name, "objective_id": d.objective_id, "objective_revision": "v1",
+                  "created_at": "2026-12-28T05:00:00+00:00", "state": "draft",
+                  "execution_authorized": False}
+        convert = lambda r: draft_from_assessment(r, expected_project=d.project_id,
+                                                  expected_assessment=d.assessment_id)
+        self.assertEqual(convert(record), d)
+        for change in ({"project_id": str(uuid4())}, {"assessment_id": str(uuid4())},
+                       {"objective_revision": "v2"}, {"objective_id": "OTHER"},
+                       {"execution_authorized": 0}, {"state": "archived"},
+                       {"created_at": "2026-12-28"}, {"extra": True}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                convert(record | change)
+        for app, names in [("alpha", ("message", "change", "read", "audit")),
+                           ("beta", ("payload", "modify", "inspect", "receipt"))]:
+            result = check(convert(record), parse(manifest(app, names)), expected_application=app)
+            self.assertFalse(result["execution_authorized"])
+            self.assertIsNone(result["security_verdict"])
+
     def test_two_profiles_and_non_review(self):
         d = draft()
         for app, names in [("a", ("message", "set-review", "fetch", "audit")),

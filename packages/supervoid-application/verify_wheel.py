@@ -4,7 +4,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent
-WHEEL = ROOT / "dev-wheelhouse" / "supervoid_application-0.1.0.dev3-py3-none-any.whl"
+WHEEL = ROOT / "dev-wheelhouse" / "supervoid_application-0.1.0.dev4-py3-none-any.whl"
 
 
 def main():
@@ -25,7 +25,7 @@ def main():
         if len(metadata) != 1:
             raise ValueError("invalid wheel metadata")
         headers = message_from_bytes(archive.read(metadata[0]))
-        if headers.get("Name") != "supervoid-application" or headers.get("Version") != "0.1.0.dev3":
+        if headers.get("Name") != "supervoid-application" or headers.get("Version") != "0.1.0.dev4":
             raise ValueError("unexpected wheel identity")
     print("APPLICATION DEVELOPMENT WHEEL SOURCE MATCH: PASS")
 

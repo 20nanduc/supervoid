@@ -4,6 +4,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
+from datetime import datetime
 
 from ._mapping.contracts import AssessmentDraft
 from ._mapping.declaration_intake import plan_from_manifest, read_manifest, MAX_BYTES
@@ -17,6 +18,34 @@ OBJECTIVE = ObjectivePlan("AE-OBJ-001", "v1", "preflight-v1", (
     Requirement("review-readback", "review-readback", "review"),
     Requirement("boundary-evidence", "boundary-evidence", "review"),
 ), (Step("review", ("request", "review-change", "review-readback", "boundary-evidence")),))
+
+
+def draft_from_assessment(record, *, expected_project, expected_assessment):
+    """Validate assessment metadata before preview; this does not authenticate it.
+
+    Callers must obtain the record through a separately authenticated, scoped
+    channel. A successful projection confers neither freshness nor authority.
+    """
+    fields = {"assessment_id", "project_id", "name", "objective_id",
+              "objective_revision", "created_at", "state", "execution_authorized"}
+    if type(record) is not dict or set(record) != fields:
+        raise ValueError("invalid assessment record")
+    if (record["project_id"] != expected_project or record["assessment_id"] != expected_assessment
+            or record["objective_id"] != OBJECTIVE.objective_id
+            or record["objective_revision"] != OBJECTIVE.objective_revision
+            or record["state"] != "draft" or record["execution_authorized"] is not False):
+        raise ValueError("assessment scope or objective mismatch")
+    timestamp = record["created_at"]
+    if type(timestamp) is not str or len(timestamp) > 48:
+        raise ValueError("invalid assessment timestamp")
+    try:
+        parsed = datetime.fromisoformat(timestamp)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("invalid assessment timestamp")
+    except (ValueError, OverflowError):
+        raise ValueError("invalid assessment timestamp") from None
+    return AssessmentDraft(record["project_id"], record["assessment_id"], record["name"],
+                           record["objective_id"], record["objective_revision"])
 
 
 def preview(draft, manifest, *, expected_application, expected_project,
