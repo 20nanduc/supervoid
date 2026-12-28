@@ -26,6 +26,9 @@ export type RunnerReference = Readonly<{project_id:string;run_id:string;report_s
   provenance:"owner-submitted-unverified-reference";actual_security_verdict:null;execution_authorized:false}>
 export type RunnerPage = Readonly<{items:readonly RunnerReference[];next_after:string|null}>
 export type CreateProject = Readonly<{request_id: string; name: string; description?: string}>
+export type AssessmentDraft = Readonly<{assessment_id:string;project_id:string;name:string;
+  objective_id:string;objective_revision:string;created_at:string;state:"draft";execution_authorized:false}>
+export type CreateAssessment = Readonly<{request_id:string;name:string;objective_id:string;objective_revision:string}>
 export type ObjectiveProperty = "confidentiality" | "integrity" | "availability" | "goal-integrity" |
   "bounded-autonomy" | "accountability" | "controllability" | "trust-integrity"
 export type ObjectiveCursor = Readonly<{objective_id:string; revision:string}>
@@ -123,6 +126,20 @@ function project(value: unknown): PortalProject {
       !Number.isFinite(Date.parse(p.created_at)) ||
       (p.role !== "owner" && p.role !== "viewer") || p.setup_state !== "not-enrolled") throw new PortalError("invalid-response")
   return Object.freeze({project_id:id,name,description,created_at:p.created_at,role:p.role,setup_state:"not-enrolled"})
+}
+function assessment(value:unknown,projectId:string,assessmentId:string|null=null):AssessmentDraft {
+  const a=obj(value,["assessment_id","project_id","name","objective_id","objective_revision","created_at","state","execution_authorized"])
+  const assessment_id=uuid(a.assessment_id,"invalid-response"), project_id=uuid(a.project_id,"invalid-response")
+  const name=normalized(a.name,120,false,"invalid-response")
+  const objective_id=objectiveLabel(a.objective_id,"invalid-response")
+  const objective_revision=objectiveLabel(a.objective_revision,"invalid-response")
+  if(project_id!==projectId || (assessmentId!==null && assessment_id!==assessmentId) || assessment_id===project_id ||
+     a.name!==name || typeof a.created_at!=="string" ||
+     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:00$/.test(a.created_at) ||
+     !Number.isFinite(Date.parse(a.created_at)) || a.state!=="draft" || a.execution_authorized!==false)
+    throw new PortalError("invalid-response")
+  return Object.freeze({assessment_id,project_id,name,objective_id,objective_revision,
+    created_at:a.created_at,state:"draft",execution_authorized:false})
 }
 function count(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 1000) throw new PortalError("invalid-response")
@@ -240,7 +257,7 @@ function failure(status: number): FailureCode {
   return status >= 500 ? "unavailable" : "invalid-response"
 }
 export function createPortalClient(fetcher: PortalFetch, credential: HumanCredential, browserSession = false) {
-  async function call(path: string, method: "GET"|"POST", statuses: readonly number[], body?: CreateProject, signal?: AbortSignal): Promise<unknown> {
+  async function call(path: string, method: "GET"|"POST", statuses: readonly number[], body?: CreateProject|CreateAssessment, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) throw new PortalError("cancelled")
     let token: string | null = null
     if (!browserSession) {
@@ -272,6 +289,29 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
+    async createAssessment(projectId:string,input:CreateAssessment,signal?:AbortSignal):Promise<AssessmentDraft> {
+      const project=uuid(projectId),request_id=uuid(input.request_id)
+      const name=normalized(input.name,120,false,"invalid-input")
+      const objective_id=objectiveLabel(input.objective_id,"invalid-input")
+      const objective_revision=objectiveLabel(input.objective_revision,"invalid-input")
+      const result=assessment(await call("/api/v1/projects/"+project+"/assessments","POST",[200,201],
+        {request_id,name,objective_id,objective_revision},signal),project)
+      if(result.name!==name || result.objective_id!==objective_id || result.objective_revision!==objective_revision)
+        throw new PortalError("invalid-response")
+      return result
+    },
+    async getAssessment(projectId:string,assessmentId:string,signal?:AbortSignal):Promise<AssessmentDraft> {
+      const project=uuid(projectId),id=uuid(assessmentId)
+      return assessment(await call("/api/v1/projects/"+project+"/assessments/"+id,"GET",[200],undefined,signal),project,id)
+    },
+    async assessmentObjective(draft:AssessmentDraft,signal?:AbortSignal):Promise<ObjectivePreview> {
+      const project=uuid(draft.project_id),id=uuid(draft.assessment_id)
+      const value=await call("/api/v1/projects/"+project+"/assessments/"+id+"/objective","GET",[200],undefined,signal)
+      const result=objectivePage({items:[value],next_after:null},null,1,null).items[0]
+      if(result.objective_id!==objectiveLabel(draft.objective_id,"invalid-input") ||
+         result.revision!==objectiveLabel(draft.objective_revision,"invalid-input")) throw new PortalError("invalid-response")
+      return result
+    },
     async objectivePreview(property:ObjectiveProperty|null=null,limit=25,after:ObjectiveCursor|null=null,signal?:AbortSignal):Promise<ObjectivePreviewPage> {
       if(property!==null && !objectiveProperties.includes(property)) throw new PortalError("invalid-input")
       if(!Number.isSafeInteger(limit) || limit<1 || limit>50) throw new PortalError("invalid-input")

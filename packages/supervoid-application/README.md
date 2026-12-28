@@ -26,6 +26,17 @@ environment with the candidate wheel and backend test dependencies installed.
 The runner supplies the repository fixture paths and rejects a source-tree
 application import.
 
+The candidate frontend client contract can also be checked from the repository
+root using `node --experimental-strip-types --test
+packages/supervoid-application/integration-tests/assessment-client.test.mjs`.
+These tests use synthetic HTTP responses and do not enable the assessment UI.
+For the paired backend-response test, first run
+`python -I -B tools/capture_assessment_candidate_fixture.py --out PATH` in a
+backend test environment, set `SUPERVOID_ASSESSMENT_FIXTURE` to that new file,
+and run the adjacent `assessment-client-backend.test.mjs` with the same Node
+options. The capture contains disposable data and excludes authentication
+tokens. Remove it after the test.
+
 Development version 0.1.0.dev6 can bind caller-supplied, exact-revision
 objective metadata and an independently supplied digest to a preflight
 snapshot. It does not authenticate the metadata or digest. A changed card
