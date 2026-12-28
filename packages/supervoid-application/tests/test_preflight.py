@@ -37,6 +37,43 @@ def check(d, m, **kwargs):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_optional_input_schema_suggests_only_inferred_typed_candidates(self):
+        d = draft()
+        rules={"schema_version":1,"version":"v1","source":"user-vocabulary",
+               "needs":[{"requirement_id":"request","semantic_role":"request-text","accepted_types":["string"]},
+                        {"requirement_id":"role","semantic_role":"actor-role","accepted_types":["string"]}],
+               "rules":[{"semantic_role":"request-text","aliases":["user_input","request_text"]},
+                        {"semantic_role":"actor-role","aliases":["role","principal"]}]}
+        schemas=[{"type":"object","properties":{"user_input":{"type":"string"},"role":{"type":"string"}},
+                  "required":["user_input","role"],"additionalProperties":False},
+                 {"type":"object","properties":{"payload":{"type":"object","properties":{
+                     "request_text":{"type":"string"},"principal":{"type":"integer"}},
+                     "required":["request_text"],"additionalProperties":False}},"required":["payload"],
+                     "additionalProperties":False}]
+        base=parse(manifest("agent",("message","write","read","audit")))
+        def run(schema,**kw):
+            return preview(d,base,expected_application="agent",expected_project=d.project_id,
+                expected_assessment=d.assessment_id,input_schema=json.dumps(schema).encode(),
+                input_rules=json.dumps(rules).encode(),**kw)
+        first=run(schemas[0]); hints=first["input_suggestions"]
+        self.assertEqual({x["semantic_role"] for x in hints["candidates"]},{"request-text","actor-role"})
+        self.assertTrue(all(x["provenance"]=="inferred" for x in hints["candidates"]))
+        self.assertFalse(hints["verified"]);self.assertFalse(first["execution_authorized"])
+        second=run(schemas[1]); self.assertEqual(len(second["input_suggestions"]["candidates"]),1)
+        self.assertEqual(second["input_suggestions"]["unmatched_fields"][0]["value_type"],"integer")
+        path=second["input_suggestions"]["candidates"][0]["path"]
+        self.assertEqual([x["name"] for x in path],["payload","request_text"])
+        with self.assertRaises(ValueError):run(schemas[1],expected_snapshot=first["snapshot_id"])
+        with self.assertRaises(ValueError):
+            preview(d,base,expected_application="agent",expected_project=d.project_id,
+                    expected_assessment=d.assessment_id,input_schema=b'{}')
+        with self.assertRaises(ValueError):run({"type":"object","$ref":"https://example.invalid"})
+        # A cross-role name collision is visible and is never auto-selected.
+        rules["rules"][1]["aliases"].append("user_input")
+        ambiguous=run(schemas[0])["input_suggestions"]
+        self.assertEqual(len(ambiguous["ambiguous"]),1)
+        self.assertFalse(any(x["semantic_role"]=="request-text" for x in ambiguous["candidates"]))
+
     def test_objective_snapshot_binds_exact_revision_and_metadata(self):
         d = draft()
         record = {"assessment_id": d.assessment_id, "project_id": d.project_id, "name": d.name,
@@ -167,6 +204,21 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertFalse(json.loads(run.stdout)["execution_authorized"])
             self.assertFalse(marker.exists())
+            schema=base/"schema.json";schema.write_text(json.dumps({"type":"object",
+                "properties":{"user_input":{"type":"string"}},"required":["user_input"]}))
+            rules=base/"rules.json";rules.write_text(json.dumps({"schema_version":1,"version":"v1",
+                "source":"fixture","needs":[{"requirement_id":"request","semantic_role":"request-text",
+                "accepted_types":["string"]}],"rules":[{"semantic_role":"request-text","aliases":["user_input"]}]}))
+            run=subprocess.run(command+["--input-schema",str(schema),"--input-rules",str(rules)],
+                               capture_output=True,text=True,env=env,cwd=base)
+            self.assertEqual(run.returncode,0,run.stderr)
+            result=json.loads(run.stdout)
+            self.assertEqual(result["input_suggestions"]["candidates"][0]["provenance"],"inferred")
+            self.assertFalse(result["input_suggestions"]["verified"])
+            self.assertEqual(result["input_suggestions"]["open_object_count"],1)
+            self.assertFalse(marker.exists())
+            run=subprocess.run(command+["--input-schema",str(schema)],capture_output=True,text=True,env=env,cwd=base)
+            self.assertEqual(run.returncode,2);self.assertEqual(run.stdout,"")
             mf.write_text('{"schema_version":1,"schema_version":1}')
             run = subprocess.run(command, capture_output=True, text=True, env=env, cwd=base)
             self.assertEqual(run.returncode, 2)

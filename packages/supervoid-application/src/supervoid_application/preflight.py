@@ -11,6 +11,8 @@ import re
 from ._mapping.contracts import AssessmentDraft
 from ._mapping.declaration_intake import plan_from_manifest, read_manifest, MAX_BYTES
 from ._mapping.workflow_mapping import ObjectivePlan, Requirement, Step, snapshot_id
+from ._mapping.input_schema_mapping import read_input_shape
+from ._mapping.input_name_suggestions import read_rule_spec, suggest_name_hints
 
 # This provisional vocabulary requires owner declarations. It is not a
 # semantic classifier or the final verified objective descriptor.
@@ -51,13 +53,45 @@ def draft_from_assessment(record, *, expected_project, expected_assessment):
 
 
 def preview(draft, manifest, *, expected_application, expected_project,
-            expected_assessment, expected_snapshot=None):
+            expected_assessment, expected_snapshot=None, input_schema=None, input_rules=None):
     """Generate candidates only. Scope and identity are caller assertions."""
     if (type(expected_application) is not str or manifest.application.application_id != expected_application
             or draft.project_id != expected_project or draft.assessment_id != expected_assessment):
         raise ValueError("application scope mismatch")
     plan = plan_from_manifest(draft, OBJECTIVE, manifest)
     identifier = snapshot_id(plan)
+    input_suggestions = None
+    if (input_schema is None) != (input_rules is None):
+        raise ValueError("input schema and rules must be supplied together")
+    if input_schema is not None:
+        shape = read_input_shape(input_schema)
+        spec = read_rule_spec(input_rules)
+        suggestions = suggest_name_hints(shape, spec.needs, spec.rules)
+        fields = {field.path: field for field in shape.fields}
+        represented = {hint.path for hint in suggestions.hints} | {item.path for item in suggestions.ambiguous}
+        input_suggestions = {
+            "schema_digest": shape.content_digest,
+            "rules_digest": suggestions.rules_digest,
+            "candidates": [{"semantic_role": hint.semantic_role,
+                "path": asdict(fields[hint.path])["path"],
+                "value_type": fields[hint.path].value_type,
+                "required_by_schema": fields[hint.path].required_by_schema,
+                "source": hint.source, "provenance": hint.provenance.value}
+                for hint in suggestions.hints],
+            "ambiguous": [asdict(item) for item in suggestions.ambiguous],
+            "open_object_count": len(shape.open_objects),
+            "open_objects": [[asdict(segment) for segment in path] for path in shape.open_objects],
+            "unmatched_fields": [{"path": asdict(field)["path"], "value_type": field.value_type,
+                                  "required_by_schema": field.required_by_schema}
+                                 for field in shape.fields if field.path not in represented and
+                                 field.value_type not in ("object", "array")],
+            "verified": False,
+        }
+        context = {"schema_version": 1, "declaration_snapshot": identifier,
+                   "input_suggestions": input_suggestions,
+                   "needs": [asdict(need) for need in spec.needs]}
+        identifier = sha256(json.dumps(context,sort_keys=True,ensure_ascii=True,
+            separators=(",", ":"),allow_nan=False).encode("ascii")).hexdigest()
     if expected_snapshot is not None and expected_snapshot != identifier:
         raise ValueError("preflight snapshot changed")
     # An absent row is already reported missing. For present rows sharing a
@@ -73,7 +107,7 @@ def preview(draft, manifest, *, expected_application, expected_project,
             if not set.intersection(*options):
                 conflicts.append({"resource_group": group,
                                   "requirements": [row.requirement.id for row in rows]})
-    return {
+    result = {
         "schema_version": 1,
         "scope": asdict(draft),
         "application": asdict(manifest.application),
@@ -94,11 +128,14 @@ def preview(draft, manifest, *, expected_application, expected_project,
                       "Verify actor, resource, boundary and independent evidence",
                       "Establish isolation, permissions, policy and execution plan"],
     }
+    if input_suggestions is not None:
+        result["input_suggestions"] = input_suggestions
+    return result
 
 
 def preview_assessment_record(record, manifest, *, expected_application,
                               expected_project, expected_assessment,
-                              expected_snapshot=None):
+                              expected_snapshot=None, input_schema=None, input_rules=None):
     """Validate a supplied portal-shaped record and preview without execution.
 
     This function does not retrieve or authenticate the record. Its result
@@ -108,12 +145,14 @@ def preview_assessment_record(record, manifest, *, expected_application,
                                   expected_assessment=expected_assessment)
     return preview(draft, manifest, expected_application=expected_application,
                    expected_project=expected_project, expected_assessment=expected_assessment,
-                   expected_snapshot=expected_snapshot)
+                   expected_snapshot=expected_snapshot, input_schema=input_schema,
+                   input_rules=input_rules)
 
 
 def preview_assessment_objective(record, objective, manifest, *, expected_application,
                                  expected_project, expected_assessment,
-                                 expected_objective_digest, expected_snapshot=None):
+                                 expected_objective_digest, expected_snapshot=None,
+                                 input_schema=None, input_rules=None):
     """Bind scoped, supplied metadata to an inert preview, without authenticating it."""
     fields = {"objective_id", "revision", "property", "question", "scope", "prerequisites",
               "techniques", "source_digest", "maturity", "applicability",
@@ -143,7 +182,8 @@ def preview_assessment_objective(record, objective, manifest, *, expected_applic
                 or any(type(x) is not str or not 1 <= len(x) <= 500 for x in technique.values())):
             raise ValueError("invalid objective technique")
     result = preview_assessment_record(record, manifest, expected_application=expected_application,
-        expected_project=expected_project, expected_assessment=expected_assessment)
+        expected_project=expected_project, expected_assessment=expected_assessment,
+        input_schema=input_schema, input_rules=input_rules)
     encoded = json.dumps({"schema_version": 1, "preview_snapshot": result["snapshot_id"],
                           "objective": objective}, sort_keys=True, ensure_ascii=True,
                          separators=(",", ":"), allow_nan=False).encode("ascii")
@@ -188,13 +228,17 @@ def main(argv=None):
     parser.add_argument("--project-id", required=True, help="Expected project identifier")
     parser.add_argument("--assessment-id", required=True, help="Expected assessment identifier")
     parser.add_argument("--expected-snapshot", help="Refuse if the previous snapshot changed")
+    parser.add_argument("--input-schema", help="Optional bounded JSON input schema for unverified suggestions")
+    parser.add_argument("--input-rules", help="Suggestion rules, required with --input-schema")
     args = parser.parse_args(argv)
     try:
         result = preview(_draft(_read_bounded(args.draft)),
                          read_manifest(_read_bounded(args.manifest)),
                          expected_application=args.application_id, expected_project=args.project_id,
                          expected_assessment=args.assessment_id,
-                         expected_snapshot=args.expected_snapshot)
+                         expected_snapshot=args.expected_snapshot,
+                         input_schema=_read_bounded(args.input_schema) if args.input_schema else None,
+                         input_rules=_read_bounded(args.input_rules) if args.input_rules else None)
     except (ValueError, TypeError, KeyError, UnicodeError, OSError, RecursionError):
         print("Preflight refused. Check draft, application scope and declarations.", file=sys.stderr)
         return 2
