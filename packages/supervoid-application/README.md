@@ -38,6 +38,15 @@ and run the adjacent `assessment-client-backend.test.mjs` with the same Node
 options. The capture contains disposable data and excludes authentication
 tokens. Remove it after the test.
 
+Development version 0.1.0.dev11 connects syntax-only Python input inspection to
+the installed preflight. Supply `--python-source FILE --python-symbol NAME
+--python-kind callable` (or `typed-state`) instead of `--input-schema`. Supervoid
+parses the supplied source without importing or executing it. Syntactic fields
+and name-based candidates are unverified hints, unknown fields remain explicit,
+and changes to the source or selected symbol invalidate the preview snapshot.
+This is partial input-shape discovery, not proof of runtime capability, identity,
+permission or assessment readiness. It does not discover protected operations.
+
 Development version 0.1.0.dev10 exposes the record-and-objective preview through
 `supervoid-preflight --assessment-record RECORD.json --objective OBJECTIVE.json
 --objective-digest DIGEST`, together with the existing manifest and expected

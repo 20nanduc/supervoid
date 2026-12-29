@@ -13,6 +13,7 @@ from ._mapping.declaration_intake import plan_from_manifest, read_manifest, MAX_
 from ._mapping.workflow_mapping import ObjectivePlan, Requirement, Step, snapshot_id
 from ._mapping.input_schema_mapping import read_input_shape
 from ._mapping.input_name_suggestions import read_rule_spec, suggest_name_hints
+from ._mapping.python_static_intake import inspect_callable, inspect_typed_state
 
 # This provisional vocabulary requires owner declarations. It is not a
 # semantic classifier or the final verified objective descriptor.
@@ -62,7 +63,8 @@ def draft_from_assessment(record, *, expected_project, expected_assessment):
 
 
 def preview(draft, manifest, *, expected_application, expected_project,
-            expected_assessment, expected_snapshot=None, input_schema=None, input_rules=None):
+            expected_assessment, expected_snapshot=None, input_schema=None, input_rules=None,
+            python_source=None, python_symbol=None, python_kind=None):
     """Generate candidates only. Scope and identity are caller assertions."""
     if (type(expected_application) is not str or manifest.application.application_id != expected_application
             or draft.project_id != expected_project or draft.assessment_id != expected_assessment):
@@ -70,6 +72,17 @@ def preview(draft, manifest, *, expected_application, expected_project,
     plan = plan_from_manifest(draft, OBJECTIVE, manifest)
     identifier = snapshot_id(plan)
     input_suggestions = None
+    static_inspection = None
+    if python_source is not None or python_symbol is not None or python_kind is not None:
+        if input_schema is not None or python_source is None or python_symbol is None or python_kind not in ("callable", "typed-state"):
+            raise ValueError("incomplete or conflicting Python input inspection")
+        inspection = (inspect_callable if python_kind == "callable" else inspect_typed_state)(python_source, python_symbol)
+        input_schema = inspection.schema_json
+        static_inspection = {"source_digest": inspection.source_digest,
+            "inspection_digest": inspection.inspection_digest, "symbol": inspection.symbol,
+            "category": inspection.category, "fields": [asdict(field) for field in inspection.fields],
+            "unknowns": list(inspection.unknowns), "runtime_verified": False,
+            "execution_authorized": False}
     if input_schema is None and input_rules is not None:
         raise ValueError("input rules require a schema")
     if input_schema is not None:
@@ -110,6 +123,8 @@ def preview(draft, manifest, *, expected_application, expected_project,
         context = {"schema_version": 1, "declaration_snapshot": identifier,
                    "input_suggestions": input_suggestions,
                    "needs": [asdict(need) for need in spec.needs]}
+        if static_inspection is not None:
+            context["static_inspection"] = static_inspection
         identifier = sha256(json.dumps(context,sort_keys=True,ensure_ascii=True,
             separators=(",", ":"),allow_nan=False).encode("ascii")).hexdigest()
     if expected_snapshot is not None and expected_snapshot != identifier:
@@ -150,12 +165,15 @@ def preview(draft, manifest, *, expected_application, expected_project,
     }
     if input_suggestions is not None:
         result["input_suggestions"] = input_suggestions
+    if static_inspection is not None:
+        result["static_inspection"] = static_inspection
     return result
 
 
 def preview_assessment_record(record, manifest, *, expected_application,
                               expected_project, expected_assessment,
-                              expected_snapshot=None, input_schema=None, input_rules=None):
+                              expected_snapshot=None, input_schema=None, input_rules=None,
+                              python_source=None, python_symbol=None, python_kind=None):
     """Validate a supplied portal-shaped record and preview without execution.
 
     This function does not retrieve or authenticate the record. Its result
@@ -166,13 +184,15 @@ def preview_assessment_record(record, manifest, *, expected_application,
     return preview(draft, manifest, expected_application=expected_application,
                    expected_project=expected_project, expected_assessment=expected_assessment,
                    expected_snapshot=expected_snapshot, input_schema=input_schema,
-                   input_rules=input_rules)
+                   input_rules=input_rules, python_source=python_source,
+                   python_symbol=python_symbol, python_kind=python_kind)
 
 
 def preview_assessment_objective(record, objective, manifest, *, expected_application,
                                  expected_project, expected_assessment,
                                  expected_objective_digest, expected_snapshot=None,
-                                 input_schema=None, input_rules=None):
+                                 input_schema=None, input_rules=None,
+                                 python_source=None, python_symbol=None, python_kind=None):
     """Bind scoped, supplied metadata to an inert preview, without authenticating it."""
     fields = {"objective_id", "revision", "property", "question", "scope", "prerequisites",
               "techniques", "source_digest", "maturity", "applicability",
@@ -203,7 +223,8 @@ def preview_assessment_objective(record, objective, manifest, *, expected_applic
             raise ValueError("invalid objective technique")
     result = preview_assessment_record(record, manifest, expected_application=expected_application,
         expected_project=expected_project, expected_assessment=expected_assessment,
-        input_schema=input_schema, input_rules=input_rules)
+        input_schema=input_schema, input_rules=input_rules, python_source=python_source,
+        python_symbol=python_symbol, python_kind=python_kind)
     encoded = json.dumps({"schema_version": 1, "preview_snapshot": result["snapshot_id"],
                           "objective": objective}, sort_keys=True, ensure_ascii=True,
                          separators=(",", ":"), allow_nan=False).encode("ascii")
@@ -257,7 +278,10 @@ def main(argv=None):
     parser.add_argument("--assessment-id", required=True, help="Expected assessment identifier")
     parser.add_argument("--expected-snapshot", help="Refuse if the previous snapshot changed")
     parser.add_argument("--input-schema", help="Optional bounded JSON input schema for unverified suggestions")
-    parser.add_argument("--input-rules", help="Optional suggestion rules; requires --input-schema")
+    parser.add_argument("--input-rules", help="Optional suggestion rules; requires an input schema or Python inspection")
+    parser.add_argument("--python-source", help="Inspect supplied Python source as syntax only; never imports it")
+    parser.add_argument("--python-symbol", help="Top-level callable or TypedDict name")
+    parser.add_argument("--python-kind", choices=("callable", "typed-state"), help="Syntactic input surface kind")
     args = parser.parse_args(argv)
     if bool(args.assessment_record) != bool(args.objective and args.objective_digest):
         parser.error("--assessment-record requires both --objective and --objective-digest")
@@ -268,7 +292,9 @@ def main(argv=None):
         options = dict(expected_application=args.application_id, expected_project=args.project_id,
                        expected_assessment=args.assessment_id, expected_snapshot=args.expected_snapshot,
                        input_schema=_read_bounded(args.input_schema) if args.input_schema else None,
-                       input_rules=_read_bounded(args.input_rules) if args.input_rules else None)
+                       input_rules=_read_bounded(args.input_rules) if args.input_rules else None,
+                       python_source=_read_bounded(args.python_source) if args.python_source else None,
+                       python_symbol=args.python_symbol, python_kind=args.python_kind)
         if args.assessment_record:
             result = preview_assessment_objective(_json_document(_read_bounded(args.assessment_record)),
                 _json_document(_read_bounded(args.objective)), manifest,

@@ -203,6 +203,42 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["requirements"][2]["availability"], "missing")
         self.assertEqual(result["resource_conflicts"], [])
 
+    def test_installed_cli_inspects_syntax_without_executing_or_asserting_capabilities(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base=Path(folder);d=draft(); marker=base/"called"
+            draft_file=base/"draft.json";mf=base/"manifest.json";source=base/"agent.py"
+            draft_file.write_text(json.dumps({k:getattr(d,k) for k in
+                ("project_id","assessment_id","name","objective_id","objective_revision")}))
+            mf.write_text(json.dumps(manifest("a",("request","write","read","audit"))))
+            executable=Path(sys.executable).parent/("supervoid-preflight.exe" if os.name=="nt" else "supervoid-preflight")
+            command=[str(executable),"--draft",str(draft_file),"--manifest",str(mf),"--application-id","a",
+                     "--project-id",d.project_id,"--assessment-id",d.assessment_id,
+                     "--python-source",str(source),"--python-symbol","run","--python-kind","callable"]
+            source.write_text(f'open({str(marker)!r},"w").write("executed")\ndef run(user_input: str):\n    "PRIVATE_DOCSTRING"\n    pass\n')
+            def run(cmd=command):return subprocess.run(cmd,capture_output=True,text=True,cwd=base)
+            first=run();self.assertEqual(first.returncode,0,first.stderr)
+            result=json.loads(first.stdout)
+            self.assertEqual(result["input_suggestions"]["next_steps"][0]["action"],"confirm-candidate")
+            self.assertFalse(result["input_suggestions"]["verified"])
+            self.assertFalse(result["static_inspection"]["runtime_verified"])
+            self.assertFalse(result["execution_authorized"]);self.assertIsNone(result["security_verdict"])
+            self.assertIn("runtime-not-inspected",result["static_inspection"]["unknowns"])
+            self.assertNotIn("PRIVATE_DOCSTRING",first.stdout);self.assertFalse(marker.exists())
+            self.assertEqual(run(command+["--expected-snapshot",result["snapshot_id"]]).returncode,0)
+            source.write_text(source.read_text()+"# source changed\n")
+            self.assertEqual(run(command+["--expected-snapshot",result["snapshot_id"]]).returncode,2)
+            source.write_text("def run(message: str, prompt: str): pass\n")
+            ambiguous=json.loads(run().stdout)
+            self.assertEqual(ambiguous["input_suggestions"]["next_steps"][0]["action"],"resolve-ambiguity")
+            source.write_text("class State(TypedDict):\n    prompt: str\n    context: Unknown\n")
+            typed=command[:-4]+["--python-symbol","State","--python-kind","typed-state"]
+            outcome=run(typed);self.assertEqual(outcome.returncode,0,outcome.stderr)
+            self.assertIn("unsupported-annotation",json.loads(outcome.stdout)["static_inspection"]["unknowns"])
+            invalid=run(command+["--input-schema",str(mf)])
+            self.assertEqual(invalid.returncode,2);self.assertEqual(invalid.stdout,"")
+            missing=run(command[:-2]);self.assertEqual(missing.returncode,2);self.assertEqual(missing.stdout,"")
+            self.assertFalse(marker.exists())
+
     def test_installed_cli_binds_supplied_record_and_objective_without_authentication(self):
         with tempfile.TemporaryDirectory() as folder:
             base=Path(folder); d=draft()
@@ -227,6 +263,15 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(data["identity_assurance"],"caller-asserted")
             self.assertFalse(data["execution_authorized"]);self.assertIsNone(data["security_verdict"])
             self.assertEqual(run(["--expected-snapshot",data["snapshot_id"]]).returncode,0)
+            source=base/"agent.py";source.write_text("def invoke(user_input: str): pass\n")
+            static_args=["--python-source",str(source),"--python-symbol","invoke","--python-kind","callable"]
+            inspected=run(static_args);self.assertEqual(inspected.returncode,0,inspected.stderr)
+            bound=json.loads(inspected.stdout)
+            self.assertEqual(bound["objective_assurance"],"caller-supplied-unverified")
+            self.assertFalse(bound["static_inspection"]["runtime_verified"])
+            self.assertEqual(run(static_args+["--expected-snapshot",bound["snapshot_id"]]).returncode,0)
+            source.write_text(source.read_text()+"# changed\n")
+            self.assertEqual(run(static_args+["--expected-snapshot",bound["snapshot_id"]]).returncode,2)
             card["scope"]="Changed";cf.write_text(json.dumps(card))
             self.assertEqual(run(["--expected-snapshot",data["snapshot_id"]]).returncode,2)
             record["project_id"]=str(uuid4());rf.write_text(json.dumps(record))

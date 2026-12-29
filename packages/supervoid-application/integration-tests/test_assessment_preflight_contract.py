@@ -86,6 +86,16 @@ class AssessmentPreflightContractTests(AssessmentApiTests):
                 completed=subprocess.run(command,capture_output=True,text=True,cwd=folder)
                 self.assertEqual(completed.returncode,0,completed.stderr)
                 self.assertEqual(json.loads(completed.stdout),result)
+                source=folder/"target.py"; marker=folder/"executed"
+                source.write_text(f'open({str(marker)!r},"w").write("called")\ndef process(user_input: str): pass\n')
+                inspect=["--python-source",str(source),"--python-symbol","process","--python-kind","callable"]
+                completed=subprocess.run(command+inspect,capture_output=True,text=True,cwd=folder)
+                self.assertEqual(completed.returncode,0,completed.stderr)
+                inspected=json.loads(completed.stdout)
+                self.assertEqual(inspected["scope"]["assessment_id"],aid)
+                self.assertEqual(inspected["input_suggestions"]["next_steps"][0]["action"],"confirm-candidate")
+                self.assertFalse(inspected["static_inspection"]["runtime_verified"])
+                self.assertFalse(inspected["execution_authorized"]);self.assertFalse(marker.exists())
                 rejected=subprocess.run(command+["--assessment-id",str(uuid4())],capture_output=True,text=True,cwd=folder)
                 self.assertEqual(rejected.returncode,2);self.assertEqual(rejected.stdout,"")
 
