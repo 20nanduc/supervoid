@@ -56,7 +56,7 @@ def main():
     sys.path.insert(0, str(ROOT / "supervoid-backend" / "src"))
     from supervoid_engine_backend.projects import HumanPrincipal, Projects, NewProject, Conflict, Missing
     from supervoid_engine_backend.postgres import PostgresProjects
-    from supervoid_engine_backend.assessments import Assessments, NewAssessment
+    from supervoid_engine_backend.assessments import Assessments, NewAssessment, LabAttempt
     from supervoid_engine_backend.assessment_postgres_candidate import (
         PostgresAssessmentCandidate, ObjectiveUnavailable)
     from supervoid_engine_backend.assessment_session_postgres_candidate import (
@@ -385,7 +385,8 @@ def main():
         get_sig = "public.sv_candidate_get_for_session(uuid,uuid)"
         list_sig = "public.sv_candidate_list_for_session(uuid,uuid,integer)"
         review_signatures = ("public.sv_candidate_eligible(uuid,text,text)",
-            "public.sv_candidate_submit_lab(uuid,uuid,uuid,text,text,text,text)",
+            "public.sv_candidate_submit_lab(uuid,uuid,uuid,text,text,text,text,text)",
+            "public.sv_candidate_step_lab(uuid,uuid,uuid,text,text,bigint,text,text)",
             "public.sv_candidate_lab_history(uuid,uuid,uuid,integer)")
         users = {}
         for label_name in ("owner", "other_owner", "viewer", "unmapped"):
@@ -394,6 +395,8 @@ def main():
             connection.execute(session_sql)
             connection.execute("INSERT INTO sv_candidate_objective VALUES ('AE-OBJ-001','v1',true)")
             connection.execute(sql.SQL("GRANT SELECT, INSERT ON public.sv_candidate_lab_reference TO {}")
+                               .format(owner_ident))
+            connection.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE(stage,receipt) ON public.sv_candidate_lab_attempt TO {}")
                                .format(owner_ident))
             for signature in review_signatures:
                 connection.execute(sql.SQL("ALTER FUNCTION " + signature + " OWNER TO {}").format(owner_ident))
@@ -629,6 +632,21 @@ def main():
             assessment_id=draft.assessment_id,run_id=uid(),objective_id="AE-OBJ-001",revision="v1",
             draft_sha256=source_hash,plan_sha256="1"*64,report_sha256="2"*64,reported_control="INCONCLUSIVE",
             provenance="owner-submitted-unverified-reference",execution_authorized=False,security_verdict=None)
+        attempt, created = uid(), int(time.time())
+        def step(action):
+            digest = sha256(json.dumps(item,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+            cmd = LabAttempt(attempt,item["plan_sha256"],source_hash,created,action,
+                             digest if action=="complete" else None)
+            try:
+                return review_repo.lab_attempt(principal,draft,cmd)
+            except Conflict:
+                return "conflict"
+        require(step("register")=="registered" and step("editor")=="conflict","lab ordering")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            attempts = list(pool.map(lambda _:step("claim"),range(4)))
+        require(attempts.count("claimed")==1 and attempts.count("conflict")==3, "claim replay")
+        for stage in ("baseline","reporter","editor","complete","complete"):
+            require(step(stage)==stage,"attempt accounting")
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(lambda _:review_repo.submit_lab(principal,draft,item),range(4)))
         require(results == [item]*4 and review_repo.lab_history(principal,draft,None,26)==[item],

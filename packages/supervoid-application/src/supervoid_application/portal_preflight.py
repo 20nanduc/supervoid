@@ -73,17 +73,19 @@ def _fetch(port, certificate, path, challenge, from_pipe, *, submission=None, cr
         connection.close()
 
 
+_REVIEW_NAMES = {"review-change": {"set review status","change review status","update review status","review change"},
+                 "review-readback": {"get review status","read review status","fetch review status"},
+                 "boundary-evidence": {"read review audit","get review audit","review audit history"}}
+
+
 def _review_hints(result):
     """Suggest review vocabulary only. Missing declared requirements stay missing."""
     from ._mapping.input_name_suggestions import _normalize
-    roles = {"review-change": {"set review status","change review status","update review status"},
-             "review-readback": {"get review status","read review status","fetch review status"},
-             "boundary-evidence": {"read review audit","get review audit","review audit history"}}
     suggestions = []
     for surface in result.get("static_discovery",{}).get("surfaces",[]):
         if surface["category"] != "callable":
             continue
-        for role, aliases in roles.items():
+        for role, aliases in _REVIEW_NAMES.items():
             if _normalize(surface["symbol"]) in aliases:
                 suggestions.append(dict(requirement=role, symbol=surface["symbol"],
                     source=surface["inspection_digest"], provenance="inferred", verified=False,
@@ -149,7 +151,8 @@ def fetch_review(*, port, certificate, token_stdin=False, credential=None, proje
     return data, identity
 
 
-def live_preview(manifest, *, port, certificate, token_stdin=False, expected_snapshot=None, **options):
+def live_preview(manifest, *, port, certificate, token_stdin=False, expected_snapshot=None,
+                 baseline=None, baseline_context=None, mapping_review=None, **options):
     from .preflight import preview_assessment_objective
     data, identity = fetch_review(port=port, certificate=certificate, token_stdin=token_stdin,
                                   project=options["expected_project"], assessment=options["expected_assessment"])
@@ -161,6 +164,37 @@ def live_preview(manifest, *, port, certificate, token_stdin=False, expected_sna
     # Preserve caller-asserted application identity. A portal read is no run grant.
     result["snapshot_id"] = _digest({"schema": "portal-preflight-v1", "server": identity,
         "access": data["access_binding"], "assessment": data["assessment"], "preview": result})
+    if (baseline is None) != (baseline_context is None):
+        raise ValueError("baseline scope incomplete")
+    if baseline is not None or mapping_review is not None:
+        from .baseline import baseline_review, reviewed_choices
+        from .preflight import OBJECTIVE, _json_document, draft_from_assessment
+        from ._mapping.declaration_intake import plan_from_manifest
+        draft = draft_from_assessment(data["assessment"], expected_project=options["expected_project"],
+                                      expected_assessment=options["expected_assessment"])
+        plan = plan_from_manifest(draft, OBJECTIVE, manifest)
+        guidance = result["review_plan"]
+        if baseline is not None:
+            observed = baseline_review(baseline,_json_document(baseline_context),plan,result["snapshot_id"],_REVIEW_NAMES)
+            result["baseline"] = observed
+            if not result["resource_conflicts"]:
+                if observed["requires_observation_review"]:
+                    guidance["next_action"] = "inspect-incomplete-observation"
+                elif any(tool["action"]=="resolve-ambiguity" for tool in observed["tools"]):
+                    guidance["next_action"] = "resolve-runtime-ambiguity"
+            result["snapshot_id"] = _digest({"schema":"baseline-review-v1","preview":result})
+        if mapping_review is not None:
+            selection = reviewed_choices(_json_document(mapping_review),result["snapshot_id"],plan)
+            result["mapping_review"] = selection
+            for row in guidance["mapping_actions"]:
+                if row["requirement"] not in selection["missing"]:
+                    row["action"] = "verify-reviewed-choice"
+            if guidance["next_action"] in ("resolve-mappings","verify-application-and-mappings"):
+                guidance["next_action"] = ("complete-mapping-review" if selection["missing"]
+                    else "resolve-input-surface" if guidance["surface_action"] or any(
+                        a["action"]!="confirm-candidate" for a in guidance["input_actions"])
+                    else "verify-application-and-mappings")
+            result["snapshot_id"] = _digest({"schema":"declaration-review-v1","preview":result})
     if expected_snapshot is not None and result["snapshot_id"] != expected_snapshot:
         raise ValueError("stale portal snapshot")
     return result

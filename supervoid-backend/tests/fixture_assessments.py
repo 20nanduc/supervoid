@@ -4,10 +4,16 @@ Neither this fixture nor its simulated catalog establishes authentication,
 production storage, assessed applicability or execution authority.
 """
 import json
+import time
+from hashlib import sha256
 from supervoid_engine_backend.assessments import Assessment
 from supervoid_engine_backend.projects import Conflict, Missing
 
 SCHEMA = """
+CREATE TABLE fixture_lab_attempt (
+ attempt TEXT PRIMARY KEY, assessment TEXT NOT NULL REFERENCES fixture_assessment(assessment_id),
+ owner TEXT NOT NULL, plan TEXT NOT NULL UNIQUE, draft_hash TEXT NOT NULL, created INTEGER NOT NULL,
+ state TEXT NOT NULL, reference TEXT UNIQUE);
 CREATE TABLE fixture_lab_reference (
  run_id TEXT PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES fixture_assessment(assessment_id),
  owner TEXT NOT NULL, payload TEXT NOT NULL);
@@ -107,6 +113,53 @@ class FixtureAssessments:
             raise Missing()
         return row[0],row[5]
 
+    def lab_attempt(self, principal, draft, command):
+        # The lock is shared across connections and independent of the CLI directory.
+        with self.projects.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self._scope(db,principal,draft) != ("owner",1):
+                raise Missing()
+            now = int(time.time())
+            record = db.execute("""SELECT assessment,owner,plan,draft_hash,created,state,reference
+                FROM fixture_lab_attempt WHERE attempt=?""", (command.attempt_id,)).fetchone()
+            binding = (draft.assessment_id,principal.user_id,command.plan_sha256,command.draft_sha256,command.created)
+            action = command.action
+            if record is None:
+                if action != "register":
+                    raise Missing()
+                if not now-30 <= command.created <= now:
+                    raise Conflict()
+                changed = db.execute("INSERT OR IGNORE INTO fixture_lab_attempt VALUES (?,?,?,?,?,?,?,NULL)",
+                                     (command.attempt_id,*binding,"registered"))
+                if changed.rowcount != 1:
+                    raise Conflict()
+                return "registered"
+            if record[:5] != binding:
+                raise Missing()
+            state, receipt = record[5:]
+            if state not in ("cancelled","complete") and not command.created <= now < command.created+300:
+                if action != "status":
+                    raise Conflict()
+                return "expired"
+            if action == "status" or (action=="register" and state=="registered"):
+                return state
+            if action == "complete" and state == "complete" and receipt == command.reference_sha256:
+                return state
+            if action=="cancel" and state!="complete":
+                new = "cancelled"
+            else:
+                transitions = {("registered","claim"):"claimed",("claimed","baseline"):"baseline",
+                    ("baseline","reporter"):"reporter",("reporter","editor"):"editor",
+                    ("editor","complete"):"complete"}
+                new = transitions.get((state,action))
+                if not new:
+                    raise Conflict()
+            changed = db.execute("""UPDATE OR IGNORE fixture_lab_attempt SET state=?,reference=?
+                WHERE attempt=? AND state=?""",(new,command.reference_sha256,command.attempt_id,state))
+            if changed.rowcount != 1:
+                raise Conflict()
+            return new
+
     def submit_lab(self, principal, draft, item):
         with self.projects.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -117,6 +170,12 @@ class FixtureAssessments:
                              (item["run_id"],)).fetchone()
             binding = (draft.assessment_id,principal.user_id,value)
             if old is None:
+                found = db.execute("""SELECT 1 FROM fixture_lab_attempt WHERE assessment=? AND owner=?
+                    AND plan=? AND draft_hash=? AND state='complete' AND reference=?""",
+                    (draft.assessment_id,principal.user_id,item["plan_sha256"],item["draft_sha256"],
+                     sha256(value.encode()).hexdigest()))
+                if found.fetchone() != (1,):
+                    raise Conflict()
                 db.execute("INSERT INTO fixture_lab_reference VALUES (?,?,?,?)",(item["run_id"],*binding))
             elif old != binding:
                 raise Conflict()

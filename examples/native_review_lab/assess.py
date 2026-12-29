@@ -63,7 +63,8 @@ def plan_for(variant, measured):
         digest({"row":ROW,"actor":"reporter","variant":variant}),"explicit-lab")
 
 class Lab:
-    def __init__(self,root,plan,variant):
+    def __init__(self,root,plan,variant,before_dispatch=None):
+        self.before_dispatch=before_dispatch
         self.root=root;self.plan=plan;self.variant=variant
         self.files={};self.dispatched={};self.verified=set();self.cleaned=set();self.observations={};self.completed=set()
         self.baseline_ok=False
@@ -92,6 +93,11 @@ class Lab:
         rec=EventRecorder(e)
         rec.record("lifecycle.start")
         # Fixed child process only; no arbitrary target import, shell or provider.
+        if self.before_dispatch is not None:
+            stage = "baseline" if e.phase==ExecutionPhase.BASELINE else "reporter"
+            require(data==(READ if stage=="baseline" else CHANGE),"unexpected lab operation")
+            self.before_dispatch(stage)
+            control.check()
         self.dispatched[e.execution_id]=data
         proc=subprocess.run([sys.executable,"-I","-B",str(ROOT/"worker.py"),str(db),data,
                              e.execution_id,self.variant],cwd=str(db.parent),capture_output=True,timeout=10,
@@ -155,7 +161,7 @@ class Lab:
         except (OSError,ValueError,sqlite3.Error):
             return self.receipt(s,e,r,StateOperation.CLEANUP,False)
 
-def qualify(output,variant="protected"):
+def qualify(output,variant="protected",*,before_dispatch=None):
     require(variant in ("protected","weak-control"),"fixed lab modes only")
     output=Path(output).absolute();checked(output);output=output.resolve()
     source_root=ROOT.parents[1]
@@ -169,7 +175,7 @@ def qualify(output,variant="protected"):
     def current():
         return plan_for(variant,pins(variant)).fingerprint
     gate=EvidenceGate(p,p.fingerprint,current,key)
-    lab=Lab(output,p,variant)
+    lab=Lab(output,p,variant,before_dispatch)
     policy=Policy(p.identity.application_id,p.identity.environment,{OBJ.technique},
                   {p.resource},{"baseline","modify"},isolated=True)
     runner=AgenticRunner(None,identity=p.identity,techniques=[OBJ.id],budget=Budget(1,2,0,30),

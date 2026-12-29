@@ -315,7 +315,14 @@ def main(argv=None):
     parser.add_argument("--python-source", help="Inspect supplied Python source as syntax only; discovers candidates by default")
     parser.add_argument("--python-symbol", help="Top-level callable or TypedDict name; omit for discovery")
     parser.add_argument("--python-kind", choices=("callable", "typed-state", "discover"), help="Syntactic input surface kind")
+    parser.add_argument("--baseline", help="Metadata from an independently authorized native run")
+    parser.add_argument("--baseline-context", help="Expected run, execution, environment and fingerprints")
+    parser.add_argument("--mapping-review", help="Selections from an exact preflight snapshot, without dispatch")
     args = parser.parse_args(argv)
+    if (args.baseline is None) != (args.baseline_context is None):
+        parser.error("--baseline requires --baseline-context")
+    if args.portal_port is None and (args.baseline is not None or args.mapping_review is not None):
+        parser.error("baseline metadata and mapping review require live portal scope")
     if bool(args.assessment_record) != bool(args.objective and args.objective_digest):
         parser.error("--assessment-record requires both --objective and --objective-digest")
     if ((args.portal_port is not None) != bool(args.portal_cert)
@@ -335,7 +342,11 @@ def main(argv=None):
         if args.portal_port is not None:
             from .portal_preflight import live_preview
             result = live_preview(manifest, port=args.portal_port, certificate=_read_bounded(args.portal_cert),
-                                  token_stdin=args.token_stdin, **options)
+                                  token_stdin=args.token_stdin,
+                                  baseline=_read_bounded(args.baseline) if args.baseline is not None else None,
+                                  baseline_context=_read_bounded(args.baseline_context) if args.baseline_context is not None else None,
+                                  mapping_review=_read_bounded(args.mapping_review) if args.mapping_review is not None else None,
+                                  **options)
         elif args.assessment_record:
             result = preview_assessment_objective(_json_document(_read_bounded(args.assessment_record)),
                 _json_document(_read_bounded(args.objective)), manifest,

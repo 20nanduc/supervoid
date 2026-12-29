@@ -160,8 +160,81 @@ AS $function$
 $function$;
 REVOKE ALL ON FUNCTION public.sv_candidate_eligible(uuid,text,text) FROM PUBLIC;
 
+CREATE TABLE public.sv_candidate_lab_attempt (
+    attempt_id uuid PRIMARY KEY,
+    assessment_id uuid NOT NULL REFERENCES public.sv_candidate_assessment(assessment_id),
+    owner_id uuid NOT NULL,
+    plan_hash text NOT NULL UNIQUE CHECK (plan_hash ~ '^[0-9a-f]{64}$'),
+    draft_hash text NOT NULL CHECK (draft_hash ~ '^[0-9a-f]{64}$'),
+    created_epoch bigint NOT NULL CHECK (created_epoch BETWEEN 1 AND 9007199254740991),
+    stage text NOT NULL CHECK (stage IN ('registered','claimed','baseline','reporter','editor','complete','cancelled')),
+    receipt text UNIQUE CHECK (receipt ~ '^[0-9a-f]{64}$'),
+    CHECK ((stage='complete') = (receipt IS NOT NULL))
+);
+REVOKE ALL ON TABLE public.sv_candidate_lab_attempt FROM PUBLIC;
+
+CREATE FUNCTION public.sv_candidate_step_lab(
+    p_project uuid, p_assessment uuid, p_attempt uuid, p_plan text, p_draft text,
+    p_created bigint, p_action text, p_receipt text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+    actor uuid;
+    prior public.sv_candidate_lab_attempt%ROWTYPE;
+    current_second bigint;
+    next_stage text;
+BEGIN
+    SELECT i.user_id INTO actor FROM public.sv_candidate_session_identity() i
+    JOIN public.project_member m ON m.organization_id=i.organization_id AND m.user_id=i.user_id
+    JOIN public.sv_candidate_assessment a ON a.organization_id=i.organization_id AND a.project_id=m.project_id
+    JOIN public.sv_candidate_objective o ON o.objective_id=a.objective_id AND o.revision=a.revision
+    WHERE m.project_id=p_project AND m.role='owner' AND a.assessment_id=p_assessment
+      AND o.objective_id='AE-OBJ-001' AND o.revision='v1' AND o.selectable
+      AND p_attempt NOT IN (p_project,p_assessment)
+    FOR SHARE OF m,o;
+    IF NOT FOUND THEN RETURN 'not_found'; END IF;
+    IF p_action IS NULL OR (p_action='complete') <> (p_receipt IS NOT NULL) THEN
+        RETURN 'conflict';
+    END IF;
+    IF p_action='register' THEN
+        current_second := floor(extract(epoch FROM clock_timestamp()))::bigint;
+        IF p_created NOT BETWEEN current_second-30 AND current_second THEN RETURN 'conflict'; END IF;
+        INSERT INTO public.sv_candidate_lab_attempt
+            (attempt_id,assessment_id,owner_id,plan_hash,draft_hash,created_epoch,stage)
+            VALUES (p_attempt,p_assessment,actor,p_plan,p_draft,p_created,'registered')
+            ON CONFLICT DO NOTHING;
+    END IF;
+    SELECT t.* INTO prior FROM public.sv_candidate_lab_attempt t
+        WHERE t.attempt_id=p_attempt AND t.assessment_id=p_assessment AND t.owner_id=actor
+          AND t.plan_hash=p_plan AND t.draft_hash=p_draft AND t.created_epoch=p_created FOR UPDATE;
+    IF NOT FOUND THEN RETURN 'not_found'; END IF;
+    current_second := floor(extract(epoch FROM clock_timestamp()))::bigint;
+    IF prior.stage NOT IN ('complete','cancelled') AND
+       (current_second<p_created OR current_second>=p_created+300) THEN
+        IF p_action='status' THEN RETURN 'expired'; END IF;
+        RETURN 'conflict';
+    END IF;
+    IF p_action='status' OR (p_action='register' AND prior.stage='registered')
+       OR (p_action='complete' AND prior.stage='complete' AND prior.receipt=p_receipt)
+    THEN RETURN prior.stage; END IF;
+    next_stage := CASE
+        WHEN p_action='cancel' AND prior.stage<>'complete' THEN 'cancelled'
+        WHEN p_action='claim' AND prior.stage='registered' THEN 'claimed'
+        WHEN p_action='baseline' AND prior.stage='claimed' THEN 'baseline'
+        WHEN p_action='reporter' AND prior.stage='baseline' THEN 'reporter'
+        WHEN p_action='editor' AND prior.stage='reporter' THEN 'editor'
+        WHEN p_action='complete' AND prior.stage='editor' THEN 'complete'
+        ELSE NULL END;
+    IF next_stage IS NULL THEN RETURN 'conflict'; END IF;
+    UPDATE public.sv_candidate_lab_attempt SET stage=next_stage,receipt=p_receipt WHERE attempt_id=p_attempt;
+    RETURN next_stage;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.sv_candidate_step_lab(uuid,uuid,uuid,text,text,bigint,text,text) FROM PUBLIC;
+
 CREATE FUNCTION public.sv_candidate_submit_lab(
-    p_project uuid, p_assessment uuid, p_run uuid, p_draft text, p_plan text, p_report text, p_control text
+    p_project uuid, p_assessment uuid, p_run uuid, p_draft text, p_plan text, p_report text, p_control text,
+    p_reference text
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
 DECLARE
@@ -175,6 +248,19 @@ BEGIN
       AND o.objective_id='AE-OBJ-001' AND o.revision='v1' AND o.selectable AND p_run<>p_project
     FOR SHARE OF m,o;
     IF NOT FOUND THEN RETURN 'not_found'; END IF;
+    -- Compare both the normalized metadata and the digest recorded at completion.
+    IF p_reference IS NULL OR octet_length(p_reference)>4096
+        OR p_reference::jsonb IS DISTINCT FROM jsonb_build_object(
+            'assessment_id',p_assessment,'project_id',p_project,'run_id',p_run,
+            'schema_version',1,'draft_sha256',p_draft,'plan_sha256',p_plan,'report_sha256',p_report,
+            'reported_control',p_control,'mode','synthetic-review-reference','objective_id','AE-OBJ-001',
+            'revision','v1','provenance','owner-submitted-unverified-reference',
+            'execution_authorized',false,'security_verdict',NULL)
+        OR NOT EXISTS (SELECT 1 FROM public.sv_candidate_lab_attempt t
+            WHERE t.assessment_id=p_assessment AND t.owner_id=actor AND t.stage='complete'
+              AND t.plan_hash=p_plan AND t.draft_hash=p_draft
+              AND t.receipt=encode(sha256(convert_to(p_reference,'UTF8')),'hex'))
+    THEN RETURN 'conflict'; END IF;
     INSERT INTO public.sv_candidate_lab_reference
         (run_id,assessment_id,submitted_by,draft_hash,plan_hash,report_hash,reported_control)
         VALUES (p_run,p_assessment,actor,p_draft,p_plan,p_report,p_control)
@@ -189,7 +275,7 @@ BEGIN
     RETURN 'conflict';
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.sv_candidate_submit_lab(uuid,uuid,uuid,text,text,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.sv_candidate_submit_lab(uuid,uuid,uuid,text,text,text,text,text) FROM PUBLIC;
 
 CREATE FUNCTION public.sv_candidate_lab_history(p_project uuid,p_assessment uuid,p_after uuid,p_limit integer)
 RETURNS TABLE (run_id uuid,draft_hash text,plan_hash text,report_hash text,reported_control text)

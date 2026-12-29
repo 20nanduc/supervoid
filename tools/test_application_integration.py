@@ -3,6 +3,7 @@
 Run using the target virtual environment with backend test dependencies. This
 uses ephemeral loopback TLS for the installed CLI. No target agent is invoked.
 """
+import argparse
 import importlib
 from importlib.metadata import version
 from pathlib import Path
@@ -17,6 +18,10 @@ for path in (ROOT / "supervoid-backend/src", ROOT / "supervoid-backend/tests",
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument("--with-langgraph",action="store_true",
+                        help="Also require the fixed synthetic LangGraph callback journey")
+    args = parser.parse_args()
     application = importlib.import_module("supervoid_application")
     location = Path(application.__file__).resolve()
     source = ROOT / "packages/supervoid-application/src/supervoid_application"
@@ -39,6 +44,10 @@ def main():
     suite = unittest.TestSuite()
     expected = ((LivePreflightTests, {
         "test_draft_retries_restart_and_current_eligibility",
+        "test_attempt_owner_access_revocation_and_order",
+        "test_copied_plan_has_only_one_consumption_and_recover_never_dispatches",
+        "test_cancel_before_run_and_unregistered_attempt",
+        "test_metadata_scope_and_reviewed_choices_through_installed_cli",
         "test_named_reference_roundtrip_and_history",
         "test_session_reference_adapter_binds_before_every_query",
         "test_wrong_tls_peer_expiration_and_interrupted_claim",
@@ -57,6 +66,10 @@ def main():
         "test_pinned_catalog_v1_reaches_preflight_without_aliasing",
         "test_session_listing_checks_identity_order_and_scope",
         "test_scoped_descriptor_to_installed_preview"}))
+    if args.with_langgraph:
+        from test_live_preflight import LangGraphPreflightTests
+        expected += ((LangGraphPreflightTests, {
+            "test_real_callbacks_supply_hints_but_cannot_prove_a_decision"}),)
     for cls, required in expected:
         # Only the tests declared here, not the inherited fixture suites.
         names = sorted(name for name in cls.__dict__ if name.startswith("test_") and callable(getattr(cls, name)))

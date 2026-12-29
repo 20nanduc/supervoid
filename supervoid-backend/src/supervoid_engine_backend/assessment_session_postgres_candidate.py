@@ -6,13 +6,14 @@ checks the database session's independently mapped identity on that *same*
 transaction before each operation. It is not a credential broker, a production
 migration, or a guarantee against compromise of the application or factory.
 """
+import json
 from contextlib import closing
 from datetime import datetime, timezone
 from enum import IntEnum
 from uuid import UUID
 
 from .assessment_postgres_candidate import ObjectiveUnavailable
-from .assessments import Assessment, NewAssessment
+from .assessments import Assessment, NewAssessment, LabAttempt
 from .projects import Conflict, HumanPrincipal, Invalid, Missing, uuid4_text
 
 
@@ -200,6 +201,25 @@ class SessionBoundAssessmentCandidate:
         return self._review_query(principal, "SELECT public.sv_candidate_eligible(%s,%s,%s)",
                                   (UUID(project_id),objective_id,revision), decode)
 
+    def lab_attempt(self, principal, draft, command):
+        if (type(draft) is not Assessment or type(command) is not LabAttempt
+                or draft.objective_id!="AE-OBJ-001" or draft.objective_revision!="v1"):
+            raise Invalid("invalid attempt")
+        def decode(cur):
+            row = cur.fetchone()
+            if row == ("not_found",):
+                raise Missing("assessment unavailable")
+            if row == ("conflict",):
+                raise Conflict("attempt conflict")
+            if type(row) is not tuple or len(row)!=1:
+                raise Invalid("invalid attempt receipt")
+            return command.receipt(row[0])["state"]
+        return self._review_query(principal,
+            "SELECT public.sv_candidate_step_lab(%s,%s,%s,%s,%s,%s,%s,%s)",
+            (UUID(draft.project_id), UUID(draft.assessment_id), UUID(command.attempt_id),
+             command.plan_sha256, command.draft_sha256, command.created, command.action,
+             command.reference_sha256), decode)
+
     def submit_lab(self, principal, draft, item):
         if (type(draft) is not Assessment or type(item) is not dict
                 or item.get("project_id") != draft.project_id or item.get("assessment_id") != draft.assessment_id
@@ -215,9 +235,10 @@ class SessionBoundAssessmentCandidate:
                 raise Invalid("invalid receipt")
             return dict(item)
         return self._review_query(principal,
-            "SELECT public.sv_candidate_submit_lab(%s,%s,%s,%s,%s,%s,%s)",
+            "SELECT public.sv_candidate_submit_lab(%s,%s,%s,%s,%s,%s,%s,%s)",
             (UUID(draft.project_id),UUID(draft.assessment_id),UUID(uuid4_text(item["run_id"])),
-             item["draft_sha256"],item["plan_sha256"],item["report_sha256"],item["reported_control"]),decode)
+             item["draft_sha256"],item["plan_sha256"],item["report_sha256"],item["reported_control"],
+             json.dumps(item,sort_keys=True,separators=(",",":"),allow_nan=False)),decode)
 
     def lab_history(self, principal, draft, after, limit):
         if (type(draft) is not Assessment or draft.objective_id != "AE-OBJ-001"

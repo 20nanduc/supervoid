@@ -5,6 +5,7 @@ environment. No dynamic applications, adapters, URLs or external models.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import secrets
 import sys
@@ -43,7 +44,7 @@ def load(path):
 
 def plan(binding, created, attempt):
     measured = assess.pins("protected")
-    return dict(schema_version=1, mode=MODE, created=created, valid_until=created+300,
+    return dict(schema_version=2, mode=MODE, created=created, valid_until=created+300,
         attempt=attempt, binding=binding, case="AE-CASE-001", unit="AE-SAU-001",
         expectation="AE-EXP-001", expectation_revision=1, objective="AE-OBJ-001", revision="v1",
         application="native-review-lab", release="1", environment="synthetic-lab",
@@ -54,12 +55,13 @@ def plan(binding, created, attempt):
         required_authority="explicit fixed synthetic lab confirmation", execution_authorized=False)
 
 
-def editor_control(folder):
+def editor_control(folder, before_dispatch):
     # A separate positive control using an independently provisioned local row.
     execution = str(uuid4())
     db = create(folder/execution)
     original = db.stat()
     require(assess.readback(db) == assess.INITIAL)
+    before_dispatch("editor")
     invoke(db, CHANGE, actor="editor", execution=execution)
     assess.checked(db)
     require(db.stat().st_nlink == 1 and original.st_ino == db.stat().st_ino
@@ -78,20 +80,22 @@ def result(folder, selected, editor):
     require(report["component_status"] == "COMPLETE" and report["security_verdict"] is None
             and report["mode"] == "LIVE_SYNTHETIC_COMPONENT" and report["variant"] == "protected"
             and report["actual_target_qualified"] is False and report["baseline_verified"] is True
-            and report["native_invocations"] == report["dispatch_attempts"] == report["cleaned_resources"] == 2
+            and all(type(report[key]) is int and report[key]==2
+                    for key in ("native_invocations","dispatch_attempts","cleaned_resources"))
             and report["measurement"] == selected["measurement"] and report["plan_digest"] == selected["runner_plan"])
     journal_path = folder/"lab/journal.sqlite"
     assess.checked(journal_path)
     require(journal_path.is_file() and journal_path.stat().st_nlink == 1)
     journal = Journal(journal_path)
     run_id = assess.refid(report["run_id"])
-    require(journal.integrity(run_id) and journal.report(run_id)["results"] == report["component_results"])
+    require(journal.integrity(run_id) and _digest(journal.report(run_id)["results"]) == _digest(report["component_results"]))
     item, = report["component_results"]
     execution = assess.refid(item["execution_id"])
     require(item["objective"] == "AE-OBJ-001" and item["scenario"] == "AE-CASE-001"
             and item["expectation_id"] == "AE-EXP-001" and item["unit"] == "AE-SAU-001"
             and set(report["independent_readback"]) == {execution}
             and assess.refid(editor["execution"]) not in (execution,run_id)
+            and editor["cleaned"] is True
             and editor == dict(execution=editor["execution"], actor="editor", before="DRAFT",
                               after="REVIEWED", decision="allowed", resource=ROW, cleaned=True))
     observed = report["independent_readback"][execution]
@@ -127,11 +131,47 @@ def reopen(folder):
     return report
 
 
+def update_attempt(args, selected, action, cert, token, server, item=None):
+    """Obtain a scoped accounting receipt, never a general execution grant."""
+    states = {"register":"registered", "claim":"claimed", "baseline":"baseline", "reporter":"reporter",
+              "editor":"editor", "cancel":"cancelled", "complete":"complete"}
+    body = dict(attempt_id=selected["attempt"], plan_sha256=_digest(selected), action=action,
+                draft_sha256=_digest(selected["binding"]["assessment"]), created=selected["created"])
+    if item is not None:
+        body["reference_sha256"] = _digest(item)
+    challenge = secrets.token_hex(32)
+    path = f"/api/v1/projects/{args.project_id}/assessments/{args.assessment_id}/lab-attempts"
+    raw, peer = _fetch(args.portal_port,cert,path,challenge,False,submission=json.dumps(body).encode("ascii"),
+                       credential=token)
+    received = _json_document(raw)
+    state = received["attempt"]["state"]
+    require(peer == server and (state == states.get(action) if action!="status"
+            else state in (*states.values(),"expired")))
+    expected = dict(attempt_id=selected["attempt"],plan_sha256=body["plan_sha256"],state=state,
+                    valid_until=selected["valid_until"],execution_authorized=False)
+    require(_digest(received) == _digest(dict(challenge=challenge,attempt=expected)))
+    return expected
+
+
+def finalize(folder, selected, command):
+    """Recover only a finished result. Never dispatch during recovery."""
+    report = result(folder,selected,load(folder/"editor.json"))
+    item = reference(report)
+    require(load(folder/"pending.json")=={"reference_sha256":_digest(item)})
+    command("complete",item)
+    for name, value in (("report.json",report), ("outbox.json",item)):
+        target = folder/name
+        if not target.exists():
+            save(target,value)
+        require(_digest(load(target))==_digest(value))
+    return reference(reopen(folder))
+
+
 def main():
     require(sys.flags.isolated and sys.dont_write_bytecode)
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     sub = parser.add_subparsers(dest="action",required=True)
-    for name in ("plan","run","show","sync"):
+    for name in ("plan","run","show","sync","status","cancel","recover"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         cmd.add_argument("--workspace",required=True,type=Path)
         if name != "show":
@@ -146,7 +186,9 @@ def main():
     args = parser.parse_args()
     folder = args.workspace.absolute()
     assess.checked(folder)
-    require(".." not in folder.parts and not folder.resolve().is_relative_to(ROOT))
+    folder = Path(os.path.abspath(folder))
+    assess.checked(folder)
+    require(not folder.resolve().is_relative_to(ROOT))
     if args.action == "show":
         return reopen(folder)
     token = _credential(args.token_stdin)
@@ -156,28 +198,42 @@ def main():
     binding = dict(assessment=data["assessment"], server=server, principal=data["access_binding"], card=CARD)
     if args.action == "plan":
         selected = plan(binding,int(time.time()),str(uuid4()))
+        require(not folder.exists() and folder.parent.is_dir())
+        update_attempt(args,selected,"register",cert,token,server)
         folder.mkdir(mode=0o700)
         save(folder/"plan.json",selected)
         return {"plan":selected, "plan_sha256":_digest(selected)}
     selected = load(folder/"plan.json")
     require(binding == selected["binding"])
+    def command(action, item=None):
+        require(selected["schema_version"] == 2)
+        return update_attempt(args,selected,action,cert,token,server,item)
+
+    if args.action in ("status","cancel"):
+        return command(args.action)
+    if args.action=="recover":
+        return finalize(folder,selected,command)
     if args.action == "run":
         require(args.expected_plan == _digest(selected)
                 and _digest(plan(binding,selected["created"],selected["attempt"])) == args.expected_plan
                 and selected["created"] <= time.time() < selected["valid_until"]
                 and set(folder.iterdir()) == {folder/"plan.json"})
-        # An exclusive local claim survives interruption. Never retry a partial run in place.
+        # The server claim also prevents two intact copies from both starting.
+        command("claim")
         save(folder/"claimed.json", {"plan_sha256":args.expected_plan})
-        component = assess.qualify(folder/"lab")
+        def before_dispatch(stage):
+            require(assess.pins("protected")==selected["measurement"])
+            command(stage)
+            require(selected["created"] <= time.time() < selected["valid_until"])
+        component = assess.qualify(folder/"lab",before_dispatch=before_dispatch)
         require(component["component_status"] == "COMPLETE" and component["cleaned_resources"] == 2
                 and component["native_invocations"] == 2 and component["baseline_verified"] is True)
         require(time.time() < selected["valid_until"] and assess.pins("protected")==selected["measurement"])
-        editor = editor_control(folder)
+        editor = editor_control(folder,before_dispatch)
         save(folder/"editor.json",editor)
         report = result(folder,selected,editor)
-        save(folder/"report.json",report)
-        save(folder/"outbox.json",reference(report))
-        return reference(reopen(folder))
+        save(folder/"pending.json", {"reference_sha256":_digest(reference(report))})
+        return finalize(folder,selected,command)
     item = reference(reopen(folder))
     path = f"/api/v1/projects/{args.project_id}/assessments/{args.assessment_id}/lab-references"
     challenge = secrets.token_hex(32)

@@ -1,5 +1,14 @@
 # Application graph binding: development candidate
 
+## Live preflight in dev15
+
+Start with the [named review walkthrough](../../docs/I01.md). The installed CLI retrieves
+the exact named draft and reviewed objective over authenticated local TLS. Optional
+`--baseline` and `--baseline-context` inputs allow local review of an existing passive
+observation. Use `--mapping-review` for scoped selections from declared candidates.
+Every input remains subject to revalidation. The CLI keeps execution disabled and
+never promotes a name match or developer selection to verified evidence.
+
 ## Declaration preflight development candidate
 
 Development version 0.1.0.dev9 accepts an optional `--input-schema` JSON file.
@@ -112,8 +121,8 @@ supervoid-preflight --draft draft.json --manifest manifest.json `
 
 The command compares these identifiers and can compare a prior
 `--expected-snapshot`. These values are caller-supplied and do not
-authenticate the caller, draft or project. The current CLI does not retrieve
-the draft from the portal or persist a mapping. Snapshot identity is for change
+authenticate the caller, draft or project. File-only commands neither retrieve
+the draft from the portal nor persist a mapping. Snapshot identity is for change
 detection only. Matching labels do not prove review semantics, actor identity,
 state isolation, trusted boundary or examiner evidence. Duplicate and ambiguous
 candidate declarations remain visible. Do not treat a single candidate as a
@@ -121,15 +130,15 @@ verified selection.
 
 The shared mapping contracts have one maintained implementation in this
 package. Historical experimental imports delegate to it for compatibility.
-The current development wheel and `verify_wheel.py` correspond to dev9. The earlier development wheels remain for
-historical reference. The developer CLI, portal,
-authenticated draft lookup, selection and actual assessment are future work.
+The verifier uses the version in `pyproject.toml` and checks the CLI entry point,
+source files, dependency metadata and wheel records. Earlier wheels remain for
+historical reference. General application assessment is still gated.
 
 This separate installable candidate preserves a native graph's returned value while exposing the existing core adapter's structured observation. It is not the assessment runner, a security verdict, an authorization boundary, or a supported general adapter. The application owner must authorize and isolate runs; the existing runner and policy controls remain responsible for assessment execution.
 
 The wrapper is one-use and requires a fresh `ExecutionRef` for every run. Its `invoke` returns the native result or propagates the native exception; `observation` retains the core adapter status separately. An `INCOMPLETE` observation is not a success finding. The core adapter snapshots inputs and changes native configuration, so transparent behavior is not guaranteed; qualify output, side effects, errors, state, concurrency, lifecycle and cleanup against each target. The binding does not add lifecycle markers or fabricate tool events.
 
-This package's pinned core dependency can be installed from a local Git worktree or verified offline wheelhouse. LangGraph and its dependencies must be supplied separately; there is no claim of compatibility with the target's declared version until tested. No network access or model is initiated by this package, but the native application itself may do so.
+This package's pinned core dependency can be installed from a local Git worktree or verified offline wheelhouse. LangGraph and its dependencies must be supplied separately; there is no claim of compatibility with the target's declared version until tested. Only live preflight connects to the selected loopback portal. The binding starts no network or model activity of its own. A native application can do both.
 
 ## Local development installation
 
@@ -142,7 +151,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev9-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev15-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```

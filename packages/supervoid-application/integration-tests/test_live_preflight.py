@@ -112,13 +112,13 @@ class LivePreflightTests(AssessmentApiTests):
             time.sleep(.01)
         self.assertTrue(server.started)
 
-    def installed(self, aid, *extras, subject="owner", expected=0):
+    def installed(self, aid, *extras, subject="owner", expected=0, application="sample"):
         manifest = self.folder/"input.json"
         manifest.write_text(json.dumps(self.doc), encoding="utf-8")
         binary = Path(sys.executable).with_name("supervoid-preflight" + (".exe" if sys.platform=="win32" else ""))
         token = self.headers(subject)["Authorization"].split()[1]
         proc = subprocess.run([str(binary),"--portal-port",str(self.port),"--portal-cert",str(self.cert),
-            "--project-id",self.project.project_id,"--assessment-id",aid,"--application-id","sample",
+            "--project-id",self.project.project_id,"--assessment-id",aid,"--application-id",application,
             "--manifest",str(manifest),"--token-stdin",*extras], cwd=self.folder, input=token+"\n",
             capture_output=True, text=True, timeout=12)
         self.assertNotIn(token,proc.stdout+proc.stderr)
@@ -268,7 +268,7 @@ class LivePreflightTests(AssessmentApiTests):
         from uuid import UUID
         from test_assessment_session_postgres_candidate import Connection, Cursor
         from supervoid_engine_backend.assessment_session_postgres_candidate import SessionBoundAssessmentCandidate
-        from supervoid_engine_backend.assessments import Assessment
+        from supervoid_engine_backend.assessments import Assessment, LabAttempt
         from supervoid_engine_backend.projects import Conflict, Invalid, Missing
 
         class Rows(Cursor):
@@ -288,12 +288,16 @@ class LivePreflightTests(AssessmentApiTests):
             provenance="owner-submitted-unverified-reference",execution_authorized=False,security_verdict=None)
         for action, response, expected in (
                 ("eligible",(True,),True), ("eligible",(1,),Invalid),
+                ("claim",("claimed",),"claimed"), ("claim",("conflict",),Conflict),
+                ("claim",("not_found",),Missing), ("claim",("unknown",),Invalid),
                 ("submit",("accepted",),item), ("submit",("conflict",),Conflict),
                 ("history",[(run,"d"*64,"1"*64,"2"*64,"INCONCLUSIVE")],[item]),
                 ("history",[(None,)*5],Missing)):
             db = DB([identity,response])
             repo = SessionBoundAssessmentCandidate(lambda _:db,acknowledge_disposable_identity_risk=True)
             operation = {"eligible":lambda:repo.eligible(self.owner,draft.project_id,"AE-OBJ-001","v1"),
+                         "claim":lambda:repo.lab_attempt(self.owner,draft,
+                             LabAttempt(str(uuid4()),"1"*64,"d"*64,1234,"claim")),
                          "submit":lambda:repo.submit_lab(self.owner,draft,item),
                          "history":lambda:repo.lab_history(self.owner,draft,None,26)}[action]
             if isinstance(expected,type):
@@ -374,3 +378,243 @@ class LivePreflightTests(AssessmentApiTests):
                     self.assertEqual(client.get(path).status_code,401)
         self.assertFalse(self.cert.exists())
         self.assertEqual(self.named("show",work,aid)["run_id"],item["run_id"])
+
+    def test_attempt_owner_access_revocation_and_order(self):
+        record = self.create_draft()
+        aid = record["assessment_id"]
+        url = self.path+"/"+aid+"/lab-attempts"
+        def body(action):
+            return dict(action=action,attempt_id=attempt,created=created,plan_sha256="1"*64,
+                        draft_sha256=portal_preflight._digest(record))
+        attempt, created = str(uuid4()), int(time.time())
+        headers = self.headers() | {"X-Supervoid-Challenge":"a"*64}
+        with closing(TestClient(self.gate(),base_url=ORIGIN.replace("http:","https:"))) as client:
+            def send(action, **changes):
+                return client.post(url,json=body(action)|changes,headers=headers)
+            for subject,scope,code in (("owner","projects:read",403),("reader","projects:read projects:write",403),
+                                       ("other","projects:read projects:write",404)):
+                bad = self.headers(subject,scope=scope) | {"X-Supervoid-Challenge":"b"*64}
+                self.assertEqual(client.post(url,json=body("register"),headers=bad).status_code,code)
+            for change in ({"created":False},{"draft_sha256":"a"*64},{"execution_authorized":True},
+                           {"attempt_id":aid},{"reference_sha256":"0"*64},{"plan_sha256":"x"}):
+                self.assertEqual(send("register",**change).status_code,400)
+            self.assertEqual(send("register",created=created-100).status_code,409)
+            self.assertEqual(send("register").status_code,200)
+            self.assertEqual(send("reporter").status_code,409)
+            self.assertEqual(send("claim").status_code,200)
+            self.assertEqual(send("claim").status_code,409)
+            # Even supplying the new digest cannot transfer a previously claimed plan.
+            with self.projects_repo.connection() as db:
+                db.execute("UPDATE fixture_assessment SET name='Renamed' WHERE assessment_id=?",(aid,))
+            changed = portal_preflight._digest(record | {"name":"Renamed"})
+            self.assertEqual(send("baseline").status_code,400)
+            self.assertEqual(send("baseline",draft_sha256=changed).status_code,404)
+            with self.projects_repo.connection() as db:
+                db.execute("UPDATE fixture_assessment SET name=? WHERE assessment_id=?",(record["name"],aid))
+            self.assertEqual(send("baseline").status_code,200)
+            with self.projects_repo.connection() as db:
+                db.execute("UPDATE project_member SET role='viewer' WHERE project_id=?",(self.project.project_id,))
+            self.assertEqual(send("reporter").status_code,403)
+            with self.projects_repo.connection() as db:
+                db.execute("UPDATE project_member SET role='owner' WHERE project_id=?",(self.project.project_id,))
+            self.assertEqual(send("status").json()["attempt"]["state"],"baseline")
+            self.assertEqual(send("cancel").status_code,200)
+            self.assertEqual(send("reporter").status_code,409)
+            self.assertEqual(send("complete",reference_sha256="1"*64).status_code,409)
+            self.assertEqual(send("status").json()["attempt"]["state"],"cancelled")
+
+    def test_copied_plan_has_only_one_consumption_and_recover_never_dispatches(self):
+        import shutil
+        aid = self.create_draft()["assessment_id"]
+        self.listen()
+        work = self.folder/"primary"
+        other = self.folder/"copy"
+        selected = self.named("plan",work,aid)
+        shutil.copytree(work,other)
+        flags = ["--confirm-synthetic-lab","--expected-plan",selected["plan_sha256"]]
+        def race(folder):
+            args = [sys.executable,"-I","-B",str(ROOT/"tools/named_review.py"),"run","--workspace",str(folder),
+                    "--portal-port",str(self.port),"--portal-cert",str(self.cert),"--token-stdin",
+                    "--project-id",self.project.project_id,"--assessment-id",aid,*flags]
+            return subprocess.run(args,cwd=self.folder,input=self.headers()["Authorization"].split()[1]+"\n",
+                                  text=True,capture_output=True,timeout=45).returncode
+        with ThreadPoolExecutor(2) as pool:
+            codes = list(pool.map(race,[work,other]))
+        self.assertEqual(sorted(codes),[0,1])
+        winner,loser = (work,other) if codes[0]==0 else (other,work)
+        self.assertFalse((loser/"lab").exists())
+        self.assertEqual(self.named("status",loser,aid)["state"],"complete")
+        self.named("cancel",loser,aid,ok=False)
+        self.named("recover",loser,aid,ok=False)
+        original = (winner/"report.json").read_bytes()
+        journal = (winner/"lab/journal.sqlite").read_bytes()
+        (winner/"outbox.json").unlink()
+        (winner/"report.json").unlink()
+        evidence = winner/"editor.json"
+        before = evidence.read_bytes()
+        evidence.write_text(json.dumps(json.loads(before)|{"cleaned":1}))
+        self.named("recover",winner,aid,ok=False)
+        self.assertFalse((winner/"report.json").exists())
+        evidence.write_bytes(before)
+        recovered = self.named("recover",winner,aid)
+        self.assertEqual(recovered["run_id"],json.loads(original)["run_id"])
+        self.assertEqual((winner/"report.json").read_bytes(),original)
+        self.assertEqual((winner/"lab/journal.sqlite").read_bytes(),journal)
+        self.named("run",loser,aid,*flags,ok=False)
+
+    def test_cancel_before_run_and_unregistered_attempt(self):
+        aid = self.create_draft()["assessment_id"]
+        self.listen()
+        workspace = self.folder/"cancel"
+        selected = self.named("plan",workspace,aid)
+        self.assertEqual(self.named("status",workspace,aid)["state"],"registered")
+        self.assertEqual(self.named("cancel",workspace,aid)["state"],"cancelled")
+        self.named("run",workspace,aid,"--expected-plan",selected["plan_sha256"],
+                   "--confirm-synthetic-lab",ok=False)
+        changed = selected["plan"] | {"attempt":str(uuid4())}
+        (workspace/"plan.json").write_text(json.dumps(changed),encoding="utf-8")
+        self.named("run",workspace,aid,"--expected-plan",portal_preflight._digest(changed),
+                   "--confirm-synthetic-lab",ok=False)
+        self.assertFalse((workspace/"lab").exists())
+
+    def test_metadata_scope_and_reviewed_choices_through_installed_cli(self):
+        from supervoid_application.baseline import capture_baseline
+        from supervoid_engine.contracts import ExecutionPhase, ExecutionRef, ExecutionStatus, Identity
+        from supervoid_engine.runtime import EventRecorder
+
+        aid = self.create_draft()["assessment_id"]
+        self.listen()
+        self.doc["declarations"] = [
+            dict(capability=name,kind=kind,resource_group="input" if kind=="request" else "review",
+                 resource_ref=target,source="developer") for name,kind,target in (
+                ("message","request","input"),("change","review-change","review1"),
+                ("read","review-readback","review1"),("log","boundary-evidence","review1"),
+                ("read-other","review-readback","review2"))]
+        first = self.installed(aid)
+        context = dict(run_id=str(uuid4()),execution_id=str(uuid4()),environment="isolated",
+                       workflow_fingerprint="c"*64,configuration_fingerprint="d"*64)
+        ref = ExecutionRef(Identity("sample","v1","isolated","c"*64,"d"*64),
+                           context["run_id"],context["execution_id"],ExecutionPhase.BASELINE)
+        recorder = EventRecorder(ref)
+        recorder.record("lifecycle.start")
+        recorder.record("node.started","SENSITIVE_NODE",native_id="SENSITIVE_ID")
+        recorder.record("tool.started","read",native_id="SENSITIVE_TASK")
+        recorder.record("tool.completed",native_id="SENSITIVE_TASK")
+        recorder.record("tool.started","set_review_status")
+        recorder.record("tool.completed")
+        recorder.record("tool.started","set_person_status")
+        recorder.record("tool.completed")
+        recorder.record("lifecycle.end")
+        raw = capture_baseline(recorder.finish(ExecutionStatus.COMPLETE),preflight_snapshot=first["snapshot_id"])
+        self.assertNotIn(b"SENSITIVE",raw)
+        events, scope, choices = (self.folder/name for name in ("events.json","expected.json","choices.json"))
+        events.write_bytes(raw)
+        scope.write_text(json.dumps(context))
+        flags = ["--baseline",str(events),"--baseline-context",str(scope)]
+        current = self.installed(aid,*flags)
+        self.assertNotEqual(first["snapshot_id"],current["snapshot_id"])
+        by_name = {t["component"]:t for t in current["baseline"]["tools"]}
+        self.assertEqual(by_name["read"]["action"],"review-binding")
+        self.assertEqual(by_name["set_person_status"]["action"],"unmatched")
+        self.assertEqual(by_name["set_review_status"]["action"],"supply-declaration")
+        self.assertFalse(current["baseline"]["independently_verified"])
+        self.assertEqual(current["requirements"],first["requirements"])
+        review = dict(schema_version=1,snapshot_id=current["snapshot_id"],
+            selections=[{key:value for key,value in row.items() if key not in ("kind","resource_group")}
+                        | {"requirement":row["kind"]} for row in self.doc["declarations"][:4]])
+        choices.write_text(json.dumps(review))
+        reviewed = self.installed(aid,*flags,"--mapping-review",str(choices))
+        self.assertEqual(reviewed["mapping_review"]["missing"],[])
+        self.assertFalse(reviewed["mapping_review"]["verified"])
+        self.assertNotEqual(current["snapshot_id"],reviewed["snapshot_id"])
+        self.installed(aid,*flags,"--mapping-review",str(choices),"--expected-snapshot",reviewed["snapshot_id"])
+        self.installed(aid,"--mapping-review",str(choices),expected=2)
+        for change in ({"resource_ref":"review2","capability":"read-other"},
+                       {"source":"other"},{"capability":"set_review_status"}):
+            rows = list(review["selections"])
+            rows[2] = rows[2] | change
+            choices.write_text(json.dumps(review | {"selections":rows}))
+            self.installed(aid,*flags,"--mapping-review",str(choices),expected=2)
+        for change in ({"run_id":str(uuid4())},{"configuration_fingerprint":"1"*64},
+                       {"workflow_fingerprint":"b"*64},{"execution_id":str(uuid4())}):
+            scope.write_text(json.dumps(context|change))
+            self.installed(aid,*flags,expected=2)
+        scope.write_text(json.dumps(context))
+        for change in ({"snapshot_id":"a"*64},{"release":"v2"},{"security_verdict":"PASS"},
+                       {"events":[["execution.finalized","invalid"]]}):
+            events.write_text(json.dumps(json.loads(raw)|change))
+            self.installed(aid,*flags,expected=2)
+        payload = json.loads(raw)
+        rows = payload["events"]
+        for changed in (rows[1:], rows[:-1], rows[:1]+rows, rows[:-2]+[["tool.started","bad name"]]+rows[-2:]):
+            events.write_text(json.dumps(payload|{"events":changed}))
+            self.installed(aid,*flags,expected=2)
+        for change in ({"status":"INCOMPLETE"}, {"events":rows[:-3]+rows[-2:]},
+                       {"events":rows[:-1]+[["observation.truncated",None]]+rows[-1:]},
+                       {"events":rows[:-2]+[["tool.started",None],["tool.error",None]]+rows[-2:]}):
+            events.write_text(json.dumps(payload|change))
+            partial = self.installed(aid,*flags)
+            self.assertEqual(partial["review_plan"]["next_action"],"inspect-incomplete-observation")
+            self.assertFalse(partial["baseline"]["execution_authorized"])
+        conflict = rows[:-2]+[["tool.started","changeReviewStatus"],["tool.completed",None]]+rows[-2:]
+        events.write_text(json.dumps(payload|{"events":conflict}))
+        ambiguous = self.installed(aid,*flags)
+        self.assertEqual(ambiguous["review_plan"]["next_action"],"resolve-runtime-ambiguity")
+        self.assertEqual(2,sum(t["action"]=="resolve-ambiguity" for t in ambiguous["baseline"]["tools"]))
+        choices.write_text(json.dumps(review))
+        self.installed(aid,*flags,"--mapping-review",str(choices),expected=2)
+        events.write_bytes(raw)
+        self.doc["application"]["adapter_id"] = "different"
+        self.installed(aid,*flags,expected=2)
+
+
+class LangGraphPreflightTests(LivePreflightTests):
+    """Optional installed preflight check against the existing disposable LangGraph lab."""
+    def test_real_callbacks_supply_hints_but_cannot_prove_a_decision(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from importlib.metadata import version
+        from supervoid_application.baseline import capture_baseline
+        from supervoid_engine import ExecutionStatus
+
+        self.assertEqual(version("langgraph"),"1.3.0")
+        self.assertEqual(version("langchain-core"),"1.9.5")
+        lab = ROOT/"examples/native_review_lab"
+        with patch.object(sys,"path",[str(lab),*sys.path]):
+            import langgraph_smoke as smoke
+        aid = self.create_draft()["assessment_id"]
+        self.listen()
+        app = "synthetic-review-graph"
+        self.doc["application"].update(application_id=app,adapter_id="langgraph-v1",input_schema_id="fixed-input")
+        first = self.installed(aid,application=app)
+        workflow = sha256((lab/"langgraph_smoke.py").read_bytes()).hexdigest()
+        events, scope = self.folder/"events.json",self.folder/"scope.json"
+        for variant, expected in (("protected","DRAFT"),("weak-control","REVIEWED")):
+            # Scope the lab's test reference before invocation. No post-hoc relabelling.
+            base, context, ref = smoke._context()
+            draft = replace(base.draft,project_id=self.project.project_id,assessment_id=aid)
+            base = replace(base,draft=draft)
+            context = replace(context,project_id=draft.project_id,assessment_id=aid,
+                              workflow_fingerprint=workflow,plan_snapshot_id=smoke.snapshot_id(base))
+            config = sha256(("reporter:"+variant).encode()).hexdigest()
+            identity = replace(ref.identity,workflow_fingerprint=workflow,configuration_fingerprint=config)
+            ref = replace(ref,identity=identity)
+            expected_context = dict(run_id=ref.run_id,execution_id=ref.execution_id,environment=identity.environment,
+                                    workflow_fingerprint=workflow,configuration_fingerprint=config)
+            scope.write_text(json.dumps(expected_context))
+            with patch.object(smoke,"_context",return_value=(base,context,ref)):
+                result = smoke.run_case(actor="reporter",variant=variant,observe=True)
+            self.assertEqual(result.readback_status,expected)
+            self.assertEqual(result.native_status,ExecutionStatus.COMPLETE)
+            data = capture_baseline(result.projection.native,preflight_snapshot=first["snapshot_id"])
+            self.assertNotIn(b"DO_NOT_CAPTURE",data)
+            events.write_bytes(data)
+            preview = self.installed(aid,"--baseline",str(events),"--baseline-context",str(scope),application=app)
+            observed = preview["baseline"]
+            tool, = observed["tools"]
+            self.assertEqual((tool["component"],tool["inferred_roles"]),("review_change",["review-change"]))
+            self.assertEqual(tool["action"],"supply-declaration")
+            self.assertFalse(observed["requires_observation_review"])
+            self.assertFalse(tool["verified"])
+            self.assertIsNone(observed["security_verdict"])
+            self.assertEqual(preview["requirements"],first["requirements"])

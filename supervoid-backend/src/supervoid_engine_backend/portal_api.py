@@ -14,7 +14,7 @@ from .portal import Portal
 from . import portal_models as models
 from .objective_catalog_candidate import ObjectiveCatalog,Property
 from .assessments import label
-from .assessments import Assessments
+from .assessments import Assessments, LabAttempt
 from .assessment_api_candidate import BodyGuard, build_assessment_candidate_app
 from .portal_catalogue import package_catalogue,knowledge_catalogue,guides,guide,status
 
@@ -153,8 +153,8 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                     raise Invalid()
                 return item.model_dump()
 
-            @app.post(path, include_in_schema=False)
-            async def submit_lab(request: Request, project_id: str, assessment_id: str):
+            async def lab_command(request, project_id, assessment_id, *, attempt):
+
                 try:
                     auth = request.headers.getlist("authorization")
                     challenges = request.headers.getlist("x-supervoid-challenge")
@@ -173,6 +173,13 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                         principal = human.authenticate(auth,"projects:write")
                         draft = assessment_service.get(principal,project_id,assessment_id)
                         eligible(principal, project_id, draft.objective_id, draft.objective_revision)
+                        if attempt:
+                            command = LabAttempt.parse(body)
+                            if (command.draft_sha256 != digest(draft.public())
+                                    or command.attempt_id in (project_id,assessment_id)):
+                                raise Invalid()
+                            state = repository.lab_attempt(principal,draft,command)
+                            return {"challenge":challenges[0], "attempt":command.receipt(state)}
                         item = validate_reference(body,draft)
                         if repository.submit_lab(principal,draft,item) != item:
                             raise RuntimeError("inconsistent receipt")
@@ -184,6 +191,16 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                 except Conflict:return error(409,"reference conflict")
                 except (ValueError,RecursionError):return error(400,"invalid reference")
                 except Exception:return error(503,"reference unavailable")
+
+            @app.post(path, include_in_schema=False)
+            async def submit_lab(request: Request, project_id: str, assessment_id: str):
+                return await lab_command(request,project_id,assessment_id,attempt=False)
+
+            if callable(getattr(repository,"lab_attempt",None)):
+                @app.post("/api/v1/projects/{project_id}/assessments/{assessment_id}/lab-attempts",
+                          include_in_schema=False)
+                async def change_attempt(request: Request, project_id: str, assessment_id: str):
+                    return await lab_command(request,project_id,assessment_id,attempt=True)
 
             @app.get(path, include_in_schema=False)
             def lab_history(request: Request, project_id: str, assessment_id: str):

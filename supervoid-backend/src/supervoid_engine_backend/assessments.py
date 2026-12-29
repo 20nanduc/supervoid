@@ -1,4 +1,4 @@
-"""Named-assessment service contracts; not wired to the portal or a database.
+"""Named-assessment service contracts for explicitly composed repositories.
 
 The repository MUST atomically verify project membership, write permission,
 objective eligibility and idempotency. HumanPrincipal represents a previously
@@ -151,3 +151,41 @@ class Assessments:
         items = rows[:limit]
         return {"items": [row.public() for row in items],
                 "next_after": items[-1].assessment_id if len(rows) > limit else None}
+
+@dataclass(frozen=True, slots=True)
+class LabAttempt:
+    """Synthetic accounting only. This object cannot authorize any application."""
+    attempt_id: str
+    plan_sha256: str
+    draft_sha256: str
+    created: int
+    action: str
+    reference_sha256: str | None = None
+
+    def __post_init__(self):
+        uuid4_text(self.attempt_id)
+        if (type(self.created) is not int or not 0 < self.created < 2**53
+                or self.action not in ("register","claim","baseline","reporter","editor",
+                                       "complete","cancel","status")
+                or (self.action == "complete") != (self.reference_sha256 is not None)):
+            raise Invalid("invalid lab step")
+        for value in (self.plan_sha256, self.draft_sha256, self.plan_sha256 if self.reference_sha256 is None else self.reference_sha256):
+            if type(value) is not str or not re.fullmatch("[0-9a-f]{64}",value):
+                raise Invalid("invalid digest")
+
+    @classmethod
+    def parse(cls, body):
+        fields = {"attempt_id","plan_sha256","draft_sha256","created","action"}
+        if type(body) is not dict:
+            raise Invalid()
+        if body.get("action") == "complete":
+            fields.add("reference_sha256")
+        if set(body) != fields:
+            raise Invalid()
+        return cls(**body)
+
+    def receipt(self, state):
+        if state not in ("registered","claimed","baseline","reporter","editor","complete","cancelled","expired"):
+            raise Invalid("invalid attempt state")
+        return {"attempt_id":self.attempt_id, "plan_sha256":self.plan_sha256,
+                "state":state, "valid_until":self.created+300, "execution_authorized":False}
