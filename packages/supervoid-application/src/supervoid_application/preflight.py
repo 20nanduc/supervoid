@@ -300,6 +300,9 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--draft", help="Caller-supplied JSON draft metadata")
     source.add_argument("--assessment-record", help="Caller-supplied portal-shaped assessment JSON")
+    source.add_argument("--portal-port", type=int, help="Authenticated loopback TLS preflight port")
+    parser.add_argument("--portal-cert", help="Trusted installation's public TLS leaf certificate in PEM format")
+    parser.add_argument("--token-stdin", action="store_true", help="Read a short-lived token from a private pipe")
     parser.add_argument("--objective", help="Caller-supplied reviewed objective JSON; requires --assessment-record")
     parser.add_argument("--objective-digest", help="Expected objective source digest; requires --assessment-record")
     parser.add_argument("--manifest", required=True, help="JSON application declarations")
@@ -315,7 +318,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if bool(args.assessment_record) != bool(args.objective and args.objective_digest):
         parser.error("--assessment-record requires both --objective and --objective-digest")
-    if args.draft and (args.objective or args.objective_digest):
+    if ((args.portal_port is not None) != bool(args.portal_cert)
+            or (args.token_stdin and args.portal_port is None)):
+        parser.error("--portal-port and --portal-cert are required together for live access")
+    if not args.assessment_record and (args.objective is not None or args.objective_digest is not None):
         parser.error("--objective and --objective-digest require --assessment-record")
     try:
         manifest = read_manifest(_read_bounded(args.manifest))
@@ -326,7 +332,11 @@ def main(argv=None):
                        python_source=_read_bounded(args.python_source) if args.python_source else None,
                        python_symbol=args.python_symbol, python_kind=args.python_kind or
                        ("discover" if args.python_source and args.python_symbol is None else None))
-        if args.assessment_record:
+        if args.portal_port is not None:
+            from .portal_preflight import live_preview
+            result = live_preview(manifest, port=args.portal_port, certificate=_read_bounded(args.portal_cert),
+                                  token_stdin=args.token_stdin, **options)
+        elif args.assessment_record:
             result = preview_assessment_objective(_json_document(_read_bounded(args.assessment_record)),
                 _json_document(_read_bounded(args.objective)), manifest,
                 expected_objective_digest=args.objective_digest, **options)

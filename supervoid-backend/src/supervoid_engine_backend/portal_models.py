@@ -62,6 +62,29 @@ class ObjectivePreview(DTO):
     execution_authorized:Literal[False]
     assessment_creation_authorized:Literal[False]
 
+class ReviewSetup(DTO):
+    project_id:str
+    objective:ObjectivePreview
+    draft_available:Literal[True]
+    execution_authorized:Literal[False]
+
+class DraftRecord(DTO):
+    project_id:str
+    assessment_id:str
+    name:str
+    objective_id:Literal["AE-OBJ-001"]
+    objective_revision:Literal["v1"]
+    created_at:str
+    state:Literal["draft"]
+    execution_authorized:Literal[False]
+
+class ReviewPreflight(DTO):
+    schema_version:Literal[1]
+    challenge:str
+    access_binding:str
+    assessment:DraftRecord
+    objective:ObjectivePreview
+
 class ObjectiveCursor(DTO):
     objective_id:str
     revision:str

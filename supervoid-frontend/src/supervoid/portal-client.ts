@@ -290,6 +290,17 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
+    async reviewSetup(projectId:string,signal?:AbortSignal):Promise<ObjectivePreview> {
+      const project=uuid(projectId)
+      const value=obj(await call("/api/v1/projects/"+project+"/assessments/setup","GET",[200],undefined,signal),
+        ["project_id","objective","draft_available","execution_authorized"])
+      const card=objectivePage({items:[value.objective],next_after:null},"integrity",1,null).items[0]
+      if(value.project_id!==project || value.draft_available!==true || value.execution_authorized!==false ||
+        card.objective_id!=="AE-OBJ-001" || card.revision!=="v1" || card.maturity!=="synthetic-only" ||
+        card.source_digest!=="4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18")
+        throw new PortalError("invalid-response")
+      return card
+    },
     async listAssessments(projectId:string,limit=25,after:string|null=null,signal?:AbortSignal):Promise<AssessmentPage> {
       const project=uuid(projectId)
       if(!Number.isSafeInteger(limit) || limit<1 || limit>100) throw new PortalError("invalid-input")

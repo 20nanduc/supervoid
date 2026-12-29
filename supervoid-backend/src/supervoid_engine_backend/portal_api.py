@@ -1,4 +1,7 @@
 """Single human-facing API composition, no machine intake or package serving routes."""
+import hashlib
+import json
+import re
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from .api import build_app
@@ -13,7 +16,12 @@ from .assessments import Assessments
 from .assessment_api_candidate import BodyGuard, build_assessment_candidate_app
 from .portal_catalogue import package_catalogue,knowledge_catalogue,guides,guide,status
 
-def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objective_preview=None,assessment_service=None,assessment_browser_transport=False):
+def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objective_preview=None,assessment_service=None,assessment_browser_transport=False,
+                     review_drafts=False):
+    if type(review_drafts) is not bool or (review_drafts and (
+            objective_preview is None or assessment_service is None or
+            not callable(getattr(assessment_service.repository,"eligible",None)))):
+        raise ValueError("review draft composition incomplete")
     if type(assessment_browser_transport) is not bool or (assessment_browser_transport and assessment_service is None):
         raise ValueError("invalid assessment transport")
     if any(x is not None for x in (human,projects,reports,portal)) and not (
@@ -69,6 +77,62 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                 return {"items":items[:limit],"next_after":cursor}
             return invoke(request,get,models.ObjectivePreviewPage,("property","limit","after_id","after_revision"))
 
+    creation_check = None
+    if review_drafts:
+        def digest(value):
+            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                              allow_nan=False).encode("ascii")).hexdigest()
+
+        def reviewed(objective_id, revision):
+            if (objective_id, revision) != ("AE-OBJ-001", "v1"):
+                raise Missing("objective unavailable")
+            card = objective_preview.get(objective_id, revision)
+            # Pin the complete reviewed presentation, including its source digest.
+            if digest(card) != "9f7d85e4502ef28058087c918ee929e59e9a8f94dccf2089e5c876fde395c763":
+                raise Missing("objective unavailable")
+            return card
+
+        def eligible(principal, project_id, objective_id, revision):
+            project = projects.get(principal, project_id)
+            if project.role != "owner" or project.project_id != project_id:
+                raise Forbidden()
+            card = reviewed(objective_id, revision)
+            # This check presents availability. Creation must recheck atomically.
+            if assessment_service.repository.eligible(principal, project_id, objective_id, revision) is not True:
+                raise Missing("objective unavailable")
+            return card
+
+        creation_check = eligible
+
+        @app.get("/api/v1/projects/{project_id}/assessments/setup", include_in_schema=False)
+        def setup(request: Request, project_id: str):
+            def get(principal):
+                writer = human.authenticate(request.headers.getlist("authorization"), "projects:write")
+                if writer != principal:
+                    raise Forbidden()
+                return dict(project_id=project_id, draft_available=True, execution_authorized=False,
+                            objective=eligible(principal, project_id, "AE-OBJ-001", "v1"))
+            return invoke(request, get, models.ReviewSetup)
+
+        @app.get("/api/v1/projects/{project_id}/assessments/{assessment_id}/preflight", include_in_schema=False)
+        def preflight(request: Request, project_id: str, assessment_id: str):
+            def get(principal):
+                challenge = request.headers.getlist("x-supervoid-challenge")
+                auth = request.headers.getlist("authorization")
+                if (request.scope["scheme"] != "https" or len(auth) != 1
+                        or not auth[0].startswith("Bearer ") or len(challenge) != 1
+                        or not re.fullmatch("[0-9a-f]{64}", challenge[0])):
+                    raise Invalid("invalid preflight transport")
+                draft = assessment_service.get(principal, project_id, assessment_id)
+                card = reviewed(draft.objective_id, draft.objective_revision)
+                if assessment_service.repository.eligible(principal, project_id, draft.objective_id,
+                                                          draft.objective_revision) is not True:
+                    raise Missing("objective unavailable")
+                return dict(schema_version=1, challenge=challenge[0],
+                            access_binding=digest([principal.organization_id, principal.user_id, project_id]),
+                            assessment=draft.public(), objective=card)
+            return invoke(request, get, models.ReviewPreflight)
+
     if objective_preview is not None and assessment_service is not None:
         @app.get("/api/v1/projects/{project_id}/assessments/{assessment_id}/objective", include_in_schema=False)
         def assessment_objective(request:Request,project_id:str,assessment_id:str):
@@ -118,7 +182,7 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
     # Repository guarantees remain the caller's responsibility.
     if assessment_service is not None:
         candidate = build_assessment_candidate_app(human=human, service=assessment_service,
-                  allow_browser_transport=assessment_browser_transport)
+                  allow_browser_transport=assessment_browser_transport, creation_check=creation_check)
         app.add_middleware(BodyGuard)
         app.router.routes.extend(candidate.router.routes)
     original_openapi=app.openapi

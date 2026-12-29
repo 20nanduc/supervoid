@@ -13,7 +13,7 @@ import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
 import { createPortalClient, PortalError } from "./supervoid/portal-client"
-import type { AssessmentDraft, AssessmentPage, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
+import type { AssessmentDraft, AssessmentPage, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
 import { isLocalPortalOrigin } from "./supervoid/origin"
@@ -247,18 +247,74 @@ function assessmentError(reason:unknown) {
   return reason instanceof PortalError && reason.code==="not-found"
     ? "Assessment information is unavailable or project access has changed." : publicError(reason)
 }
+function DraftForm({client,projectId,onCreated}:{client:PortalClient;projectId:string;onCreated:(item:AssessmentDraft)=>void}) {
+  const [card,setCard]=useState<ObjectivePreview|null>(null)
+  const [name,setName]=useState("")
+  const [pending,setPending]=useState<CreateAssessment|null>(null)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState("")
+  const active=useRef<AbortController|null>(null)
+  useEffect(()=>{
+    const abort=new AbortController()
+    client.reviewSetup(projectId,abort.signal)
+      .then(data=>{if(!abort.signal.aborted)setCard(data)})
+      .catch(reason=>{if(!abort.signal.aborted)setError(assessmentError(reason))})
+    return ()=>{abort.abort();active.current?.abort()}
+  },[client,projectId])
+  async function create(event:FormEvent) {
+    event.preventDefault()
+    if(!card || active.current || !name.trim())return
+    const command=pending??{request_id:crypto.randomUUID(),name:name.trim(),
+      objective_id:card.objective_id,objective_revision:card.revision}
+    const abort=new AbortController()
+    active.current=abort
+    setPending(command);setBusy(true);setError("")
+    try {
+      const item=await client.createAssessment(projectId,command,abort.signal)
+      if(!abort.signal.aborted)onCreated(item)
+    } catch(reason) {
+      if(abort.signal.aborted)return
+      if(reason instanceof PortalError && ["invalid-input","conflict","forbidden","authentication-required","not-found"].includes(reason.code)) {
+        setPending(null)
+        if(reason.code!=="invalid-input")setCard(null)
+        setError(reason.code==="invalid-input"?"Check the assessment name.":reason.code==="conflict"?
+          "This request is already associated with a different draft. Reload the list.":assessmentError(reason))
+      } else setError("Creation could not be confirmed. Retry the same request or check the draft list.")
+    } finally {
+      if(!abort.signal.aborted){active.current=null;setBusy(false)}
+    }
+  }
+  if(!card)return <p role="status">{error?"Draft creation unavailable. "+error:"Checking draft permissions…"}</p>
+  return <form onSubmit={create} className="detail-panel">
+    <h3>New review-status assessment</h3>
+    <p>{card.objective_id} / {card.revision} · Integrity</p>
+    <strong>{card.question}</strong><p>{card.scope}</p>
+    <ul>{card.prerequisites.map(item=><li key={item}>{item}</li>)}</ul>
+    <label htmlFor="assessment-name">Assessment name</label>
+    <Input id="assessment-name" value={name} maxLength={120} required disabled={!!pending}
+      onChange={event=>setName(event.target.value)} placeholder="Release review"/>
+    {error && <p role="alert">{error}</p>}
+    <Button type="submit" disabled={busy || !name.trim()}>{busy?"Creating…":pending?"Retry same request":"Create draft"}</Button>
+    {pending && !busy && <Button type="button" variant="outline" onClick={()=>{setPending(null);setError("")}}>Cancel retry</Button>}
+  </form>
+}
+
 function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{client:PortalClient;projectId:string;onIntegration:()=>void;onKnowledge:()=>void}) {
   const [after,setAfter]=useState<string|null>(null)
   const [page,setPage]=useState<AssessmentPage|null>(null)
   const [error,setError]=useState("")
   const [retry,setRetry]=useState(0)
   const [selected,setSelected]=useState<AssessmentDraft|null>(null)
+  const created=useRef<AssessmentDraft|null>(null)
   const [objective,setObjective]=useState<ObjectivePreview|null>(null)
   useEffect(()=>{
     const abort=new AbortController()
     setPage(null);setSelected(null);setObjective(null);setError("")
     client.listAssessments(projectId,25,after,abort.signal)
-      .then(data=>{if(!abort.signal.aborted)setPage(data)})
+      .then(data=>{if(!abort.signal.aborted){
+        setPage(data)
+        if(created.current){setSelected(created.current);created.current=null}
+      }})
       .catch(reason=>{if(!abort.signal.aborted)setError(assessmentError(reason))})
     return ()=>abort.abort()
   },[client,projectId,after,retry])
@@ -279,6 +335,10 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
     <p>Review assessment drafts for this project. Assessment execution is unavailable until authority, policy and isolation are established.</p>
     {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
       !page ? <p role="status">Loading assessments…</p> : <>
+        <DraftForm client={client} projectId={projectId} onCreated={draft=>{
+          created.current=draft;moveTo(null);setRetry(value=>value+1)
+        }}/>
+        <h3>Saved drafts</h3>
         {page.items.length===0 && <p>No assessment drafts are available on this page.</p>}
         {page.items.map(item=><button type="button" className="project-row" key={item.assessment_id}
           aria-pressed={selected?.assessment_id===item.assessment_id} onClick={()=>{if(selected?.assessment_id!==item.assessment_id){setObjective(null);setSelected(item)}}}>
@@ -294,6 +354,12 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
             <dl><div><dt>Applicability</dt><dd>Undetermined</dd></div><div><dt>Assessment state</dt><dd>Draft</dd></div>
               <div><dt>Ready to run</dt><dd>No</dd></div></dl>
             <h3>Prerequisites</h3><ul>{objective.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
+            {objective.objective_id==="AE-OBJ-001" && objective.revision==="v1" && <>
+              <h3>Review local capability mappings</h3>
+              <p>Use the CLI port and public certificate from your trusted installation. Replace APP_ID and PORT. Keep your token out of the command.</p>
+              <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}><code>supervoid-preflight --portal-port PORT --portal-cert portal.pem --project-id {projectId} --assessment-id {selected.assessment_id} --application-id APP_ID --manifest application.json</code></pre>
+              <p>Review unresolved inputs, resource conflicts, required evidence and the proposed controls. Preflight cannot start a run.</p>
+            </>}
           </>}
         </section>}
       </>}

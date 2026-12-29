@@ -1,7 +1,7 @@
 """Test the installed application candidate with disposable backend fixtures.
 
 Run using the target virtual environment with backend test dependencies. This
-does not start a service, invoke a target agent, or establish release readiness.
+uses ephemeral loopback TLS for the installed CLI. No target agent is invoked.
 """
 import importlib
 from importlib.metadata import version
@@ -35,8 +35,13 @@ def main():
         raise RuntimeError("installed application payload differs from the checkout")
     from test_portal_assessment_candidate import PortalAssessmentTests
     from test_assessment_preflight_contract import AssessmentPreflightContractTests
+    from test_live_preflight import LivePreflightTests
     suite = unittest.TestSuite()
-    expected = ((PortalAssessmentTests, {
+    expected = ((LivePreflightTests, {
+        "test_draft_retries_restart_and_current_eligibility",
+        "test_installed_live_scope_mapping_and_revocation",
+        "test_replay_substitution_and_insecure_transport"}),
+        (PortalAssessmentTests, {
         "test_default_unwired_and_body_guards_remain_active",
         "test_invalid_candidate_composition_rejected",
         "test_later_registered_service_remains_reachable",

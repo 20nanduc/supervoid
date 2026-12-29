@@ -31,11 +31,14 @@ def main():
             db.execute("INSERT INTO fixture_objective VALUES (?,?,?)", ("AE-OBJ-001", "v1", 1))
         catalog = load_runtime_catalog(ROOT / "supervoid-platform/objective_catalog.json", ROOT / "release/wheelhouse")
         app = build_portal_app(human=fixture.human, projects=fixture.projects, reports=fixture.reports,
-            portal=fixture.portal, assessment_service=Assessments(repository), objective_preview=catalog)
+            portal=fixture.portal, assessment_service=Assessments(repository), objective_preview=catalog,review_drafts=True)
         command = {"request_id": uid(), "name": "Synthetic review", "objective_id": "AE-OBJ-001", "objective_revision": "v1"}
         with TestClient(app) as client:
             headers = fixture.h(scope="projects:read projects:write")
             path = "/api/v1/projects/" + fixture.pid + "/assessments"
+            setup = client.get(path + "/setup", headers=headers)
+            if setup.status_code != 200:
+                raise ValueError("review setup unavailable")
             created = client.post(path, json=command, headers=headers)
             if created.status_code != 201:
                 raise ValueError("candidate assessment creation refused")
@@ -49,7 +52,7 @@ def main():
             foreign = client.get(path + "/" + record["assessment_id"], headers=fixture.h("foreign"))
             if objective.status_code != 200 or foreign.status_code != 404 or page2.status_code != 200:
                 raise ValueError("candidate assessment scope refused")
-            result = {"fixture_only": True, "command": command, "record": record,
+            result = {"fixture_only": True, "setup": setup.json(), "command": command, "record": record,
                       "objective": objective.json(), "foreign_status": foreign.status_code,
                       "page1": page1.json(), "page2": page2.json()}
         with args.out.open("x", encoding="utf-8") as output:

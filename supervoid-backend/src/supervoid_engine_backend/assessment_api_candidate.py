@@ -64,7 +64,7 @@ class BodyGuard:
         self.app = app
 
 
-def build_assessment_candidate_app(*, human=None, service=None, allow_browser_transport=False):
+def build_assessment_candidate_app(*, human=None, service=None, allow_browser_transport=False, creation_check=None):
     if type(allow_browser_transport) is not bool:
         raise ValueError("invalid browser transport setting")
     if (human is None) != (service is None):
@@ -106,6 +106,8 @@ def build_assessment_candidate_app(*, human=None, service=None, allow_browser_tr
         try:
             principal = authenticate(request,"projects:write")
             body = Payload.model_validate(await request.json(),strict=True)
+            if creation_check is not None:
+                creation_check(principal, project_id, body.objective_id, body.objective_revision)
             record, created = service.create(principal,project_id,NewAssessment(**body.model_dump()))
             return JSONResponse(record.public(), status_code=201 if created else 200)
         except (Unauthenticated,):

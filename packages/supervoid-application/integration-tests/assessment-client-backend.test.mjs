@@ -36,3 +36,18 @@ test('actual disposable backend pagination is project-scoped and ordered',async(
   assert.deepEqual(first,fixture.page1);assert.deepEqual(second,fixture.page2)
   assert.ok(first.items[0].assessment_id < second.items[0].assessment_id)
 })
+test('only scoped draft permission exposes the I01 creation form',async()=>{
+  const clientFor=setup=>createPortalClient(async(path,init)=>{
+    assert.equal(path,'/api/v1/projects/'+record.project_id+'/assessments/setup')
+    assert.equal(init.method,'GET')
+    return response(setup,200)
+  },()=>null,true)
+  const setup=fixture.setup
+  assert.deepEqual(await clientFor(setup).reviewSetup(record.project_id),fixture.objective)
+  for(const bad of [{...setup,project_id:record.assessment_id},{...setup,draft_available:false},
+      {...setup,execution_authorized:true},{...setup,objective:{...setup.objective,revision:'candidate-v0.1.1'}},
+      {...setup,objective:{...setup.objective,source_digest:'a'.repeat(64)}}]){
+    await assert.rejects(clientFor(bad).reviewSetup(record.project_id),
+      error=>error instanceof PortalError && error.code==='invalid-response')
+  }
+})

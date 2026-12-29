@@ -31,6 +31,13 @@ class FixtureAssessments:
         with self.projects.connection() as db:
             db.executescript(SCHEMA)
 
+    def eligible(self, principal, project_id, objective_id, revision):
+        with self.projects.connection() as db:
+            return db.execute("""SELECT 1 FROM project_member m CROSS JOIN fixture_objective o
+                WHERE m.organization_id=? AND m.user_id=? AND m.project_id=?
+                AND o.objective_id=? AND o.revision=? AND o.selectable=1""",
+                (principal.organization_id, principal.user_id, project_id, objective_id, revision)).fetchone() == (1,)
+
     def create(self, principal, command, candidate):
         with self.projects.connection() as db:
             db.execute("BEGIN IMMEDIATE")
