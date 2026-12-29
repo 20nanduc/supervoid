@@ -3,10 +3,14 @@
 Neither this fixture nor its simulated catalog establishes authentication,
 production storage, assessed applicability or execution authority.
 """
+import json
 from supervoid_engine_backend.assessments import Assessment
 from supervoid_engine_backend.projects import Conflict, Missing
 
 SCHEMA = """
+CREATE TABLE fixture_lab_reference (
+ run_id TEXT PRIMARY KEY, assessment_id TEXT NOT NULL REFERENCES fixture_assessment(assessment_id),
+ owner TEXT NOT NULL, payload TEXT NOT NULL);
 CREATE TABLE fixture_objective (
  objective_id TEXT NOT NULL, revision TEXT NOT NULL,
  selectable INTEGER NOT NULL CHECK(selectable IN (0,1)),
@@ -91,3 +95,37 @@ class FixtureAssessments:
                 AND (? IS NULL OR assessment_id>?) ORDER BY assessment_id LIMIT ?""",
                 (principal.organization_id,project_id,after,after,limit)).fetchall()
             return [Assessment(*row) for row in rows]
+
+    @staticmethod
+    def _scope(db, principal, draft):
+        row = db.execute("""SELECT m.role,a.name,a.objective_id,a.revision,a.created_at,o.selectable
+            FROM fixture_assessment a JOIN project_member m USING(organization_id,project_id)
+            JOIN fixture_objective o USING(objective_id,revision)
+            WHERE a.organization_id=? AND m.user_id=? AND a.project_id=? AND a.assessment_id=?""",
+            (principal.organization_id,principal.user_id,draft.project_id,draft.assessment_id)).fetchone()
+        if not row or row[1:5] != (draft.name,draft.objective_id,draft.objective_revision,draft.created_at):
+            raise Missing()
+        return row[0],row[5]
+
+    def submit_lab(self, principal, draft, item):
+        with self.projects.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self._scope(db,principal,draft) != ("owner",1):
+                raise Missing()
+            value = json.dumps(item,sort_keys=True,separators=(",",":"))
+            old = db.execute("SELECT assessment_id,owner,payload FROM fixture_lab_reference WHERE run_id=?",
+                             (item["run_id"],)).fetchone()
+            binding = (draft.assessment_id,principal.user_id,value)
+            if old is None:
+                db.execute("INSERT INTO fixture_lab_reference VALUES (?,?,?,?)",(item["run_id"],*binding))
+            elif old != binding:
+                raise Conflict()
+            return json.loads(value)
+
+    def lab_history(self, principal, draft, after, limit):
+        with self.projects.connection() as db:
+            db.execute("BEGIN")
+            self._scope(db,principal,draft)
+            return [json.loads(row[0]) for row in db.execute("""SELECT payload FROM fixture_lab_reference
+                    WHERE assessment_id=? AND (? IS NULL OR run_id>?) ORDER BY run_id LIMIT ?""",
+                    (draft.assessment_id,after,after,limit))]

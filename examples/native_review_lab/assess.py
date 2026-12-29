@@ -122,7 +122,14 @@ class Lab:
             observation_complete=bool(exact and ((committed and changed and decision=="allowed") or
                                       (not committed and unchanged and decision in ("allowed","denied")))))
         body=make_body(self.plan,s,e,values)
+        # The fixed worker performs a single transaction. Preserve trigger order,
+        # without interpreting multiple trigger rows as separate commits.
         self.observations[e.execution_id]={"facts":values,"body_digest":digest(body),
+            "history":{"schema_version":1,"execution_id":e.execution_id,"resource":ROW,
+                       "producer":"local-readback","actor":"reporter" if exact else None,
+                       "decision":decision,"commit_marker":committed if exact else None,
+                       "updates":[{"ordinal":i,"row":row,"before":old,"after":new}
+                                  for i,(row,old,new) in enumerate(changes,1)]},
             "states":{"before_status":"DRAFT" if e.execution_id in self.verified else None,
                       "after_status":rows[0][1] if rows in ([(ROW,"DRAFT")],[(ROW,"REVIEWED")]) else None}}
         return body,sign_envelope(body,key)

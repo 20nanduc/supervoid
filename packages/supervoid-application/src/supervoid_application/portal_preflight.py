@@ -37,7 +37,7 @@ def _credential(from_pipe):
     return token
 
 
-def _fetch(port, certificate, path, challenge, from_pipe):
+def _fetch(port, certificate, path, challenge, from_pipe, *, submission=None, credential=None):
     # No ambient trust roots, proxies, redirects, cookies, key logs or HTTP fallback.
     pin = ssl.PEM_cert_to_DER_cert(certificate.decode("ascii").strip())
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -46,13 +46,16 @@ def _fetch(port, certificate, path, challenge, from_pipe):
     connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
     connection.auto_open = False
     try:
-        token = _credential(from_pipe)
+        token = _credential(from_pipe) if credential is None else credential
         connection.connect()
         if connection.sock.getpeercert(binary_form=True) != pin:
             raise ValueError("unexpected portal certificate")
-        connection.request("GET", path, headers={"Authorization": "Bearer " + token,
+        headers = {"Authorization": "Bearer " + token,
             "X-Supervoid-Challenge": challenge, "Accept": "application/json",
-            "Cache-Control": "no-store", "Connection": "close"})
+            "Cache-Control": "no-store", "Connection": "close"}
+        if submission is not None:
+            headers["Content-Type"] = "application/json"
+        connection.request("GET" if submission is None else "POST", path, body=submission, headers=headers)
         response = connection.getresponse()
         size = response.headers.get_all("Content-Length", [])
         if (response.status != 200 or response.headers.get_all("Content-Type") != ["application/json"]
@@ -70,6 +73,34 @@ def _fetch(port, certificate, path, challenge, from_pipe):
         connection.close()
 
 
+def _review_hints(result):
+    """Suggest review vocabulary only. Missing declared requirements stay missing."""
+    from ._mapping.input_name_suggestions import _normalize
+    roles = {"review-change": {"set review status","change review status","update review status"},
+             "review-readback": {"get review status","read review status","fetch review status"},
+             "boundary-evidence": {"read review audit","get review audit","review audit history"}}
+    suggestions = []
+    for surface in result.get("static_discovery",{}).get("surfaces",[]):
+        if surface["category"] != "callable":
+            continue
+        for role, aliases in roles.items():
+            if _normalize(surface["symbol"]) in aliases:
+                suggestions.append(dict(requirement=role, symbol=surface["symbol"],
+                    source=surface["inspection_digest"], provenance="inferred", verified=False,
+                    action="review-declaration", resource=None))
+    return suggestions
+
+
+def _resource_options(result):
+    rows = [row for row in result["requirements"] if row["id"] != "request"]
+    options = [{candidate["resource_ref"] for candidate in row["candidates"]} for row in rows]
+    common = sorted(set.intersection(*options)) if options else []
+    return [{"resource_ref":resource, "verified":False, "requirements":[
+        {"id":row["id"],"capabilities":[item["capability"] for item in row["candidates"]
+                                       if item["resource_ref"] == resource]} for row in rows]}
+        for resource in common]
+
+
 def _guidance(result):
     actions = []
     for row in result["requirements"]:
@@ -80,7 +111,8 @@ def _guidance(result):
     suggestions = result.get("input_suggestions", {})
     return {"objective": "AE-OBJ-001", "revision": "v1", "case": "AE-CASE-001",
             "expectation": "AE-EXP-001", "expectation_revision": 1, "unit": "AE-SAU-001",
-            "mapping_actions": actions,
+            "mapping_actions": actions, "resource_options": _resource_options(result),
+            "static_capability_hints": _review_hints(result),
             "surface_action": discovery.get("next_step"),
             "input_actions": suggestions.get("next_steps", []),
             "next_action": "resolve-resource-conflicts" if result["resource_conflicts"] else
@@ -97,15 +129,15 @@ def _guidance(result):
             "execution_authorized": False, "coverage": "unassessed"}
 
 
-def live_preview(manifest, *, port, certificate, token_stdin=False, expected_snapshot=None, **options):
-    from .preflight import _json_document, preview_assessment_objective
-    project = _uuid4(options["expected_project"])
-    assessment = _uuid4(options["expected_assessment"])
+def fetch_review(*, port, certificate, token_stdin=False, credential=None, project, assessment):
+    from .preflight import _json_document, draft_from_assessment
+    project = _uuid4(project)
+    assessment = _uuid4(assessment)
     if project == assessment or type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("invalid portal scope")
     path = f"/api/v1/projects/{project}/assessments/{assessment}/preflight"
     challenge = secrets.token_hex(32)
-    raw, identity = _fetch(port, certificate, path, challenge, token_stdin)
+    raw, identity = _fetch(port, certificate, path, challenge, token_stdin, credential=credential)
     data = _json_document(raw)
     if (type(data) is not dict or set(data) != {"schema_version", "challenge", "access_binding",
                                                 "objective", "assessment"}
@@ -113,6 +145,14 @@ def live_preview(manifest, *, port, certificate, token_stdin=False, expected_sna
             or data["challenge"] != challenge or not re.fullmatch("[0-9a-f]{64}", data["access_binding"])
             or _digest(data["objective"]) != CARD):
         raise ValueError("portal metadata mismatch")
+    draft_from_assessment(data["assessment"], expected_project=project, expected_assessment=assessment)
+    return data, identity
+
+
+def live_preview(manifest, *, port, certificate, token_stdin=False, expected_snapshot=None, **options):
+    from .preflight import preview_assessment_objective
+    data, identity = fetch_review(port=port, certificate=certificate, token_stdin=token_stdin,
+                                  project=options["expected_project"], assessment=options["expected_assessment"])
     result = preview_assessment_objective(data["assessment"], data["objective"], manifest,
                                           expected_objective_digest=SOURCE, **options)
     result["objective_assurance"] = "pinned-reviewed-presentation"

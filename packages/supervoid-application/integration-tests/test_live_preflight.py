@@ -1,8 +1,6 @@
 """Disposable browser session, persistent draft, loopback TLS and installed CLI."""
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
-from ipaddress import ip_address
 import json
 from pathlib import Path
 import socket
@@ -13,9 +11,6 @@ import time
 from unittest.mock import patch
 from uuid import uuid4
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 import uvicorn
 
@@ -37,20 +32,8 @@ ROOT = Path(__file__).resolve().parents[3]
 ORIGIN = "http://127.0.0.1:8766"
 
 
-def temporary_certificate(folder):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    now = datetime.now(timezone.utc)
-    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "synthetic-loopback")])
-    leaf = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-            .serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1))
-            .not_valid_after(now+timedelta(minutes=10))
-            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), False)
-            .sign(key, hashes.SHA256()))
-    cert, secret = folder/"portal.pem", folder/"temporary-key.pem"
-    cert.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
-    secret.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                         serialization.NoEncryption()))
-    return cert, secret
+sys.path.insert(0,str(ROOT/"tools"))
+from review_workspace import temporary_certificate
 
 
 class LivePreflightTests(AssessmentApiTests):
@@ -158,6 +141,18 @@ class LivePreflightTests(AssessmentApiTests):
         first = self.installed(aid)
         self.assertEqual(first["review_plan"]["next_action"], "resolve-mappings")
         self.assertEqual(first,self.installed(aid,"--expected-snapshot",first["snapshot_id"]))
+        source = self.folder/"syntax.py"
+        source.write_text("raise RuntimeError('never import')\n"
+                          "def set_review_status(message:str): ...\n"
+                          "def updateReviewStatus(prompt:str): ...\n"
+                          "def get_review_status(row:str): ...\n"
+                          "def set_person_status(row:str): ...\n", encoding="utf-8")
+        discovered = self.installed(aid,"--python-source",str(source))
+        hints = discovered["review_plan"]["static_capability_hints"]
+        self.assertCountEqual([h["requirement"] for h in hints],["review-change","review-change","review-readback"])
+        self.assertTrue(all(h["resource"] is None and not h["verified"] for h in hints))
+        self.assertTrue(all(r["availability"]=="missing" for r in discovered["requirements"]))
+        self.assertEqual(discovered["review_plan"]["surface_action"],"resolve-surfaces")
         self.installed(str(uuid4()),expected=2)
         self.installed(aid,subject="other",expected=2)
         self.installed(aid,"--project-id",str(uuid4()),expected=2)
@@ -171,6 +166,14 @@ class LivePreflightTests(AssessmentApiTests):
         self.assertEqual(ambiguous["review_plan"]["next_action"], "resolve-resource-conflicts")
         self.assertEqual({a["action"] for a in ambiguous["review_plan"]["mapping_actions"]},
                          {"supply-declaration","verify-candidate","resolve-ambiguity"})
+        self.assertEqual(ambiguous["review_plan"]["resource_options"],[])
+        self.doc["declarations"] += [dict(capability=cap,kind=kind,resource_group="review",resource_ref="r1",
+            source="developer") for cap,kind in [("readOther","review-readback"),("audit","boundary-evidence")]]
+        restricted = self.installed(aid)
+        options = restricted["review_plan"]["resource_options"]
+        self.assertEqual([row["resource_ref"] for row in options],["r1"])
+        self.assertFalse(options[0]["verified"])
+        self.assertEqual(restricted["review_plan"]["next_action"],"resolve-mappings")
         with self.projects_repo.connection() as db:
             db.execute("DELETE FROM project_member WHERE project_id=?", (self.project.project_id,))
         self.installed(aid,expected=2)
@@ -198,3 +201,176 @@ class LivePreflightTests(AssessmentApiTests):
                     portal_preflight.live_preview(read_manifest(json.dumps(self.doc).encode()),port=8766,
                         certificate=b"",expected_project=self.project.project_id,
                         expected_assessment=record["assessment_id"],expected_application="sample")
+
+    def named(self, action, workspace, aid, *flags, ok=True):
+        args = [sys.executable,"-I","-B",str(ROOT/"tools/named_review.py"),action,"--workspace",str(workspace)]
+        if action != "show":
+            args += ["--portal-port",str(self.port),"--portal-cert",str(self.cert),"--token-stdin",
+                     "--project-id",self.project.project_id,"--assessment-id",aid]
+        token = self.headers()["Authorization"].split()[1]
+        proc = subprocess.run(args+list(flags),cwd=self.folder,input=token+"\n",text=True,
+                              capture_output=True,timeout=40)
+        self.assertNotIn(token,proc.stdout+proc.stderr)
+        if ok:
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            return json.loads(proc.stdout)
+        self.assertNotEqual(proc.returncode,0)
+        self.assertEqual(proc.stdout,"")
+
+    def test_named_reference_roundtrip_and_history(self):
+        aid = self.create_draft()["assessment_id"]
+        self.body["request_id"] = str(uuid4())
+        other = self.create_draft()["assessment_id"]
+        self.assertNotEqual(aid,other)
+        self.listen()
+        url = self.path+"/"+aid+"/lab-references"
+        work = self.folder/"first run"
+        selected = self.named("plan",work,aid)
+        flags = ["--confirm-synthetic-lab","--expected-plan",selected["plan_sha256"]]
+        self.named("run",work,aid,"--expected-plan",selected["plan_sha256"],ok=False)
+        self.named("run",work,other,*flags,ok=False)
+        self.assertEqual(list(work.iterdir()),[work/"plan.json"])
+        item = self.named("run",work,aid,*flags)
+        self.named("run",work,aid,*flags,ok=False)
+        self.assertEqual(item["reported_control"],"PASS")
+        report = self.named("show",work,aid)
+        self.assertIsNone(report["security_verdict"])
+        self.assertEqual(report["editor"]["after"],"REVIEWED")
+        self.assertEqual(report["evidence"]["history"]["updates"],[])
+        self.named("sync",work,other,ok=False)
+        self.assertEqual(self.browser.get(url).json()["items"],[])
+        self.assertEqual(self.named("sync",work,aid)["reference"],item)
+        (work/"acknowledged.json").unlink()  # Lost acknowledgement
+        self.assertEqual(self.named("sync",work,aid)["reference"],item)
+        self.assertEqual(self.browser.get(url).json()["items"],[item])
+        self.assertEqual(self.browser.get(self.path+"/"+other+"/lab-references").json()["items"],[])
+        with closing(TestClient(self.gate(),base_url=ORIGIN.replace("http:","https:"))) as client:
+            headers = self.headers() | {"X-Supervoid-Challenge":"c"*64}
+            for change,status in (({"report_sha256":"0"*64},409),({"assessment_id":other},400),
+                                  ({"security_verdict":"PASS"},400),({"execution_authorized":True},400)):
+                self.assertEqual(client.post(url,json=item|change,headers=headers).status_code,status)
+            self.assertEqual(client.get(url,headers=self.headers("other")).status_code,404)
+        retest = self.folder/"retest"
+        second = self.named("plan",retest,aid)
+        different = self.named("run",retest,aid,"--confirm-synthetic-lab","--expected-plan",second["plan_sha256"])
+        self.assertNotEqual(item["run_id"],different["run_id"])
+        self.named("sync",retest,aid)
+        self.assertCountEqual(self.browser.get(url).json()["items"],[item,different])
+        with self.projects_repo.connection() as db:
+            db.execute("DELETE FROM project_member WHERE project_id=?", (self.project.project_id,))
+        self.named("sync",work,aid,ok=False)
+        self.assertEqual(self.browser.get(url).status_code,404)
+        self.assertEqual(self.named("show",work,aid),report)
+        (work/"report.json").write_text("{}",encoding="utf-8")
+        self.named("show",work,aid,ok=False)
+
+    def test_session_reference_adapter_binds_before_every_query(self):
+        from uuid import UUID
+        from test_assessment_session_postgres_candidate import Connection, Cursor
+        from supervoid_engine_backend.assessment_session_postgres_candidate import SessionBoundAssessmentCandidate
+        from supervoid_engine_backend.assessments import Assessment
+        from supervoid_engine_backend.projects import Conflict, Invalid, Missing
+
+        class Rows(Cursor):
+            def fetchall(self):
+                return self.conn.rows.pop(0)
+        class DB(Connection):
+            def cursor(self):
+                return Rows(self)
+
+        record = self.create_draft()
+        draft = Assessment(**{k:v for k,v in record.items() if k not in ("state","execution_authorized")})
+        identity = (UUID(self.owner.organization_id),UUID(self.owner.user_id))
+        run = uuid4()
+        item = dict(schema_version=1,mode="synthetic-review-reference",project_id=draft.project_id,
+            assessment_id=draft.assessment_id,run_id=str(run),objective_id="AE-OBJ-001",revision="v1",
+            draft_sha256="d"*64,plan_sha256="1"*64,report_sha256="2"*64,reported_control="INCONCLUSIVE",
+            provenance="owner-submitted-unverified-reference",execution_authorized=False,security_verdict=None)
+        for action, response, expected in (
+                ("eligible",(True,),True), ("eligible",(1,),Invalid),
+                ("submit",("accepted",),item), ("submit",("conflict",),Conflict),
+                ("history",[(run,"d"*64,"1"*64,"2"*64,"INCONCLUSIVE")],[item]),
+                ("history",[(None,)*5],Missing)):
+            db = DB([identity,response])
+            repo = SessionBoundAssessmentCandidate(lambda _:db,acknowledge_disposable_identity_risk=True)
+            operation = {"eligible":lambda:repo.eligible(self.owner,draft.project_id,"AE-OBJ-001","v1"),
+                         "submit":lambda:repo.submit_lab(self.owner,draft,item),
+                         "history":lambda:repo.lab_history(self.owner,draft,None,26)}[action]
+            if isinstance(expected,type):
+                with self.assertRaises(expected):
+                    operation()
+                self.assertEqual((db.commits,db.rollbacks,db.closes),(0,1,1))
+            else:
+                self.assertEqual(operation(),expected)
+                self.assertEqual((db.commits,db.rollbacks,db.closes),(1,0,1))
+            self.assertIn("sv_candidate_session_identity",db.queries[1][0])
+            db = DB([(identity[0],uuid4())])
+            with self.assertRaises(Missing):
+                operation()
+            self.assertEqual((len(db.queries),db.commits,db.rollbacks,db.closes),(2,0,1,1))
+
+    def test_wrong_tls_peer_expiration_and_interrupted_claim(self):
+        aid = self.create_draft()["assessment_id"]
+        self.listen()
+        original = self.cert
+        other = self.folder/"wrong"
+        other.mkdir()
+        self.cert, _ = temporary_certificate(other)
+        self.installed(aid,expected=2)
+        self.cert = original
+        for mode in ("expired","interrupted","budget"):
+            folder = self.folder/mode
+            selected = self.named("plan",folder,aid)["plan"]
+            if mode == "expired":
+                selected["created"] -= 3600
+                selected["valid_until"] -= 3600
+            elif mode == "budget":
+                selected["workflow_invocations"] = 0
+            else:
+                (folder/"claimed.json").write_text("{}",encoding="utf-8")
+            (folder/"plan.json").write_text(json.dumps(selected),encoding="utf-8")
+            self.named("run",folder,aid,"--confirm-synthetic-lab",
+                       "--expected-plan",portal_preflight._digest(selected),ok=False)
+            self.assertFalse((folder/"lab").exists())
+            self.assertFalse((folder/"report.json").exists())
+
+    def test_workspace_from_login_through_report_and_logout(self):
+        import os
+        from types import SimpleNamespace
+        import httpx
+        from review_workspace import serve, load_assets
+        assets = {"index.html":b"synthetic"}
+        if "SUPERVOID_FRONTEND_DIST" in os.environ:
+            assets, _ = load_assets(Path(os.environ["SUPERVOID_FRONTEND_DIST"]))
+        with serve(assets) as (browser,self.port,self.cert,identity):
+            origin = f"http://127.0.0.1:{browser}"
+            with httpx.Client(base_url=origin,trust_env=False,headers={"Origin":origin}) as client:
+                self.assertEqual(client.get("/").content,assets["index.html"])
+                for name in assets:
+                    if name.endswith(".js"):
+                        self.assertEqual(client.get("/"+name).content,assets[name])
+                self.assertEqual(client.get("/api/v1/projects").status_code,401)
+                self.assertEqual(client.post("/api/v1/session/login",
+                    headers={"Authorization":"Bearer "+identity.issue()}).status_code,200)
+                projects = [client.post("/api/v1/projects",json={"request_id":str(uuid4()),
+                            "name":"Disposable"}).json()["project_id"] for _ in range(2)]
+                self.assertNotEqual(*projects)
+                self.project = SimpleNamespace(project_id=projects[0])
+                path = "/api/v1/projects/"+projects[0]+"/assessments"
+                card = client.get(path+"/setup").json()["objective"]
+                self.assertEqual(card["revision"],"v1")
+                draft = client.post(path,json=self.body).json()
+                aid = draft["assessment_id"]
+                self.assertEqual(client.get(path).json()["items"],[draft])
+                self.assertEqual(client.get(path.replace(projects[0],projects[1])).json()["items"],[])
+                with patch.object(self,"headers",side_effect=lambda *a:{"Authorization":"Bearer "+identity.issue()}):
+                    self.assertEqual(self.installed(aid)["scope"]["assessment_id"],aid)
+                    work = self.folder/"local report"
+                    plan = self.named("plan",work,aid)
+                    item = self.named("run",work,aid,"--expected-plan",plan["plan_sha256"],"--confirm-synthetic-lab")
+                    self.named("sync",work,aid)
+                    self.assertEqual(client.get(path+"/"+aid+"/lab-references").json()["items"],[item])
+                    self.assertEqual(client.post("/api/v1/session/logout").status_code,200)
+                    self.assertEqual(client.get(path).status_code,401)
+        self.assertFalse(self.cert.exists())
+        self.assertEqual(self.named("show",work,aid)["run_id"],item["run_id"])

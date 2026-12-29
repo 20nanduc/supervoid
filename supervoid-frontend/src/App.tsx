@@ -13,7 +13,7 @@ import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
 import { createPortalClient, PortalError } from "./supervoid/portal-client"
-import type { AssessmentDraft, AssessmentPage, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
+import type { AssessmentDraft, AssessmentPage, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
 import { isLocalPortalOrigin } from "./supervoid/origin"
@@ -200,6 +200,7 @@ const propertyOptions:readonly {value:ObjectiveProperty;label:string}[] = [
 
 function ObjectiveBrowser({client}:{client:PortalClient}) {
   const [property,setProperty]=useState<ObjectiveProperty|null>(null)
+  const [query,setQuery]=useState("")
   const [after,setAfter]=useState<ObjectiveCursor|null>(null)
   const [page,setPage]=useState<ObjectivePreviewPage|null>(null)
   const [error,setError]=useState("")
@@ -212,8 +213,12 @@ function ObjectiveBrowser({client}:{client:PortalClient}) {
       .catch(reason=>{if(!abort.signal.aborted)setError(publicError(reason))})
     return ()=>abort.abort()
   },[client,property,after,retry])
+  const matches=page?.items.filter(item=>[item.question,item.scope,item.objective_id,item.revision,item.property,
+    ...item.techniques.map(t=>t.technique_id)].join(" ").toLowerCase().includes(query.trim().toLowerCase()))??[]
   return <>
-    <p>Browse reviewed descriptions. Applicability is undetermined; assessment setup and execution are not yet available.</p>
+    <p>Browse reviewed descriptions. Project permissions determine whether you can create a draft. Execution is disabled.</p>
+    <label htmlFor="objective-search">Search this page by question, ID, revision or technique</label>
+    <Input id="objective-search" value={query} onChange={e=>setQuery(e.target.value)} type="search"/>
     <label htmlFor="objective-property">Security property</label>{" "}
     <select id="objective-property" value={property??""} onChange={event=>{
       const selected=propertyOptions.find(option=>option.value===event.target.value)
@@ -225,14 +230,16 @@ function ObjectiveBrowser({client}:{client:PortalClient}) {
     {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
       !page ? <p role="status">Loading objectives…</p> : <>
         {page.items.length===0 && <p>No objective descriptions are available for this property.</p>}
-        {page.items.map(item=><section className="panel detail-panel" key={item.objective_id+":"+item.revision}>
+        {page.items.length>0 && !matches.length && <p role="status">No matching objectives on this page.</p>}
+        {matches.map(item=><section className="panel detail-panel" key={item.objective_id+":"+item.revision}>
           <span className="mono muted">{item.objective_id} / {item.revision}</span>
           <h2>{item.question}</h2>
           <p>{item.scope}</p>
           <dl><div><dt>Property</dt><dd>{propertyOptions.find(option=>option.value===item.property)?.label}</dd></div>
             <div><dt>Status</dt><dd>{item.maturity === "synthetic-only" ? "Synthetic evidence only" : item.maturity === "planned" ? "Planned" : "Development candidate"}</dd></div>
             <div><dt>Applicability</dt><dd>Undetermined</dd></div>
-            <div><dt>Assessment setup</dt><dd>Unavailable</dd></div></dl>
+            <div><dt>Assessment setup</dt><dd>{item.objective_id==="AE-OBJ-001" && item.revision==="v1" &&
+              item.maturity==="synthetic-only"?"Check permissions in a project’s assessment workspace":"Unavailable"}</dd></div></dl>
           <h3>Prerequisites</h3><ul>{item.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
           <h3>Technique references</h3>{item.techniques.length===0 ? <p>None stated.</p> :
             <ul>{item.techniques.map(t=><li key={t.technique_id+":"+t.source_version}>{t.technique_id} · {t.source_version}: {t.description}</li>)}</ul>}
@@ -247,8 +254,37 @@ function assessmentError(reason:unknown) {
   return reason instanceof PortalError && reason.code==="not-found"
     ? "Assessment information is unavailable or project access has changed." : publicError(reason)
 }
+function LabReferences({client,draft}:{client:PortalClient;draft:AssessmentDraft}) {
+  const [page,setPage]=useState<LabHistory|null>(null)
+  const [error,setError]=useState("")
+  const [request,setRequest]=useState<{after:string|null}>({after:null})
+  useEffect(()=>{
+    const abort=new AbortController()
+    setPage(null);setError("")
+    client.labHistory(draft,request.after,abort.signal)
+      .then(value=>{if(!abort.signal.aborted)setPage(value)})
+      .catch(reason=>{if(!abort.signal.aborted)setError(assessmentError(reason))})
+    return ()=>abort.abort()
+  },[client,draft,request])
+  return <section aria-label="Synthetic reference history">
+    <h3>Local lab history</h3>
+    <p>Owner-submitted references are unverified. No application security verdict is established.</p>
+    {error?<p role="alert">{error}</p>:!page?<p role="status">Loading references…</p>:<>
+      {page.items.length===0 && <p>No references on this page.</p>}
+      {page.items.map(item=><article key={item.run_id}>
+        <strong>Reported synthetic control · {item.reported_control}</strong>
+        <p className="mono">Run {item.run_id}</p>
+        <p style={{overflowWrap:"anywhere"}}>Local report SHA-256 <code>{item.report_sha256}</code></p>
+      </article>)}
+      {page.next_after && <Button variant="outline" onClick={()=>setRequest({after:page.next_after})}>Next references</Button>}
+    </>}
+    <Button variant="outline" onClick={()=>setRequest({after:null})}>Refresh history</Button>
+  </section>
+}
+
 function DraftForm({client,projectId,onCreated}:{client:PortalClient;projectId:string;onCreated:(item:AssessmentDraft)=>void}) {
   const [card,setCard]=useState<ObjectivePreview|null>(null)
+  const [chosen,setChosen]=useState(false)
   const [name,setName]=useState("")
   const [pending,setPending]=useState<CreateAssessment|null>(null)
   const [busy,setBusy]=useState(false)
@@ -263,7 +299,7 @@ function DraftForm({client,projectId,onCreated}:{client:PortalClient;projectId:s
   },[client,projectId])
   async function create(event:FormEvent) {
     event.preventDefault()
-    if(!card || active.current || !name.trim())return
+    if(!card || !chosen || active.current || !name.trim())return
     const command=pending??{request_id:crypto.randomUUID(),name:name.trim(),
       objective_id:card.objective_id,objective_revision:card.revision}
     const abort=new AbortController()
@@ -290,11 +326,13 @@ function DraftForm({client,projectId,onCreated}:{client:PortalClient;projectId:s
     <p>{card.objective_id} / {card.revision} · Integrity</p>
     <strong>{card.question}</strong><p>{card.scope}</p>
     <ul>{card.prerequisites.map(item=><li key={item}>{item}</li>)}</ul>
+    <label><input type="checkbox" checked={chosen} disabled={!!pending}
+      onChange={event=>setChosen(event.target.checked)}/> Select this objective and revision</label>
     <label htmlFor="assessment-name">Assessment name</label>
     <Input id="assessment-name" value={name} maxLength={120} required disabled={!!pending}
       onChange={event=>setName(event.target.value)} placeholder="Release review"/>
     {error && <p role="alert">{error}</p>}
-    <Button type="submit" disabled={busy || !name.trim()}>{busy?"Creating…":pending?"Retry same request":"Create draft"}</Button>
+    <Button type="submit" disabled={busy || !chosen || !name.trim()}>{busy?"Creating…":pending?"Retry same request":"Create draft"}</Button>
     {pending && !busy && <Button type="button" variant="outline" onClick={()=>{setPending(null);setError("")}}>Cancel retry</Button>}
   </form>
 }
@@ -335,6 +373,8 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
     <p>Review assessment drafts for this project. Assessment execution is unavailable until authority, policy and isolation are established.</p>
     {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
       !page ? <p role="status">Loading assessments…</p> : <>
+        <details><summary>Browse security properties and reviewed objectives</summary>
+          <ObjectiveBrowser client={client}/></details>
         <DraftForm client={client} projectId={projectId} onCreated={draft=>{
           created.current=draft;moveTo(null);setRetry(value=>value+1)
         }}/>
@@ -359,6 +399,7 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
               <p>Use the CLI port and public certificate from your trusted installation. Replace APP_ID and PORT. Keep your token out of the command.</p>
               <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}><code>supervoid-preflight --portal-port PORT --portal-cert portal.pem --project-id {projectId} --assessment-id {selected.assessment_id} --application-id APP_ID --manifest application.json</code></pre>
               <p>Review unresolved inputs, resource conflicts, required evidence and the proposed controls. Preflight cannot start a run.</p>
+              <LabReferences key={selected.assessment_id} client={client} draft={selected}/>
             </>}
           </>}
         </section>}

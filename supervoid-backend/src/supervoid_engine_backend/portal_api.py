@@ -6,7 +6,9 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from .api import build_app
 from .auth import HumanAccess,Unauthenticated,Forbidden
-from .projects import Projects,Invalid,Missing
+from .projects import Projects,Invalid,Missing,Conflict,uuid4_text
+from .body_guard import unique_pairs, bad_constant
+from starlette.concurrency import run_in_threadpool
 from .reports import Reports
 from .portal import Portal
 from . import portal_models as models
@@ -132,6 +134,76 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                             access_binding=digest([principal.organization_id, principal.user_id, project_id]),
                             assessment=draft.public(), objective=card)
             return invoke(request, get, models.ReviewPreflight)
+
+        repository = assessment_service.repository
+        if all(callable(getattr(repository, method, None)) for method in ("submit_lab", "lab_history")):
+            path = "/api/v1/projects/{project_id}/assessments/{assessment_id}/lab-references"
+
+            def validate_reference(data, draft):
+                if (type(data) is not dict or type(data.get("schema_version")) is not int
+                        or data.get("execution_authorized") is not False):
+                    raise Invalid()
+                item = models.LabReference.model_validate(data, strict=True)
+                uuid4_text(item.run_id)
+                if (item.project_id != draft.project_id or item.assessment_id != draft.assessment_id
+                        or item.run_id in (item.project_id, item.assessment_id)
+                        or item.draft_sha256 != digest(draft.public())
+                        or any(not re.fullmatch("[0-9a-f]{64}", value)
+                               for value in (item.report_sha256, item.plan_sha256))):
+                    raise Invalid()
+                return item.model_dump()
+
+            @app.post(path, include_in_schema=False)
+            async def submit_lab(request: Request, project_id: str, assessment_id: str):
+                try:
+                    auth = request.headers.getlist("authorization")
+                    challenges = request.headers.getlist("x-supervoid-challenge")
+                    if (request.scope["scheme"] != "https" or len(auth)!=1 or not auth[0].startswith("Bearer ")
+                            or request.query_params or len(challenges)!=1 or not re.fullmatch("[0-9a-f]{64}", challenges[0])
+                            or request.headers.getlist("content-type") != ["application/json"]
+                            or request.headers.getlist("content-encoding")):
+                        raise Invalid()
+                    raw = bytearray()
+                    async for chunk in request.stream():
+                        if len(raw)+len(chunk)>4096:
+                            return error(413, "reference too large")
+                        raw.extend(chunk)
+                    body = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs, parse_constant=bad_constant)
+                    def persist():
+                        principal = human.authenticate(auth,"projects:write")
+                        draft = assessment_service.get(principal,project_id,assessment_id)
+                        eligible(principal, project_id, draft.objective_id, draft.objective_revision)
+                        item = validate_reference(body,draft)
+                        if repository.submit_lab(principal,draft,item) != item:
+                            raise RuntimeError("inconsistent receipt")
+                        return {"challenge":challenges[0], "reference":item}
+                    return JSONResponse(await run_in_threadpool(persist),headers={"Cache-Control":"no-store"})
+                except Unauthenticated:return error(401,"authentication required")
+                except (Forbidden,PermissionError):return error(403,"access denied")
+                except Missing:return error(404,"resource not found")
+                except Conflict:return error(409,"reference conflict")
+                except (ValueError,RecursionError):return error(400,"invalid reference")
+                except Exception:return error(503,"reference unavailable")
+
+            @app.get(path, include_in_schema=False)
+            def lab_history(request: Request, project_id: str, assessment_id: str):
+                def get(principal):
+                    draft = assessment_service.get(principal,project_id,assessment_id)
+                    reviewed(draft.objective_id,draft.objective_revision)
+                    after = request.query_params.get("after")
+                    if after is not None:
+                        uuid4_text(after)
+                    rows = repository.lab_history(principal,draft,after,26)
+                    if type(rows) is not list or len(rows)>26:
+                        raise Invalid()
+                    items = [validate_reference(row,draft) for row in rows]
+                    previous = after
+                    for item in items:
+                        if previous is not None and previous >= item["run_id"]:
+                            raise Invalid()
+                        previous = item["run_id"]
+                    return dict(items=items[:25],next_after=items[24]["run_id"] if len(items)>25 else None)
+                return invoke(request,get,models.LabHistory,("after",))
 
     if objective_preview is not None and assessment_service is not None:
         @app.get("/api/v1/projects/{project_id}/assessments/{assessment_id}/objective", include_in_schema=False)

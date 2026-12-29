@@ -51,3 +51,16 @@ test('only scoped draft permission exposes the I01 creation form',async()=>{
       error=>error instanceof PortalError && error.code==='invalid-response')
   }
 })
+test('review history rejects promotion, cross-scope entries, malformed hashes and duplicate runs',async()=>{
+  const item={schema_version:1,mode:'synthetic-review-reference',project_id:record.project_id,
+    assessment_id:record.assessment_id,run_id:'00000000-0000-4000-8000-aaaaaaaaaaaa',objective_id:'AE-OBJ-001',
+    revision:'v1',draft_sha256:'d'.repeat(64),plan_sha256:'e'.repeat(64),report_sha256:'b'.repeat(64),
+    reported_control:'INCONCLUSIVE',provenance:'owner-submitted-unverified-reference',
+    execution_authorized:false,security_verdict:null}
+  const read=items=>createPortalClient(async()=>response({items,next_after:null},200),()=>null,true).labHistory(record)
+  assert.equal((await read([item])).items[0].reported_control,'INCONCLUSIVE')
+  for(const bad of [[item,item],[{...item,security_verdict:'PASS'}],[{...item,execution_authorized:true}],
+      [{...item,assessment_id:item.run_id}],[{...item,reported_control:['PASS']}],[{...item,plan_sha256:'abc'}]]){
+    await assert.rejects(read(bad),error=>error instanceof PortalError && error.code==='invalid-response')
+  }
+})

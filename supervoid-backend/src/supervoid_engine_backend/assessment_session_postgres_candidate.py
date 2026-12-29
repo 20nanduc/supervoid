@@ -174,3 +174,66 @@ class SessionBoundAssessmentCandidate:
             except BaseException:
                 conn.rollback()
                 raise
+
+    def _review_query(self, principal, query, parameters, decode):
+        self._principal(principal)
+        with closing(self._connect(principal)) as conn:
+            self._require_idle_connection(conn)
+            try:
+                with conn.cursor() as cur:
+                    self._identity(cur, principal)
+                    cur.execute(query, parameters)
+                    result = decode(cur)
+                conn.commit()
+                return result
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def eligible(self, principal, project_id, objective_id, revision):
+        uuid4_text(project_id)
+        def decode(cur):
+            row = cur.fetchone()
+            if type(row) is not tuple or len(row)!=1 or type(row[0]) is not bool:
+                raise Invalid("invalid eligibility response")
+            return row[0]
+        return self._review_query(principal, "SELECT public.sv_candidate_eligible(%s,%s,%s)",
+                                  (UUID(project_id),objective_id,revision), decode)
+
+    def submit_lab(self, principal, draft, item):
+        if (type(draft) is not Assessment or type(item) is not dict
+                or item.get("project_id") != draft.project_id or item.get("assessment_id") != draft.assessment_id
+                or draft.objective_id != "AE-OBJ-001" or draft.objective_revision != "v1"):
+            raise Invalid("invalid reference")
+        def decode(cur):
+            row = cur.fetchone()
+            if row == ("conflict",):
+                raise Conflict("run conflict")
+            if row == ("not_found",):
+                raise Missing("assessment unavailable")
+            if row != ("accepted",):
+                raise Invalid("invalid receipt")
+            return dict(item)
+        return self._review_query(principal,
+            "SELECT public.sv_candidate_submit_lab(%s,%s,%s,%s,%s,%s,%s)",
+            (UUID(draft.project_id),UUID(draft.assessment_id),UUID(uuid4_text(item["run_id"])),
+             item["draft_sha256"],item["plan_sha256"],item["report_sha256"],item["reported_control"]),decode)
+
+    def lab_history(self, principal, draft, after, limit):
+        if (type(draft) is not Assessment or draft.objective_id != "AE-OBJ-001"
+                or draft.objective_revision != "v1" or type(limit) is not int or not 1 <= limit <= 26):
+            raise Invalid("invalid assessment history")
+        def decode(cur):
+            rows = cur.fetchall()
+            if rows == [(None,None,None,None,None)]:
+                raise Missing("assessment unavailable")
+            if type(rows) is not list or len(rows)>limit:
+                raise Invalid("invalid database page")
+            return [dict(schema_version=1,mode="synthetic-review-reference",project_id=draft.project_id,
+                assessment_id=draft.assessment_id,run_id=uuid4_text(str(run)),objective_id=draft.objective_id,
+                revision=draft.objective_revision,draft_sha256=source,plan_sha256=plan,report_sha256=report,
+                reported_control=control,provenance="owner-submitted-unverified-reference",
+                execution_authorized=False,security_verdict=None) for run,source,plan,report,control in rows]
+        return self._review_query(principal, "SELECT * FROM public.sv_candidate_lab_history(%s,%s,%s,%s)",
+            (UUID(draft.project_id),UUID(draft.assessment_id),UUID(uuid4_text(after)) if after is not None else None,
+             limit),decode)

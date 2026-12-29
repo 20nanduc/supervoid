@@ -39,6 +39,10 @@ def main():
     suite = unittest.TestSuite()
     expected = ((LivePreflightTests, {
         "test_draft_retries_restart_and_current_eligibility",
+        "test_named_reference_roundtrip_and_history",
+        "test_session_reference_adapter_binds_before_every_query",
+        "test_wrong_tls_peer_expiration_and_interrupted_claim",
+        "test_workspace_from_login_through_report_and_logout",
         "test_installed_live_scope_mapping_and_revocation",
         "test_replay_substitution_and_insecure_transport"}),
         (PortalAssessmentTests, {

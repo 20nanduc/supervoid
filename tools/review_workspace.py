@@ -1,0 +1,141 @@
+"""Run a disposable development portal over loopback for synthetic I01 checks only."""
+import argparse
+from contextlib import contextmanager, ExitStack
+from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
+from pathlib import Path
+import socket
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+from uuid import uuid4
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+import jwt
+import uvicorn
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT/"supervoid-backend/src"),str(ROOT/"supervoid-backend/tests"),
+                str(ROOT/"supervoid-platform")]
+from asset_loader import load_assets
+from catalog_manifest import load_runtime_catalog
+from container_app import Gate
+from fixture_assessments import FixtureAssessments
+from fixture_portal import FixturePortal
+from fixture_reports import FixtureReports
+from fixture_repository import FixtureProjects
+from local_auth import ISSUER, AUD, CLIENT, LIFETIME, policy_for
+from supervoid_engine_backend.assessments import Assessments
+from supervoid_engine_backend.auth import Binding, HumanAccess
+from supervoid_engine_backend.portal import Portal
+from supervoid_engine_backend.portal_api import build_portal_app
+from supervoid_engine_backend.projects import HumanPrincipal, Projects
+from supervoid_engine_backend.reports import Reports
+
+def temporary_certificate(folder):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.now(timezone.utc)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "synthetic-loopback")])
+    leaf = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1))
+            .not_valid_after(now+timedelta(hours=8))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), False)
+            .sign(key, hashes.SHA256()))
+    cert, secret = folder/"portal.pem", folder/"temporary-key.pem"
+    cert.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+    secret.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                         serialization.NoEncryption()))
+    return cert, secret
+
+
+class SyntheticIdentity:
+    """One ephemeral principal. No external default identity, keys or permissions."""
+    def __init__(self):
+        self.key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        self.kid = str(uuid4())
+        self.subject = str(uuid4())
+        self.actor = Binding(HumanPrincipal(str(uuid4()),str(uuid4())),"developer")
+        public = self.key.public_key().public_bytes(serialization.Encoding.PEM,
+                                                   serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.access = HumanAccess(policy_for({"kid":self.kid,"public_key":public.decode("ascii")}),self)
+
+    def resolve(self,issuer,subject,token_id):
+        return self.actor if issuer==ISSUER and subject==self.subject else None
+
+    def issue(self):
+        now = int(time.time())
+        return jwt.encode(dict(iss=ISSUER,aud=AUD,sub=self.subject,client_id=CLIENT,
+            iat=now,nbf=now,exp=now+LIFETIME,jti=str(uuid4()),scope="projects:read projects:write"),
+            self.key,algorithm="RS256",headers={"typ":"at+jwt","kid":self.kid})
+
+
+@contextmanager
+def serve(assets):
+    with TemporaryDirectory(prefix="supervoid-development-") as tmp, ExitStack() as stack:
+        folder = Path(tmp)
+        projects = FixtureProjects(folder/"disposable.sqlite",create=True)
+        reports = FixtureReports(projects,create=True)
+        drafts = FixtureAssessments(projects)
+        drafts.install_fixture_schema()
+        with projects.connection() as db:
+            db.execute("INSERT INTO fixture_objective VALUES ('AE-OBJ-001','v1',1)")
+        identity = SyntheticIdentity()
+        catalog = load_runtime_catalog(ROOT/"supervoid-platform/objective_catalog.json",ROOT/"release/wheelhouse")
+        api = build_portal_app(human=identity.access,projects=Projects(projects),reports=Reports(reports),
+            portal=Portal(FixturePortal(projects)),objective_preview=catalog,assessment_service=Assessments(drafts),
+            assessment_browser_transport=True,review_drafts=True)
+        cert, key = temporary_certificate(folder)
+        ports = []
+        for tls in (False,True):
+            sock = stack.enter_context(socket.socket())
+            sock.bind(("127.0.0.1",0))
+            port = sock.getsockname()[1]
+            ports.append(port)
+            gate = Gate({} if tls else assets,lambda:None,api,identity.access,port,
+                        objective_preview=True,assessment_preview=True)
+            config = uvicorn.Config(gate,lifespan="off",proxy_headers=False,access_log=False,log_level="error",
+                ssl_certfile=str(cert) if tls else None,ssl_keyfile=str(key) if tls else None)
+            server = uvicorn.Server(config)
+            worker = Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+            worker.start()
+            def stop(instance=server,thread=worker):
+                instance.should_exit = True
+                thread.join(8)
+                if thread.is_alive():
+                    raise RuntimeError("server did not stop")
+            stack.callback(stop)
+            until = time.monotonic()+8
+            while worker.is_alive() and not server.started and time.monotonic()<until:
+                time.sleep(.01)
+            if not server.started:
+                raise RuntimeError("listener unavailable")
+        yield ports[0],ports[1],cert,identity
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument("--confirm-disposable",required=True,action="store_true")
+    parser.parse_args()
+    if not (sys.flags.isolated and sys.dont_write_bytecode and sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit("Use -I -B in a private interactive terminal. Redirection is disabled.")
+    assets,_ = load_assets(ROOT/"supervoid-frontend/dist")
+    with serve(assets) as (browser,port,cert,identity):
+        print("Disposable synthetic portal. Closing this session removes the portal database and certificate.")
+        print(f"Browser http://127.0.0.1:{browser}/")
+        print(f'CLI --portal-port {port} --portal-cert "{cert}"')
+        while True:
+            action = input("Enter login for a temporary synthetic token or stop to exit. ").strip()
+            if action=="stop":
+                return
+            if action=="login":
+                print(identity.issue())
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except (EOFError,KeyboardInterrupt):
+        sys.exit("Development portal stopped.")

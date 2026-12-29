@@ -29,6 +29,8 @@ export type CreateProject = Readonly<{request_id: string; name: string; descript
 export type AssessmentDraft = Readonly<{assessment_id:string;project_id:string;name:string;
   objective_id:string;objective_revision:string;created_at:string;state:"draft";execution_authorized:false}>
 export type AssessmentPage = Readonly<{items:readonly AssessmentDraft[];next_after:string|null}>
+export type LabHistory = Readonly<{items:readonly Readonly<{run_id:string;report_sha256:string;
+  reported_control:"PASS"|"FAIL"|"INCONCLUSIVE"}>[];next_after:string|null}>
 export type CreateAssessment = Readonly<{request_id:string;name:string;objective_id:string;objective_revision:string}>
 export type ObjectiveProperty = "confidentiality" | "integrity" | "availability" | "goal-integrity" |
   "bounded-autonomy" | "accountability" | "controllability" | "trust-integrity"
@@ -290,6 +292,31 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
+    async labHistory(draft:AssessmentDraft,after:string|null=null,signal?:AbortSignal):Promise<LabHistory> {
+      const project=uuid(draft.project_id),id=uuid(draft.assessment_id)
+      if(draft.objective_id!=="AE-OBJ-001" || draft.objective_revision!=="v1") throw new PortalError("invalid-input")
+      const page=obj(await call("/api/v1/projects/"+project+"/assessments/"+id+"/lab-references"+
+        (after===null?"":"?after="+uuid(after)),"GET",[200],undefined,signal),["items","next_after"])
+      if(!Array.isArray(page.items) || page.items.length>25) throw new PortalError("invalid-response")
+      let previous=after
+      const items:LabHistory["items"]=page.items.map(row=>{
+        const x=obj(row,["schema_version","mode","project_id","assessment_id","run_id","objective_id","revision",
+          "draft_sha256","plan_sha256","report_sha256","reported_control","provenance","execution_authorized","security_verdict"])
+        const run_id=uuid(x.run_id,"invalid-response")
+        if(x.schema_version!==1 || x.mode!=="synthetic-review-reference" || x.project_id!==project ||
+           x.assessment_id!==id || run_id===id || run_id===project || (previous!==null && run_id<=previous) ||
+           x.objective_id!==draft.objective_id || x.revision!==draft.objective_revision ||
+           [x.draft_sha256,x.plan_sha256,x.report_sha256].some(d=>typeof d!=="string" || !/^[0-9a-f]{64}$/.test(d)) ||
+           x.provenance!=="owner-submitted-unverified-reference" || x.execution_authorized!==false ||
+           x.security_verdict!==null || (x.reported_control!=="PASS" && x.reported_control!=="FAIL" && x.reported_control!=="INCONCLUSIVE"))
+          throw new PortalError("invalid-response")
+        previous=run_id
+        return Object.freeze({run_id,report_sha256:x.report_sha256 as string,reported_control:x.reported_control})
+      })
+      const next=page.next_after===null?null:uuid(page.next_after,"invalid-response")
+      if(next!==null && (items.length!==25 || next!==previous))throw new PortalError("invalid-response")
+      return Object.freeze({items:Object.freeze(items),next_after:next})
+    },
     async reviewSetup(projectId:string,signal?:AbortSignal):Promise<ObjectivePreview> {
       const project=uuid(projectId)
       const value=obj(await call("/api/v1/projects/"+project+"/assessments/setup","GET",[200],undefined,signal),

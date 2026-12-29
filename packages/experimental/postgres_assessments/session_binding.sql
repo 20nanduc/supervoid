@@ -133,3 +133,85 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.sv_candidate_list_for_session(uuid,uuid,integer) FROM PUBLIC;
+
+-- Disposable I01 reference storage only. Callers get no table privileges.
+CREATE TABLE public.sv_candidate_lab_reference (
+    run_id uuid PRIMARY KEY,
+    assessment_id uuid NOT NULL REFERENCES public.sv_candidate_assessment(assessment_id),
+    submitted_by uuid NOT NULL,
+    draft_hash text NOT NULL CHECK (draft_hash ~ '^[0-9a-f]{64}$'),
+    plan_hash text NOT NULL CHECK (plan_hash ~ '^[0-9a-f]{64}$'),
+    report_hash text NOT NULL CHECK (report_hash ~ '^[0-9a-f]{64}$'),
+    reported_control text NOT NULL CHECK (reported_control IN ('PASS','FAIL','INCONCLUSIVE')),
+    CHECK (run_id <> assessment_id)
+);
+REVOKE ALL ON TABLE public.sv_candidate_lab_reference FROM PUBLIC;
+
+CREATE FUNCTION public.sv_candidate_eligible(p_project uuid, p_objective text, p_revision text)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+    SELECT EXISTS (
+        SELECT 1 FROM public.sv_candidate_session_identity() i
+        JOIN public.project_member m ON m.organization_id=i.organization_id AND m.user_id=i.user_id
+        JOIN public.sv_candidate_objective o ON o.objective_id=p_objective AND o.revision=p_revision
+        WHERE m.project_id=p_project AND o.selectable
+        FOR SHARE OF m,o
+    );
+$function$;
+REVOKE ALL ON FUNCTION public.sv_candidate_eligible(uuid,text,text) FROM PUBLIC;
+
+CREATE FUNCTION public.sv_candidate_submit_lab(
+    p_project uuid, p_assessment uuid, p_run uuid, p_draft text, p_plan text, p_report text, p_control text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+    actor uuid;
+BEGIN
+    SELECT i.user_id INTO actor FROM public.sv_candidate_session_identity() i
+    JOIN public.project_member m ON m.organization_id=i.organization_id AND m.user_id=i.user_id
+    JOIN public.sv_candidate_assessment a ON a.organization_id=i.organization_id AND a.project_id=m.project_id
+    JOIN public.sv_candidate_objective o ON o.objective_id=a.objective_id AND o.revision=a.revision
+    WHERE m.project_id=p_project AND m.role='owner' AND a.assessment_id=p_assessment
+      AND o.objective_id='AE-OBJ-001' AND o.revision='v1' AND o.selectable AND p_run<>p_project
+    FOR SHARE OF m,o;
+    IF NOT FOUND THEN RETURN 'not_found'; END IF;
+    INSERT INTO public.sv_candidate_lab_reference
+        (run_id,assessment_id,submitted_by,draft_hash,plan_hash,report_hash,reported_control)
+        VALUES (p_run,p_assessment,actor,p_draft,p_plan,p_report,p_control)
+        ON CONFLICT (run_id) DO NOTHING;
+    IF FOUND THEN RETURN 'accepted'; END IF;
+    IF EXISTS (SELECT 1 FROM public.sv_candidate_lab_reference r
+        WHERE r.run_id=p_run AND r.assessment_id=p_assessment AND r.submitted_by=actor
+          AND r.draft_hash=p_draft AND r.plan_hash=p_plan AND r.report_hash=p_report
+          AND r.reported_control=p_control) THEN
+        RETURN 'accepted';
+    END IF;
+    RETURN 'conflict';
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.sv_candidate_submit_lab(uuid,uuid,uuid,text,text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION public.sv_candidate_lab_history(p_project uuid,p_assessment uuid,p_after uuid,p_limit integer)
+RETURNS TABLE (run_id uuid,draft_hash text,plan_hash text,report_hash text,reported_control text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+BEGIN
+    IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 26 THEN
+        RAISE EXCEPTION 'invalid page' USING ERRCODE='22023';
+    END IF;
+    PERFORM 1 FROM public.sv_candidate_session_identity() i
+    JOIN public.project_member m ON m.organization_id=i.organization_id AND m.user_id=i.user_id
+    JOIN public.sv_candidate_assessment a ON a.organization_id=i.organization_id AND a.project_id=m.project_id
+    WHERE m.project_id=p_project AND a.assessment_id=p_assessment
+      AND a.objective_id='AE-OBJ-001' AND a.revision='v1'
+    FOR SHARE OF m;
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT NULL::uuid,NULL::text,NULL::text,NULL::text,NULL::text;
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT r.run_id,r.draft_hash,r.plan_hash,r.report_hash,r.reported_control
+        FROM public.sv_candidate_lab_reference r WHERE r.assessment_id=p_assessment
+        AND (p_after IS NULL OR r.run_id>p_after) ORDER BY r.run_id LIMIT p_limit;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.sv_candidate_lab_history(uuid,uuid,uuid,integer) FROM PUBLIC;

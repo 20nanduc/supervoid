@@ -384,11 +384,21 @@ def main():
         identity_sig = "public.sv_candidate_session_identity()"
         get_sig = "public.sv_candidate_get_for_session(uuid,uuid)"
         list_sig = "public.sv_candidate_list_for_session(uuid,uuid,integer)"
+        review_signatures = ("public.sv_candidate_eligible(uuid,text,text)",
+            "public.sv_candidate_submit_lab(uuid,uuid,uuid,text,text,text,text)",
+            "public.sv_candidate_lab_history(uuid,uuid,uuid,integer)")
         users = {}
         for label_name in ("owner", "other_owner", "viewer", "unmapped"):
             users[label_name] = ("sv_login_" + uuid4().hex, secrets.token_hex(32))
         with psycopg.connect(**dsn) as connection:
             connection.execute(session_sql)
+            connection.execute("INSERT INTO sv_candidate_objective VALUES ('AE-OBJ-001','v1',true)")
+            connection.execute(sql.SQL("GRANT SELECT, INSERT ON public.sv_candidate_lab_reference TO {}")
+                               .format(owner_ident))
+            for signature in review_signatures:
+                connection.execute(sql.SQL("ALTER FUNCTION " + signature + " OWNER TO {}").format(owner_ident))
+                require(not connection.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')",
+                        (outsider_name,signature)).fetchone()[0],"PUBLIC review function execution allowed")
             connection.execute(sql.SQL("GRANT SELECT, UPDATE(active) ON public.sv_candidate_db_identity TO {}")
                                .format(owner_ident))
             connection.execute(sql.SQL("ALTER FUNCTION " + session_sig + " OWNER TO {}")
@@ -408,6 +418,9 @@ def main():
                                    .format(login_ident))
                 connection.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}")
                                    .format(login_ident))
+                for signature in review_signatures:
+                    connection.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + signature + " TO {}")
+                                       .format(login_ident))
                 connection.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + session_sig + " TO {}")
                                    .format(login_ident))
                 connection.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + identity_sig + " TO {}")
@@ -603,6 +616,36 @@ def main():
                     WHERE request_id IN (%s,%s)""",(viewer_request,foreign_request)).fetchone()[0]
                 require(denied_count == 0, "session API denied request wrote a record")
 
+        review_repo = session_service.repository
+        require(review_repo.eligible(principal,project.project_id,"AE-OBJ-001","v1")
+                and not review_repo.eligible(principal,project.project_id,"AE-OBJ-001","v2"),
+                "exact eligibility failed")
+        draft, fresh = session_service.create(principal,project.project_id,
+            NewAssessment(uid(),"Synthetic review","AE-OBJ-001","v1"))
+        require(fresh, "review creation refused")
+        from hashlib import sha256
+        source_hash = sha256(json.dumps(draft.public(),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        item = dict(schema_version=1,mode="synthetic-review-reference",project_id=draft.project_id,
+            assessment_id=draft.assessment_id,run_id=uid(),objective_id="AE-OBJ-001",revision="v1",
+            draft_sha256=source_hash,plan_sha256="1"*64,report_sha256="2"*64,reported_control="INCONCLUSIVE",
+            provenance="owner-submitted-unverified-reference",execution_authorized=False,security_verdict=None)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _:review_repo.submit_lab(principal,draft,item),range(4)))
+        require(results == [item]*4 and review_repo.lab_history(principal,draft,None,26)==[item],
+                "reference retry or history failed")
+        for actor, payload, error in ((viewer,item,Missing),(foreign,item,Missing),
+                                      (principal,item | {"report_sha256":"3"*64},Conflict)):
+            try:
+                review_repo.submit_lab(actor,draft,payload)
+            except error:
+                pass
+            else:
+                raise RuntimeError("unauthorized or conflicting reference accepted")
+        with psycopg.connect(**login_details("owner")) as connection:
+            require(not connection.execute("""SELECT has_table_privilege(current_user,
+                'public.sv_candidate_lab_reference','SELECT,INSERT,UPDATE,DELETE')""").fetchone()[0],
+                "direct reference table privilege")
+
         # Exercise the repository's connection precondition with actual psycopg
         # connections; these credentials and the database are disposable.
         print("SESSION EXPERIMENT: checking unsuitable connections", flush=True)
@@ -676,7 +719,7 @@ def main():
                              "definer caller privileges", "function idempotency", "function conflict",
                              "concurrent demotion", "revoked member", "session-bound login experiment",
                              "authenticated session API candidate", "unsuitable connection refusal",
-                             "mapping revocation race", "cleanup"],
+                             "mapping revocation race", "scoped lab references", "cleanup"],
                   "principal_binding_qualified": False,
                   "session_login_experiment": "pass",
                   "session_api_experiment": "pass",

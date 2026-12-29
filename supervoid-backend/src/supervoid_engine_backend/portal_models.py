@@ -85,6 +85,26 @@ class ReviewPreflight(DTO):
     assessment:DraftRecord
     objective:ObjectivePreview
 
+class LabReference(DTO):
+    schema_version:Literal[1]
+    mode:Literal["synthetic-review-reference"]
+    project_id:str
+    assessment_id:str
+    run_id:str
+    objective_id:Literal["AE-OBJ-001"]
+    revision:Literal["v1"]
+    draft_sha256:str
+    plan_sha256:str
+    report_sha256:str
+    reported_control:Literal["PASS","FAIL","INCONCLUSIVE"]
+    provenance:Literal["owner-submitted-unverified-reference"]
+    execution_authorized:Literal[False]
+    security_verdict:None
+
+class LabHistory(DTO):
+    items:list[LabReference]
+    next_after:str|None
+
 class ObjectiveCursor(DTO):
     objective_id:str
     revision:str
