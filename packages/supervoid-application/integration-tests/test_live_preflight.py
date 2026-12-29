@@ -217,6 +217,187 @@ class LivePreflightTests(AssessmentApiTests):
         self.assertNotEqual(proc.returncode,0)
         self.assertEqual(proc.stdout,"")
 
+    def connection_files(self):
+        self.doc["application"]["release"] = "1.0.04"
+        self.doc["declarations"] = [
+            dict(capability=capability,kind=kind,resource_group="input" if kind=="request" else "review",
+                 resource_ref=resource,source="developer") for kind,capability,resource in (
+                ("request","prompt","invoke"),("review-change","setReviewStatus","document"),
+                ("review-readback","read","document"),("boundary-evidence","journal","document"),
+                ("review-readback","other","other-document"))]
+        config = self.folder/"local-config"
+        source = self.folder/"native_input.py"
+        choices = self.folder/"choices.json"
+        saved = self.folder/"connection.json"
+        source.write_text("raise RuntimeError('do not import')\ndef run(prompt:str): ...\n")
+        config.write_bytes(b"synthetic-config-only")
+        flags = ["--connect","--environment","isolated","--configuration-file",str(config)]
+        return config,source,choices,saved,flags
+
+    def test_installed_connection_review_and_invalidation(self):
+        from supervoid_application.connection import project_request
+        aid = self.create_draft()["assessment_id"]
+        self.body["request_id"] = str(uuid4())
+        other = self.create_draft()["assessment_id"]
+        self.listen()
+        config,source,choices,saved,flags = self.connection_files()
+        flags.extend(["--python-source",str(source)])
+        first = self.installed(aid,*flags,"--propose-review",str(choices))
+        proposal = first["connection"]
+        self.assertEqual(first["inferred_surface"]["symbol"],"run")
+        before = source.read_bytes()
+        source.write_bytes(before+b"\ndef another(prompt: str): pass\n")
+        self.assertIn("select-input-surface",self.installed(aid,*flags)["connection"]["gaps"])
+        source.write_bytes(before)
+        contents = config.read_bytes()
+        config.write_bytes(b"x"*65537)
+        self.installed(aid,*flags,expected=2)
+        config.write_bytes(contents)
+        self.assertEqual(proposal["mapping_state"],"proposed")
+        self.assertEqual(proposal["gaps"],[])
+        self.assertEqual(proposal["excluded_by_resource"],[{"requirement":"review-readback","count":1}])
+        self.assertEqual(proposal["application"]["release"],"1.0.04")
+        self.assertEqual(len(json.loads(choices.read_bytes())["selections"]),4)
+        self.installed(aid,*flags,"--propose-review",str(choices),expected=2)
+        self.installed(aid,*flags,"--save-connection",str(saved),expected=2)
+        reviewed = [*flags,"--mapping-review",str(choices)]
+        done = self.installed(aid,*reviewed,"--save-connection",str(saved))
+        receipt = json.loads(saved.read_bytes())
+        self.assertEqual(done["connection"],receipt)
+        self.assertEqual(receipt["mapping_state"],"caller-reviewed")
+        self.assertEqual(receipt["next_action"],"verify-authority-and-isolation")
+        self.assertEqual(project_request(receipt,"sample"),{"prompt":"sample"})
+        self.assertNotIn(config.read_bytes(),saved.read_bytes())
+        self.assertNotIn(b"do not import",saved.read_bytes())
+        self.assertFalse(receipt["capabilities_verified"] or receipt["identity_verified"])
+        self.assertFalse(receipt["execution_authorized"])
+        self.assertIsNone(receipt["security_verdict"])
+        check = [*reviewed,"--check-connection",str(saved)]
+        self.assertEqual(self.installed(aid,*check)["connection_check"],"matches-current-preflight")
+        self.installed(other,*check,expected=2)
+        self.installed(aid,*check,subject="other",expected=2)
+        for file in (source,config):
+            before = file.read_bytes()
+            file.write_bytes(before+b"\n")
+            self.installed(aid,*check,expected=2)
+            file.write_bytes(before)
+        self.doc["application"]["release"]="1.0.4"
+        self.installed(aid,*check,expected=2)
+        self.doc["application"]["release"]="1.0.04"
+        forged = receipt|{"execution_authorized":True}
+        saved.write_text(json.dumps(forged))
+        self.installed(aid,*check,expected=2)
+        with self.assertRaises(ValueError):
+            project_request(forged,"sample")
+        saved.write_text(json.dumps(receipt))
+        with self.projects_repo.connection() as db:
+            db.execute("DELETE FROM project_member WHERE project_id=?",(self.project.project_id,))
+        self.installed(aid,*check,expected=2)
+
+    def test_connection_shape_resource_and_runtime_conflicts(self):
+        from supervoid_application.connection import project_request
+        aid = self.create_draft()["assessment_id"]
+        self.listen()
+        config,source,choices,saved,flags = self.connection_files()
+        schema = self.folder/"shape.json"
+        props = dict(type="object",properties={"prompt":{"type":"string"}},
+                     required=["prompt"],additionalProperties=False)
+        shape = dict(type="object",properties={"body":props},required=["body"],additionalProperties=False)
+        schema.write_text(json.dumps(shape))
+        args = [*flags,"--input-schema",str(schema),"--workflow-file",str(source)]
+        result = self.installed(aid,*args)
+        connection = result["connection"]
+        self.assertEqual(project_request(connection,"sample"),{"body":{"prompt":"sample"}})
+        for change,code in (
+            (dict(required=[]),"optional-input"),
+            (dict(properties={"body":props,"role":{"type":"string"}},required=["body","role"]),"additional-required-input"),
+            (dict(properties={"body":props,"external":{"type":"object"}},required=["body","external"]),"additional-required-input"),
+            (dict(properties={"body":props,"query":{"type":"string"}}),"ambiguous-input"),
+            (dict(properties={"body":{"type":"array","items":props}}),"unsupported-input-shape")):
+            schema.write_text(json.dumps(shape|change))
+            self.assertIn(code,self.installed(aid,*args)["connection"]["gaps"])
+        schema.write_text(json.dumps(shape))
+        def conflict(index,change,reason):
+            old = self.doc["declarations"][index]
+            self.doc["declarations"][index] = old|change
+            self.assertIn(reason,self.installed(aid,*args)["connection"]["gaps"])
+            self.installed(aid,*args,"--propose-review",str(choices),expected=2)
+            self.assertFalse(choices.exists())
+            self.doc["declarations"][index] = old
+        conflict(0,{"capability":"user"},"request-field-mismatch")
+        conflict(2,{"capability":"set_review_status"},"role-name-conflict")
+        conflict(2,{"resource_ref":"row2"},"resource-conflict")
+        conflict(4,{"resource_ref":"document"},"ambiguous-review-readback")
+        self.doc["application"]["adapter_id"]="unavailable"
+        self.assertIn("unsupported-adapter",self.installed(aid,*args)["connection"]["gaps"])
+        self.doc["application"]["adapter_id"]="native"
+        context = dict(result["measurements"],run_id=str(uuid4()),execution_id=str(uuid4()))
+        scope,metadata = self.folder/"baseline-context",self.folder/"baseline"
+        scope.write_text(json.dumps(context))
+        baseline = dict(schema_version=1,application_id="sample",release="1.0.04",context=context,
+                        snapshot_id=result["snapshot_id"],status="COMPLETE",
+                        events=[["lifecycle.start",None],["tool.started","change_review_status"],
+                                ["tool.completed",None],["lifecycle.end",None],["execution.finalized",None]])
+        metadata.write_text(json.dumps(baseline))
+        runtime = [*args,"--baseline",str(metadata),"--baseline-context",str(scope)]
+        gaps = self.installed(aid,*runtime)["connection"]["gaps"]
+        self.assertIn("observation-choice-conflict",gaps)
+        self.assertIn("undeclared-observation",gaps)
+        baseline["events"][1][1]="setReviewStatus"
+        metadata.write_text(json.dumps(baseline))
+        self.assertEqual(self.installed(aid,*runtime)["connection"]["gaps"],[])
+        context["configuration_fingerprint"]="f"*64
+        scope.write_text(json.dumps(context))
+        metadata.write_text(json.dumps(baseline))
+        self.installed(aid,*runtime,expected=2)
+
+    def test_separate_reference_connection_remains_bound_through_report(self):
+        aid = self.create_draft()["assessment_id"]
+        self.body["request_id"] = str(uuid4())
+        other = self.create_draft()["assessment_id"]
+        self.listen()
+        folder = self.folder/"connected"
+        record = self.named("connect",folder,aid)
+        self.assertEqual({p.name for p in folder.iterdir()},{"connection.json"})
+        self.assertEqual(record["mapping_state"],"proposed")
+        self.assertEqual(record["gaps"],[])
+        self.assertFalse(record["execution_authorized"])
+        self.assertEqual(record["application"]["release"],"1")
+        self.assertEqual(record["input"]["path"],["request"])
+        confirmation = ["--expected-connection",record["connection_sha256"]]
+        self.named("plan",folder,other,*confirmation,ok=False)
+        self.named("plan",folder,aid,"--expected-connection","0"*64,ok=False)
+        self.named("plan",folder,aid,ok=False)
+        self.assertFalse((folder/"plan.json").exists())
+        plan = self.named("plan",folder,aid,*confirmation)
+        self.assertEqual(plan["plan"]["connection"],record)
+        self.assertEqual(plan["plan"]["connection_source"],"separate")
+        self.assertEqual(plan["plan"]["measurement"]["workflow"],record["measurements"]["workflow_fingerprint"])
+        run = ["--expected-plan",plan["plan_sha256"],"--confirm-synthetic-lab"]
+        path = folder/"connection.json"
+        prior = path.read_bytes()
+        forged = json.loads(prior)
+        forged["mappings"][0]["resource_ref"]="person-record"
+        path.write_text(json.dumps(forged))
+        self.named("run",folder,aid,*run,ok=False)
+        self.assertEqual(self.named("status",folder,aid)["state"],"registered")
+        self.assertFalse((folder/"lab").exists())
+        path.write_bytes(prior)
+        item = self.named("run",folder,aid,*run)
+        report = self.named("show",folder,aid)
+        self.assertEqual(report["plan"]["connection"],record)
+        self.assertEqual(report["synthetic_control"],"PASS")
+        self.assertIsNone(report["security_verdict"])
+        self.assertEqual(self.named("sync",folder,aid)["reference"],item)
+        self.assertNotIn("connection",item)
+        self.assertEqual(item["plan_sha256"],plan["plan_sha256"])
+        path.write_text(json.dumps(forged))
+        for action in ("show","recover","sync"):
+            self.named(action,folder,aid,ok=False)
+        path.write_bytes(prior)
+        self.assertEqual(self.named("show",folder,aid),report)
+        self.named("run",folder,aid,*run,ok=False)
+
     def test_named_reference_roundtrip_and_history(self):
         aid = self.create_draft()["assessment_id"]
         self.body["request_id"] = str(uuid4())
@@ -317,9 +498,37 @@ class LivePreflightTests(AssessmentApiTests):
             self.named("show",work,aid,ok=False)
         # Check the legacy read format without creating a new submission.
         path.write_text(json.dumps(component))
+        claim = work/"claimed.json"
+        def record_claim(plan):
+            claim.write_text(json.dumps({"plan_sha256":named_review._digest(plan)}))
+        # Recomputing local digests cannot make a substituted profile valid.
+        for corrupt in ("connection","objective_card","schema_version","workflow_invocations"):
+            forged = deepcopy(report["plan"])
+            if corrupt=="connection":
+                connection = forged["connection"]
+                connection["mappings"][0]["resource_ref"]="person-record"
+                connection.pop("connection_sha256")
+                connection["connection_sha256"]=named_review._digest(connection)
+            elif corrupt=="objective_card":
+                forged["objective_card"]["revision"]="v2"
+            else:
+                forged[corrupt]=3
+            record_claim(forged)
+            with self.assertRaises(ValueError):
+                named_review.result(work,forged,report["editor"])
         old = deepcopy(report["plan"])
-        old["schema_version"]=2
-        old["binding"].pop("installation")
+        for key in ("connection","connection_source","objective_card","scope","runner_timeout_seconds"):
+            old.pop(key)
+        for version in (3,2,1):
+            old["schema_version"]=version
+            if version==2:
+                old["binding"].pop("installation")
+            with self.assertRaises(ValueError):
+                named_review.result(work,old,report["editor"])
+            record_claim(old)
+            previous = named_review.result(work,old,report["editor"])
+            self.assertEqual(previous["schema_version"],2 if version==3 else 1)
+        claim.unlink()
         previous = named_review.result(work,old,report["editor"])
         self.assertEqual(previous["schema_version"],1)
         receipt = named_review.reference(previous)

@@ -60,6 +60,31 @@ function uuid(value: unknown, code: FailureCode = "invalid-input"): string {
   if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)) throw new PortalError(code)
   return value
 }
+const reviewSource = "4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18"
+// Only validated IDs appear in commands. Names, descriptions and tokens never enter shell text.
+export function reviewCommands(projectId:string,draft:AssessmentDraft,card:ObjectivePreview) {
+  const project=uuid(projectId),id=uuid(draft.assessment_id)
+  if(draft.project_id!==project || project===id || draft.state!=="draft" || draft.execution_authorized!==false ||
+     draft.objective_id!=="AE-OBJ-001" || draft.objective_revision!=="v1" ||
+     card.objective_id!==draft.objective_id || card.revision!==draft.objective_revision ||
+     card.property!=="integrity" || card.maturity!=="synthetic-only" || card.source_digest!==reviewSource ||
+     card.execution_authorized!==false || card.assessment_creation_authorized!==false) return null
+  const scope=' --portal-port PORT --portal-cert "CERT" --project-id '+project+' --assessment-id '+id
+  const inspect='supervoid-preflight'+scope+' --application-id APP_ID --manifest "application.json"'+
+    ' --connect --environment isolated --configuration-file "settings.json" --python-source "workflow.py"'
+  const reviewed=inspect+' --mapping-review "choices.json"'
+  const lab=(action:string)=>'python -I -B tools/named_review.py '+action+' --workspace "../review-01"'+
+    (action==="show"?"":scope)
+  return Object.freeze({
+    preview:inspect,propose:inspect+' --propose-review "choices.json"',
+    save:reviewed+' --save-connection "connection.json"',
+    check:reviewed+' --check-connection "connection.json"',
+    connect:lab("connect"),plan:lab("plan")+" --expected-connection CONNECTION_SHA256",
+    run:lab("run")+" --expected-plan PLAN_SHA256 --confirm-synthetic-lab",
+    show:lab("show"),sync:lab("sync")
+  })
+}
+
 function obj(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value) ||
       Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))) throw new PortalError("invalid-response")
@@ -372,7 +397,7 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
       const card=objectivePage({items:[value.objective],next_after:null},"integrity",1,null).items[0]
       if(value.project_id!==project || value.draft_available!==true || value.execution_authorized!==false ||
         card.objective_id!=="AE-OBJ-001" || card.revision!=="v1" || card.maturity!=="synthetic-only" ||
-        card.source_digest!=="4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18")
+        card.source_digest!==reviewSource)
         throw new PortalError("invalid-response")
       return card
     },

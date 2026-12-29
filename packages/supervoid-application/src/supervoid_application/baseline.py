@@ -9,7 +9,7 @@ from supervoid_engine.contracts import (ExecutionPhase, ExecutionRef, ExecutionS
     Identity, Profile, RuntimeEvent, StructuredExecution)
 from supervoid_engine.runtime import safe_label, validate_result
 
-from ._mapping.contracts import _label, _uuid4
+from ._mapping.contracts import _label, _release, _uuid4
 from ._mapping.declaration_intake import MAX_BYTES
 from ._mapping.input_name_suggestions import NameRule, RuleSet, _normalize
 from ._mapping.native_tool_suggestions import suggest_native_tools
@@ -54,7 +54,7 @@ def capture_baseline(observation, *, preflight_snapshot):
     validate_result(observation,ref)
     identity = ref.identity
     _label(identity.application_id)
-    _label(identity.release)
+    _release(identity.release)
     context = dict(run_id=ref.run_id,execution_id=ref.execution_id,environment=identity.environment,
                    workflow_fingerprint=identity.workflow_fingerprint,
                    configuration_fingerprint=identity.configuration_fingerprint)

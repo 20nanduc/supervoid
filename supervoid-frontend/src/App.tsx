@@ -12,7 +12,7 @@ import { activeProject, navigateProjectView, openProjectView, workspaceView, sta
 import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
-import { createPortalClient, matchesLocalReport, PortalError } from "./supervoid/portal-client"
+import { createPortalClient, matchesLocalReport, PortalError, reviewCommands } from "./supervoid/portal-client"
 import type { AssessmentDraft, AssessmentPage, LabEntry, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
@@ -306,6 +306,44 @@ function LabReport({item}:{item:LabEntry}) {
   </article>
 }
 
+function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDraft;card:ObjectivePreview}) {
+  const commands=reviewCommands(projectId,draft,card)
+  if(!commands)return <p role="alert">Review unavailable. Check this draft and its objective revision.</p>
+  const step=(label:string,command:string)=><li>{label}
+    <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{command}</code></pre>
+  </li>
+  return <>
+    <h3>Continue in your terminal</h3>
+    <p>Replace PORT and CERT with the CLI port and public certificate path from your local portal.
+      Enter your token only at the prompt. Run each command separately.</p>
+    <details>
+      <summary>Review local capability mappings</summary>
+      <p>Use your APP_ID, a declaration manifest, non-secret configuration and a Python workflow file in a
+        private folder. Set the environment label to match your fixture. Preflight reads files without running the application.</p>
+      <ol>
+        {step("Inspect the input field, capabilities, resource and unresolved gaps.",commands.preview)}
+        {step("If there are no gaps, create proposed choices.",commands.propose)}
+        {step("Inspect choices.json. Only submit it if all four roles and the resource are correct.",commands.save)}
+        {step("Check the saved selection against the current files and draft.",commands.check)}
+      </ol>
+      <p>Selections remain unverified. This review grants no execution authority.</p>
+    </details>
+    <details>
+      <summary>Run the disposable review lab</summary>
+      <p>Only the fixed synthetic lab can run. It uses its own connection and never loads your application.
+        Start in the Supervoid checkout. Choose a new private sibling folder for each attempt.</p>
+      <ol>
+        {step("Inspect the lab connection for this draft.",commands.connect)}
+        {step("Replace CONNECTION_SHA256 with the reviewed connection digest.",commands.plan)}
+        {step("Check the baseline, reporter and editor operations and limits. Only if approved, replace PLAN_SHA256 with the plan digest and confirm within five minutes.",commands.run)}
+        {step("Inspect the canonical local report offline.",commands.show)}
+        {step("Sync a limited reference to this assessment, then refresh its history.",commands.sync)}
+      </ol>
+      <p>A synthetic result cannot establish the security of your application.</p>
+    </details>
+  </>
+}
+
 function LabReferences({client,draft}:{client:PortalClient;draft:AssessmentDraft}) {
   const [page,setPage]=useState<LabHistory|null>(null)
   const [error,setError]=useState("")
@@ -443,10 +481,7 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
               <div><dt>Ready to run</dt><dd>No</dd></div></dl>
             <h3>Prerequisites</h3><ul>{objective.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
             {objective.objective_id==="AE-OBJ-001" && objective.revision==="v1" && <>
-              <h3>Review local capability mappings</h3>
-              <p>Use the CLI port and public certificate from your trusted installation. Replace APP_ID and PORT. Keep your token out of the command.</p>
-              <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}><code>supervoid-preflight --portal-port PORT --portal-cert portal.pem --project-id {projectId} --assessment-id {selected.assessment_id} --application-id APP_ID --manifest application.json</code></pre>
-              <p>Review unresolved inputs, resource conflicts, required evidence and the proposed controls. Preflight cannot start a run.</p>
+              <ReviewGuide projectId={projectId} draft={selected} card={objective}/>
               <LabReferences key={selected.assessment_id} client={client} draft={selected}/>
             </>}
           </>}

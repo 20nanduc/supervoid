@@ -14,6 +14,13 @@ def _label(value):
     return value
 
 
+def _release(value):
+    # Release strings are opaque. Preserve numeric components and leading zeroes.
+    if type(value) is str and re.fullmatch(r"[0-9][A-Za-z0-9_.:-]{0,127}",value):
+        return value
+    return _label(value)
+
+
 def _uuid4(value):
     if type(value) is not str:
         raise ValueError("invalid identifier")
@@ -57,7 +64,8 @@ class ApplicationProfile:
     adapter_id: str
 
     def __post_init__(self):
-        for value in (self.application_id, self.release, self.input_schema_id, self.adapter_id):
+        _release(self.release)
+        for value in (self.application_id, self.input_schema_id, self.adapter_id):
             _label(value)
 
 

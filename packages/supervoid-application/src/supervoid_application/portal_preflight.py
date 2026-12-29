@@ -152,15 +152,51 @@ def fetch_review(*, port, certificate, token_stdin=False, credential=None, proje
 
 
 def live_preview(manifest, *, port, certificate, token_stdin=False, expected_snapshot=None,
-                 baseline=None, baseline_context=None, mapping_review=None, **options):
-    from .preflight import preview_assessment_objective
+                 baseline=None, baseline_context=None, mapping_review=None, measurements=None, **options):
     data, identity = fetch_review(port=port, certificate=certificate, token_stdin=token_stdin,
                                   project=options["expected_project"], assessment=options["expected_assessment"])
+    return _preview_retrieved(manifest,data,identity,expected_snapshot=expected_snapshot,baseline=baseline,
+        baseline_context=baseline_context,mapping_review=mapping_review,measurements=measurements,**options)
+
+
+def _preview_retrieved(manifest,data,identity,*,expected_snapshot=None,baseline=None,
+                       baseline_context=None,mapping_review=None,measurements=None,**options):
+    """Local projection of a fetch_review response. No authority is issued here."""
+    from .preflight import preview_assessment_objective
+    if _digest(data["objective"])!=CARD:
+        raise ValueError("unexpected objective card")
     result = preview_assessment_objective(data["assessment"], data["objective"], manifest,
                                           expected_objective_digest=SOURCE, **options)
+    if measurements is not None:
+        from dataclasses import asdict
+        from ._mapping.input_schema_mapping import read_input_shape
+        if options.get("python_source") is not None:
+            from ._mapping.python_static_intake import discover_inputs
+            inspections = discover_inputs(options["python_source"])
+            if "static_discovery" in result:
+                possible = [s for s in result["static_discovery"]["surfaces"]
+                            if s["candidate_count"] or s["ambiguous_count"]]
+                if len(possible)==1 and possible[0]["candidate_count"]==1 and not possible[0]["ambiguous_count"]:
+                    # Retain how this proposal arose. An inferred symbol is never invoked.
+                    surface = possible[0]
+                    discovery = result["static_discovery"]
+                    options = dict(options,python_kind=surface["category"],python_symbol=surface["symbol"])
+                    result = preview_assessment_objective(data["assessment"],data["objective"],manifest,
+                        expected_objective_digest=SOURCE,**options)
+                    result["inferred_surface"] = dict(symbol=surface["symbol"],category=surface["category"],
+                        source_digest=discovery["source_digest"],runtime_verified=False)
+            schema = next((s.schema_json for s in inspections if s.symbol==options.get("python_symbol")
+                           and s.category==options.get("python_kind")),None)
+        else:
+            schema = options.get("input_schema")
+        if schema is not None:
+            result["required_input_paths"] = [[asdict(segment) for segment in field.path]
+                for field in read_input_shape(schema).fields if field.required_by_schema]
     result["objective_assurance"] = "pinned-reviewed-presentation"
     result["portal_access"] = "authenticated-at-retrieval"
     result["review_plan"] = _guidance(result)
+    if measurements is not None:
+        result["measurements"] = measurements
     # Preserve caller-asserted application identity. A portal read is no run grant.
     result["snapshot_id"] = _digest({"schema": "portal-preflight-v1", "server": identity,
         "access": data["access_binding"], "assessment": data["assessment"], "preview": result})
@@ -195,6 +231,10 @@ def live_preview(manifest, *, port, certificate, token_stdin=False, expected_sna
                         a["action"]!="confirm-candidate" for a in guidance["input_actions"])
                     else "verify-application-and-mappings")
             result["snapshot_id"] = _digest({"schema":"declaration-review-v1","preview":result})
+    if measurements is not None:
+        from .connection import resolve
+        result["connection"] = resolve(result)
+        result["review_plan"]["next_action"] = result["connection"]["next_action"]
     if expected_snapshot is not None and result["snapshot_id"] != expected_snapshot:
         raise ValueError("stale portal snapshot")
     return result

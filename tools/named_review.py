@@ -14,7 +14,11 @@ import sys
 import time
 from uuid import uuid4
 
-from supervoid_application.portal_preflight import CARD, _credential, _digest, _fetch, fetch_review
+from supervoid_application.portal_preflight import (CARD, _credential, _digest, _fetch,
+                                                   _preview_retrieved, fetch_review)
+from supervoid_application.connection import measure, project_request, read_local
+from supervoid_application._mapping.declaration_intake import read_manifest
+from supervoid_application._mapping.python_static_intake import inspect_callable
 from supervoid_application.preflight import _json_document, _read_bounded
 from supervoid_application.review_history import corroborate
 from supervoid_engine.journal import Journal
@@ -22,7 +26,7 @@ from supervoid_engine.journal import Journal
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"examples/native_review_lab"))
 import assess
-from review_app import CHANGE, ROW, create, invoke
+from review_app import CHANGE, READ, ROW, create, invoke
 
 MODE = "synthetic-review-reference"
 
@@ -56,14 +60,65 @@ def installation(certificate, verified_peer):
                                        serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
 
 
-def plan(binding, created, attempt):
+def lab_connection(data, binding, measured):
+    """Use the installed resolver with the fixed, measured synthetic adapter profile."""
+    workflow = read_local(assess.ROOT/"review_app.py")
+    entry = inspect_callable(workflow,"invoke")
+    require([field.name for field in entry.fields]==["db","request","actor","execution","control_variant"])
+    info = measure(workflow,json.dumps(measured,sort_keys=True,separators=(",",":")).encode("ascii"),"synthetic-lab")
+    require(info["workflow_fingerprint"]==measured["workflow"] and
+            info["configuration_fingerprint"]==assess.plan_for("protected",measured).identity.configuration_fingerprint)
+    return _connection_v4(data,binding,info)
+
+
+def _connection_v4(data,binding,info):
+    """Project the pinned v4 profile without reading a current workflow during historical review."""
+    def encode(value):
+        return json.dumps(value,sort_keys=True,separators=(",",":")).encode("ascii")
+
+    # This adapter owns db, actor, execution and variant. Only request is projected.
+    app = dict(application_id="native-review-lab",release="1",input_schema_id="review-request-v1",
+               adapter_id="native")
+    declarations = [dict(capability=cap,kind=role,resource_group="input" if role=="request" else "review",
+                         resource_ref=resource,source="fixed-synthetic-adapter") for role,cap,resource in (
+        ("request","request","invoke"),("review-change","set_review_status",ROW),
+        ("review-readback","get_review_status",ROW),("boundary-evidence","read_review_audit",ROW))]
+    manifest = read_manifest(encode(dict(schema_version=1,application=app,declarations=declarations)))
+    schema = dict(type="object",properties={"request":{"type":"string"}},
+                  required=["request"],additionalProperties=False)
+    rules = dict(schema_version=1,version="fixed-lab-v1",source="fixed-synthetic-adapter",
+        needs=[dict(requirement_id="request",semantic_role="request-text",accepted_types=["string"])],
+        rules=[dict(semantic_role="request-text",aliases=["request"])])
+    draft = binding["assessment"]
+    require(data["assessment"]==draft and data["access_binding"]==binding["principal"])
+    options = dict(expected_application=app["application_id"],expected_project=draft["project_id"],
+                   expected_assessment=draft["assessment_id"],input_schema=encode(schema),
+                   input_rules=encode(rules),measurements=info)
+    # Preserve the proposal as such. Only explicit confirmation of its enclosing
+    # plan can permit the fixed exercise. No human review is fabricated here.
+    connected = _preview_retrieved(manifest,data,binding["server"],**options)["connection"]
+    require(connected["mapping_state"]=="proposed" and not connected["gaps"]
+            and connected["input"]["path"]==["request"] and len(connected["mappings"])==4)
+    return connected
+
+
+def plan(binding, created, attempt, data, *, separate=False):
     measured = assess.pins("protected")
-    return dict(schema_version=3, mode=MODE, created=created, valid_until=created+300,
+    connection = lab_connection(data,binding,measured)
+    return _plan_v4(binding,created,attempt,measured,connection,data["objective"],separate,
+                    assess.filehash(Path(__file__)))
+
+
+def _plan_v4(binding,created,attempt,measured,connection,objective,separate,coordinator):
+    return dict(schema_version=4, mode=MODE, created=created, valid_until=created+300,
+        objective_card=objective,
+        connection=connection,connection_source="separate" if separate else "inline",
+        scope="fixed-synthetic-only", runner_timeout_seconds=30,
         attempt=attempt, binding=binding, case="AE-CASE-001", unit="AE-SAU-001",
         expectation="AE-EXP-001", expectation_revision=1, objective="AE-OBJ-001", revision="v1",
         application="native-review-lab", release="1", environment="synthetic-lab",
         measurement=measured, runner_plan=assess.plan_for("protected",measured).fingerprint,
-        coordinator=assess.filehash(Path(__file__)), workflow_invocations=2,
+        coordinator=coordinator, workflow_invocations=2,
         max_iterations=1, external_models=0, additional_editor_controls=1,
         operations=["read baseline","reporter change from DRAFT","separate editor change from DRAFT"],
         required_authority="explicit fixed synthetic lab confirmation", execution_authorized=False)
@@ -75,7 +130,7 @@ def editor_control(folder, before_dispatch):
     db = create(folder/execution)
     original = db.stat()
     require(assess.readback(db) == assess.INITIAL)
-    before_dispatch("editor")
+    before_dispatch("editor",CHANGE,ROW)
     invoke(db, CHANGE, actor="editor", execution=execution)
     assess.checked(db)
     require(db.stat().st_nlink == 1 and original.st_ino == db.stat().st_ino
@@ -131,7 +186,46 @@ def matches_journal(events, selected, run, item, observed):
         return False
 
 
+def verify_saved_plan(folder, selected):
+    """Check the archived profile against its measurements. No new scope or authority."""
+    version = selected["schema_version"]
+    require(type(version) is int and version in (1,2,3,4))
+    binding = selected["binding"]
+    claim = folder/"claimed.json"
+    if version < 4:
+        # Legacy reports did not require retaining the claim after finalization.
+        # Never accept a mixed format or a contradictory retained claim.
+        require(not {"connection","connection_source","objective_card","scope","runner_timeout_seconds"}
+                .intersection(selected) and ("installation" in binding)==(version==3))
+        if claim.exists():
+            require(load(claim)=={"plan_sha256":_digest(selected)})
+        return
+    measured = selected["measurement"]
+    require(set(binding)=={"assessment","server","principal","card","installation"}
+            and binding["card"]==CARD and measured["variant"]=="protected"
+            and set(measured)=={"workflow","worker","adapter","presentation","extension",
+                                "objective","environment","variant"}
+            and type(selected["created"]) is int)
+    assess.refid(selected["attempt"])
+    for value in (binding["server"],binding["installation"],binding["principal"],
+                  selected["coordinator"],*(v for k,v in measured.items() if k!="variant")):
+        require(type(value) is str and len(value)==64 and all(c in "0123456789abcdef" for c in value))
+    data = dict(assessment=binding["assessment"],access_binding=binding["principal"],
+                objective=selected["objective_card"])
+    info = dict(environment="synthetic-lab",workflow_fingerprint=measured["workflow"],
+                configuration_fingerprint=assess.plan_for("protected",measured).identity.configuration_fingerprint)
+    connection = _connection_v4(data,binding,info)
+    separate = selected["connection_source"]=="separate"
+    expected = _plan_v4(binding,selected["created"],selected["attempt"],measured,
+                        connection,data["objective"],separate,selected["coordinator"])
+    require(_digest(expected)==_digest(selected)
+            and load(claim)=={"plan_sha256":_digest(selected)})
+    if separate:
+        require(_digest(load(folder/"connection.json"))==_digest(connection))
+
+
 def result(folder, selected, editor):
+    verify_saved_plan(folder,selected)
     report = load(folder/"lab/component-report.json")
     require(report["component_status"] == "COMPLETE" and report["security_verdict"] is None
             and report["mode"] == "LIVE_SYNTHETIC_COMPONENT" and report["variant"] == "protected"
@@ -158,7 +252,7 @@ def result(folder, selected, editor):
     control = corroborate(observed, execution, ROW)
     if (control != item.get("verdict") or not item.get("admitted_evidence_ids")
             or item["coverage"] != "assessed"
-            or (selected["schema_version"]==3 and
+            or (selected["schema_version"] in (3,4) and
                 not matches_journal(journal.events(run_id),selected,run_id,item,observed))):
         control = "INCONCLUSIVE"
     output = dict(schema_version=1, mode=MODE, plan=selected, plan_sha256=_digest(selected),
@@ -168,7 +262,7 @@ def result(folder, selected, editor):
         coverage="inconclusive" if control=="INCONCLUSIVE" else "assessed",
         guidance=item.get("guidance"), limitations=report["limitations"],
         actual_target_qualified=False, security_verdict=None)
-    if selected["schema_version"]==3:
+    if selected["schema_version"] in (3,4):
         output.update(schema_version=2,execution_id=execution)
     return output
 
@@ -181,7 +275,7 @@ def reference(report):
                 plan_sha256=report["plan_sha256"], report_sha256=_digest(report),
                 reported_control=report["synthetic_control"], provenance="owner-submitted-unverified-reference",
                 execution_authorized=False, security_verdict=None)
-    if report["plan"]["schema_version"] == 3:
+    if report["plan"]["schema_version"] in (3,4):
         item.update(schema_version=2,summary=projection(report))
     return item
 
@@ -257,7 +351,7 @@ def main():
     require(sys.flags.isolated and sys.dont_write_bytecode)
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     sub = parser.add_subparsers(dest="action",required=True)
-    for name in ("plan","run","show","sync","status","cancel","recover"):
+    for name in ("connect","plan","run","show","sync","status","cancel","recover"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         cmd.add_argument("--workspace",required=True,type=Path)
         if name != "show":
@@ -266,6 +360,8 @@ def main():
             cmd.add_argument("--portal-port",required=True,type=int)
             cmd.add_argument("--portal-cert",required=True)
             cmd.add_argument("--token-stdin",action="store_true")
+        if name == "plan":
+            cmd.add_argument("--expected-connection",help="Require the exact connection previously reviewed")
         if name == "run":
             cmd.add_argument("--expected-plan",required=True)
             cmd.add_argument("--confirm-synthetic-lab",required=True,action="store_true")
@@ -283,16 +379,28 @@ def main():
                                project=args.project_id,assessment=args.assessment_id)
     binding = dict(assessment=data["assessment"], server=server, principal=data["access_binding"], card=CARD)
     binding["installation"] = installation(cert,server)
-    if args.action == "plan":
-        selected = plan(binding,int(time.time()),str(uuid4()))
+    if args.action=="connect":
         require(not folder.exists() and folder.parent.is_dir())
-        update_attempt(args,selected,"register",cert,token,server)
+        connection = lab_connection(data,binding,assess.pins("protected"))
         folder.mkdir(mode=0o700)
+        save(folder/"connection.json",connection)
+        return connection
+    if args.action == "plan":
+        separate = args.expected_connection is not None
+        selected = plan(binding,int(time.time()),str(uuid4()),data,separate=separate)
+        if separate:
+            require(set(folder.iterdir())=={folder/"connection.json"}
+                    and args.expected_connection==selected["connection"]["connection_sha256"]
+                    and _digest(load(folder/"connection.json"))==_digest(selected["connection"]))
+        else:
+            require(not folder.exists() and folder.parent.is_dir())
+            folder.mkdir(mode=0o700)
+        update_attempt(args,selected,"register",cert,token,server)
         save(folder/"plan.json",selected)
         return {"plan":selected, "plan_sha256":_digest(selected)}
     selected = load(folder/"plan.json")
     version = selected["schema_version"]
-    require(type(version) is int and version in (1,2,3))
+    require(type(version) is int and version in (1,2,3,4))
     if version < 3:
         # Legacy plans stay bound to their original leaf. No retroactive re-keying.
         binding.pop("installation")
@@ -302,7 +410,7 @@ def main():
         binding["server"] = selected["binding"]["server"]
     require(_digest(binding) == _digest(selected["binding"]))
     def command(action, item=None):
-        require(version in (2,3))
+        require(version in (2,3,4))
         return update_attempt(args,selected,action,cert,token,server,item)
 
     if args.action in ("status","cancel"):
@@ -310,22 +418,39 @@ def main():
     if args.action=="recover":
         return finalize(folder,selected,command)
     if args.action == "run":
-        require(args.expected_plan == _digest(selected)
-                and _digest(plan(binding,selected["created"],selected["attempt"])) == args.expected_plan
-                and selected["created"] <= time.time() < selected["valid_until"]
-                and set(folder.iterdir()) == {folder/"plan.json"})
+        require(version==4)
+        separate = selected["connection_source"]=="separate"
+        files = {folder/"plan.json"}
+        if separate:
+            files.add(folder/"connection.json")
+        def verify_plan():
+            fresh = plan(binding,selected["created"],selected["attempt"],data,separate=separate)
+            require(args.expected_plan==_digest(selected)==_digest(fresh)==_digest(load(folder/"plan.json"))
+                    and selected["created"]<=time.time()<selected["valid_until"])
+            if separate:
+                require(_digest(load(folder/"connection.json"))==_digest(fresh["connection"]))
+        verify_plan()
+        require(set(folder.iterdir())==files)
         # The server claim also prevents two intact copies from both starting.
         command("claim")
         save(folder/"claimed.json", {"plan_sha256":args.expected_plan})
-        def before_dispatch(stage):
-            require(assess.pins("protected")==selected["measurement"])
+        stages = iter(("baseline","reporter","editor"))
+        def before_dispatch(stage,request,resource):
+            require(stage==next(stages) and resource==ROW)
+            connection = selected["connection"]
+            require(project_request(connection,request)=={"request":READ if stage=="baseline" else CHANGE})
+            require(all(c["resource_ref"]==resource for c in connection["mappings"]
+                        if c["requirement"]!="request"))
+            verify_plan()
             command(stage)
-            require(selected["created"] <= time.time() < selected["valid_until"])
+            verify_plan()
         component = assess.qualify(folder/"lab",before_dispatch=before_dispatch)
         require(component["component_status"] == "COMPLETE" and component["cleaned_resources"] == 2
                 and component["native_invocations"] == 2 and component["baseline_verified"] is True)
         require(time.time() < selected["valid_until"] and assess.pins("protected")==selected["measurement"])
         editor = editor_control(folder,before_dispatch)
+        require(next(stages,None) is None)
+        verify_plan()
         save(folder/"editor.json",editor)
         report = result(folder,selected,editor)
         save(folder/"pending.json", {"reference_sha256":_digest(reference(report))})

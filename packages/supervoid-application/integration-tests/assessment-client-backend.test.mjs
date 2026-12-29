@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {createPortalClient,PortalError,matchesLocalReport} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
+import {createPortalClient,PortalError,matchesLocalReport,reviewCommands} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
 
 const fixture=JSON.parse(readFileSync(process.env.SUPERVOID_ASSESSMENT_FIXTURE,'utf8'))
 assert.equal(fixture.fixture_only,true)
@@ -96,4 +96,26 @@ test('browser file matching checks exact bytes, rejects changed and oversized fi
   assert.equal(await matchesLocalReport(new Blob(['{} ']),digest),false)
   assert.equal(await matchesLocalReport(new Blob(),digest),false)
   assert.equal(await matchesLocalReport({size:65537,arrayBuffer(){throw Error('unexpected read')}},digest),false)
+})
+
+test('review commands bind a reviewed draft without interpolating names or issuing authority',()=>{
+  const guide=(draft=record,card=fixture.objective)=>reviewCommands(record.project_id,draft,card)
+  const commands=guide({...record,name:"unsafe-shell-text"})
+  assert.ok(Object.isFrozen(commands))
+  for(const [step,value] of Object.entries(commands)){
+    assert.doesNotMatch(value,/unsafe-shell-text|--token/)
+    if(step==="show"){assert.doesNotMatch(value,/--portal/);continue}
+    assert.ok(value.includes("--project-id "+record.project_id+" --assessment-id "+record.assessment_id))
+    assert.equal(value.includes("--confirm-synthetic-lab"),step==="run")
+  }
+  assert.match(commands.save,/--mapping-review "choices.json" --save-connection "connection.json"$/)
+  assert.match(commands.check,/--check-connection "connection.json"$/)
+  assert.match(commands.plan,/--expected-connection CONNECTION_SHA256$/)
+  assert.match(commands.run,/--expected-plan PLAN_SHA256 --confirm-synthetic-lab$/)
+  for(const change of [{execution_authorized:true},{state:"closed"},{objective_revision:"v2"},
+      {project_id:record.assessment_id},{assessment_id:record.project_id}])
+    assert.equal(guide({...record,...change}),null)
+  for(const change of [{source_digest:"0".repeat(64)},{property:"availability"},{execution_authorized:true}])
+    assert.equal(guide(record,{...fixture.objective,...change}),null)
+  assert.throws(()=>guide({...record,assessment_id:record.assessment_id+" &"}),PortalError)
 })

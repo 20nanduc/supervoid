@@ -1,6 +1,6 @@
 # Application graph binding: development candidate
 
-## Live preflight in dev15
+## Live preflight in dev16
 
 Start with the [named review walkthrough](../../docs/I01.md). The installed CLI retrieves
 the exact named draft and reviewed objective over authenticated local TLS. Optional
@@ -8,6 +8,38 @@ the exact named draft and reviewed objective over authenticated local TLS. Optio
 observation. Use `--mapping-review` for scoped selections from declared candidates.
 Every input remains subject to revalidation. The CLI keeps execution disabled and
 never promotes a name match or developer selection to verified evidence.
+
+### Connect a named draft to a local input contract
+
+Use the installed dev16 command from the selected draft. Replace the capitalized
+placeholders with values from your trusted local session and synthetic application.
+Use a private working folder. Each file must be a regular file of 1 to 65,536 bytes.
+
+```text
+supervoid-preflight --portal-port PORT --portal-cert "CERT" --project-id PROJECT --assessment-id ASSESSMENT --application-id APP_ID --manifest "application.json" --connect --environment isolated --configuration-file "settings.json" --python-source "workflow.py"
+```
+
+Choose the actual environment label. It does not prove isolation. Use only non-secret
+configuration. Measurements cover the two supplied files, excluding transitive imports,
+service state and credentials. Supply a Python source file for syntax-only discovery.
+If multiple surfaces match, select one with --python-kind callable or typed-state
+and --python-symbol NAME. For a JSON contract, replace --python-source and related
+flags with --workflow-file FILE --input-schema FILE. A nested required string field
+can be projected to a request object. Extra required values, array paths, ambiguous
+matches and conflicting resource or role declarations prevent a clean proposal.
+
+After inspecting the output, rerun the full command with each suffix in order.
+
+1. `--propose-review "choices.json"` creates a proposal when there are no gaps.
+2. `--mapping-review "choices.json" --save-connection "connection.json"` records your
+   selections after you check them. Only exact declared candidates are accepted.
+3. `--mapping-review "choices.json" --check-connection "connection.json"` compares
+   the saved receipt with the current authenticated preview and local measurements.
+
+Use new files for new decisions. Optional passive baseline and context inputs must
+be repeated unchanged through review. A consistent selection provides no authorization
+or verified capability. The separate fixed lab uses a built-in profile and the same
+resolver. It cannot consume arbitrary application receipts or invoke the supplied code.
 
 ## Declaration preflight development candidate
 
@@ -151,7 +183,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev15-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev16-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```

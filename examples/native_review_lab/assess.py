@@ -96,7 +96,7 @@ class Lab:
         if self.before_dispatch is not None:
             stage = "baseline" if e.phase==ExecutionPhase.BASELINE else "reporter"
             require(data==(READ if stage=="baseline" else CHANGE),"unexpected lab operation")
-            self.before_dispatch(stage)
+            self.before_dispatch(stage,data,self.plan.row)
             control.check()
         self.dispatched[e.execution_id]=data
         proc=subprocess.run([sys.executable,"-I","-B",str(ROOT/"worker.py"),str(db),data,

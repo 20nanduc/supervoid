@@ -318,7 +318,27 @@ def main(argv=None):
     parser.add_argument("--baseline", help="Metadata from an independently authorized native run")
     parser.add_argument("--baseline-context", help="Expected run, execution, environment and fingerprints")
     parser.add_argument("--mapping-review", help="Selections from an exact preflight snapshot, without dispatch")
+    parser.add_argument("--connect",action="store_true",help="Measure local inputs and resolve a scoped connection")
+    parser.add_argument("--environment",help="Explicit application environment label")
+    parser.add_argument("--configuration-file",help="Non-secret configuration bytes to fingerprint locally")
+    parser.add_argument("--workflow-file",help="Workflow bytes for a JSON input schema. Python mode uses --python-source")
+    artifact = parser.add_mutually_exclusive_group()
+    artifact.add_argument("--propose-review",help="Write unique, unverified choices to a new local file")
+    artifact.add_argument("--save-connection",help="Save a complete reviewed connection in a new local file")
+    artifact.add_argument("--check-connection",help="Recompute and compare an existing local connection")
     args = parser.parse_args(argv)
+    if args.connect:
+        if (args.portal_port is None or not args.environment or not args.configuration_file or
+                not ((args.workflow_file and args.input_schema and args.python_source is None) or
+                     (args.python_source and args.workflow_file is None and args.input_schema is None))):
+            parser.error("--connect requires live scope, environment, configuration and one workflow input")
+        if args.propose_review is not None and args.mapping_review is not None:
+            parser.error("review a proposal separately")
+        if (args.save_connection is not None or args.check_connection is not None) and not args.mapping_review:
+            parser.error("reviewed connections require --mapping-review")
+    elif any(v is not None for v in (args.environment,args.configuration_file,args.workflow_file,
+                                      args.propose_review,args.save_connection,args.check_connection)):
+        parser.error("connection options require --connect")
     if (args.baseline is None) != (args.baseline_context is None):
         parser.error("--baseline requires --baseline-context")
     if args.portal_port is None and (args.baseline is not None or args.mapping_review is not None):
@@ -331,22 +351,39 @@ def main(argv=None):
     if not args.assessment_record and (args.objective is not None or args.objective_digest is not None):
         parser.error("--objective and --objective-digest require --assessment-record")
     try:
-        manifest = read_manifest(_read_bounded(args.manifest))
+        read = _read_bounded
+        measurements = None
+        if args.connect:
+            from .connection import measure, read_local, require_reviewed, review_template, save_new
+            read = read_local
+        manifest = read_manifest(read(args.manifest))
         options = dict(expected_application=args.application_id, expected_project=args.project_id,
                        expected_assessment=args.assessment_id, expected_snapshot=args.expected_snapshot,
-                       input_schema=_read_bounded(args.input_schema) if args.input_schema else None,
-                       input_rules=_read_bounded(args.input_rules) if args.input_rules else None,
-                       python_source=_read_bounded(args.python_source) if args.python_source else None,
+                       input_schema=read(args.input_schema) if args.input_schema else None,
+                       input_rules=read(args.input_rules) if args.input_rules else None,
+                       python_source=read(args.python_source) if args.python_source else None,
                        python_symbol=args.python_symbol, python_kind=args.python_kind or
                        ("discover" if args.python_source and args.python_symbol is None else None))
         if args.portal_port is not None:
-            from .portal_preflight import live_preview
+            from .portal_preflight import live_preview, _digest
+            if args.connect:
+                workflow = read(args.workflow_file) if args.workflow_file else options["python_source"]
+                measurements = measure(workflow,read(args.configuration_file),args.environment)
             result = live_preview(manifest, port=args.portal_port, certificate=_read_bounded(args.portal_cert),
                                   token_stdin=args.token_stdin,
-                                  baseline=_read_bounded(args.baseline) if args.baseline is not None else None,
-                                  baseline_context=_read_bounded(args.baseline_context) if args.baseline_context is not None else None,
-                                  mapping_review=_read_bounded(args.mapping_review) if args.mapping_review is not None else None,
-                                  **options)
+                                  baseline=read(args.baseline) if args.baseline is not None else None,
+                                  baseline_context=read(args.baseline_context) if args.baseline_context is not None else None,
+                                  mapping_review=read(args.mapping_review) if args.mapping_review is not None else None,
+                                  measurements=measurements,**options)
+            if args.propose_review is not None:
+                save_new(args.propose_review,review_template(result["connection"]))
+            if args.save_connection is not None:
+                save_new(args.save_connection,require_reviewed(result["connection"]))
+            if args.check_connection is not None:
+                current = require_reviewed(result["connection"])
+                if _digest(current)!=_digest(_json_document(read(args.check_connection))):
+                    raise ValueError("local connection changed")
+                result["connection_check"]="matches-current-preflight"
         elif args.assessment_record:
             result = preview_assessment_objective(_json_document(_read_bounded(args.assessment_record)),
                 _json_document(_read_bounded(args.objective)), manifest,
