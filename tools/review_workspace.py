@@ -1,4 +1,4 @@
-"""Run a disposable development portal over loopback for synthetic I01 checks only."""
+"""Local single-developer portal for synthetic I01 checks only."""
 import argparse
 from contextlib import contextmanager, ExitStack
 from datetime import datetime, timedelta, timezone
@@ -19,7 +19,8 @@ import uvicorn
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/"supervoid-backend/src"),str(ROOT/"supervoid-backend/tests"),
-                str(ROOT/"supervoid-platform")]
+                str(ROOT/"supervoid-platform"),str(ROOT/"tools")]
+import review_store
 from asset_loader import load_assets
 from catalog_manifest import load_runtime_catalog
 from container_app import Gate
@@ -35,8 +36,9 @@ from supervoid_engine_backend.portal_api import build_portal_app
 from supervoid_engine_backend.projects import HumanPrincipal, Projects
 from supervoid_engine_backend.reports import Reports
 
-def temporary_certificate(folder):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+def temporary_certificate(folder, key=None):
+    if key is None:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "synthetic-loopback")])
     leaf = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
@@ -46,18 +48,18 @@ def temporary_certificate(folder):
             .sign(key, hashes.SHA256()))
     cert, secret = folder/"portal.pem", folder/"temporary-key.pem"
     cert.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
-    secret.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+    review_store._create(secret,key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                          serialization.NoEncryption()))
     return cert, secret
 
 
 class SyntheticIdentity:
-    """One ephemeral principal. No external default identity, keys or permissions."""
-    def __init__(self):
+    """One synthetic principal with a fresh issuer key on every start."""
+    def __init__(self, actor=None):
         self.key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
         self.kid = str(uuid4())
         self.subject = str(uuid4())
-        self.actor = Binding(HumanPrincipal(str(uuid4()),str(uuid4())),"developer")
+        self.actor = Binding(actor or HumanPrincipal(str(uuid4()),str(uuid4())),"developer")
         public = self.key.public_key().public_bytes(serialization.Encoding.PEM,
                                                    serialization.PublicFormat.SubjectPublicKeyInfo)
         self.access = HumanAccess(policy_for({"kid":self.kid,"public_key":public.decode("ascii")}),self)
@@ -73,21 +75,28 @@ class SyntheticIdentity:
 
 
 @contextmanager
-def serve(assets):
+def serve(assets, *, workspace=None):
     with TemporaryDirectory(prefix="supervoid-development-") as tmp, ExitStack() as stack:
         folder = Path(tmp)
-        projects = FixtureProjects(folder/"disposable.sqlite",create=True)
-        reports = FixtureReports(projects,create=True)
-        drafts = FixtureAssessments(projects)
-        drafts.install_fixture_schema()
-        with projects.connection() as db:
-            db.execute("INSERT INTO fixture_objective VALUES ('AE-OBJ-001','v1',1)")
-        identity = SyntheticIdentity()
+        transport = None
+        if workspace is None:
+            projects = FixtureProjects(folder/"disposable.sqlite",create=True)
+            reports = FixtureReports(projects,create=True)
+            drafts = FixtureAssessments(projects)
+            drafts.install_fixture_schema()
+            with projects.connection() as db:
+                db.execute("INSERT INTO fixture_objective VALUES ('AE-OBJ-001','v1',1)")
+            identity = SyntheticIdentity()
+        else:
+            projects,organization,user,transport = stack.enter_context(review_store.open_store(workspace))
+            reports = FixtureReports(projects)
+            drafts = FixtureAssessments(projects)
+            identity = SyntheticIdentity(HumanPrincipal(organization,user))
         catalog = load_runtime_catalog(ROOT/"supervoid-platform/objective_catalog.json",ROOT/"release/wheelhouse")
         api = build_portal_app(human=identity.access,projects=Projects(projects),reports=Reports(reports),
             portal=Portal(FixturePortal(projects)),objective_preview=catalog,assessment_service=Assessments(drafts),
             assessment_browser_transport=True,review_drafts=True)
-        cert, key = temporary_certificate(folder)
+        cert, key = temporary_certificate(folder,transport)
         ports = []
         for tls in (False,True):
             sock = stack.enter_context(socket.socket())
@@ -117,13 +126,35 @@ def serve(assets):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("--confirm-disposable",required=True,action="store_true")
-    parser.parse_args()
-    if not (sys.flags.isolated and sys.dont_write_bytecode and sys.stdin.isatty() and sys.stdout.isatty()):
-        sys.exit("Use -I -B in a private interactive terminal. Redirection is disabled.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--confirm-disposable",action="store_true")
+    mode.add_argument("--init",type=Path,help="Create a new, private synthetic workspace and start")
+    mode.add_argument("--resume",type=Path,help="Start an existing synthetic workspace")
+    mode.add_argument("--backup",type=Path,help="Snapshot a stopped workspace without its key")
+    mode.add_argument("--restore",type=Path,help="Restore a snapshot under a new installation identity")
+    parser.add_argument("--destination",type=Path)
+    args = parser.parse_args()
+    if not (sys.flags.isolated and sys.dont_write_bytecode):
+        sys.exit("Use -I -B with this development command.")
+    if bool(args.backup or args.restore) != bool(args.destination):
+        parser.error("--destination is required only for backup and restore")
+    if args.backup:
+        review_store.backup(args.backup,args.destination)
+        print("Snapshot complete. Keep the private database and its checksum together.")
+        return
+    if args.restore:
+        review_store.initialize(args.destination,snapshot=args.restore)
+        print("Restored history with a new identity. Prior plans and outboxes cannot be transferred.")
+        return
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit("Use a private interactive terminal. Redirection is disabled.")
     assets,_ = load_assets(ROOT/"supervoid-frontend/dist")
-    with serve(assets) as (browser,port,cert,identity):
-        print("Disposable synthetic portal. Closing this session removes the portal database and certificate.")
+    workspace = review_store.initialize(args.init) if args.init else args.resume
+    with serve(assets,workspace=workspace) as (browser,port,cert,identity):
+        if workspace is None:
+            print("Disposable synthetic portal. Closing this session removes the portal database and certificate.")
+        else:
+            print("Private synthetic workspace. History persists. Use fresh credentials and the current certificate.")
         print(f"Browser http://127.0.0.1:{browser}/")
         print(f'CLI --portal-port {port} --portal-cert "{cert}"')
         while True:
@@ -139,3 +170,5 @@ if __name__=="__main__":
         main()
     except (EOFError,KeyboardInterrupt):
         sys.exit("Development portal stopped.")
+    except Exception:
+        sys.exit("Portal operation refused. Check dependencies, build, private path, lock and integrity. Preserve existing data.")

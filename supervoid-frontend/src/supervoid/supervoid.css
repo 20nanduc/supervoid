@@ -219,3 +219,16 @@ body { margin: 0; min-width: 320px; }
 .report-digest { overflow-wrap:anywhere; word-break:break-word; }
 
 .verified-report-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: .9rem; line-height: 1.65; padding: 1rem; border: 1px solid var(--border); border-radius: .5rem; }
+
+.lab-result { border-top: 1px solid var(--border); padding-block: 1rem; overflow-wrap: anywhere; min-width: 0; }
+.lab-result summary { cursor: pointer; padding-block: .6rem; font-weight: 600; }
+.lab-result summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.lab-result dl { display: grid; grid-template-columns: minmax(8rem, 30%) minmax(0, 1fr); gap: .5rem 1rem; }
+.lab-result dt { font-weight: 600; }
+.lab-result dd { margin: 0; }
+.lab-result input { display: block; margin-block: .75rem; max-width: 100%; }
+.lab-result code { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 580px) {
+  .lab-result dl { grid-template-columns: 1fr; gap: .15rem; }
+  .lab-result dd { margin-bottom: .6rem; }
+}

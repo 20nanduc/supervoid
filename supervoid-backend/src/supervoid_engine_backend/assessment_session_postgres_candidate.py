@@ -10,6 +10,7 @@ import json
 from contextlib import closing
 from datetime import datetime, timezone
 from enum import IntEnum
+from hashlib import sha256
 from uuid import UUID
 
 from .assessment_postgres_candidate import ObjectiveUnavailable
@@ -246,15 +247,31 @@ class SessionBoundAssessmentCandidate:
             raise Invalid("invalid assessment history")
         def decode(cur):
             rows = cur.fetchall()
-            if rows == [(None,None,None,None,None)]:
+            if rows in ([(None,)*5],[(None,)*7]):
                 raise Missing("assessment unavailable")
             if type(rows) is not list or len(rows)>limit:
                 raise Invalid("invalid database page")
-            return [dict(schema_version=1,mode="synthetic-review-reference",project_id=draft.project_id,
-                assessment_id=draft.assessment_id,run_id=uuid4_text(str(run)),objective_id=draft.objective_id,
-                revision=draft.objective_revision,draft_sha256=source,plan_sha256=plan,report_sha256=report,
-                reported_control=control,provenance="owner-submitted-unverified-reference",
-                execution_authorized=False,security_verdict=None) for run,source,plan,report,control in rows]
+            items = []
+            for row in rows:
+                if type(row) is not tuple or len(row) not in (5,7):
+                    raise Invalid("invalid reference row")
+                run,source,plan,report,control = row[:5]
+                item = dict(schema_version=1,mode="synthetic-review-reference",project_id=draft.project_id,
+                    assessment_id=draft.assessment_id,run_id=uuid4_text(str(run)),objective_id=draft.objective_id,
+                    revision=draft.objective_revision,draft_sha256=source,plan_sha256=plan,report_sha256=report,
+                    reported_control=control,provenance="owner-submitted-unverified-reference",
+                    execution_authorized=False,security_verdict=None)
+                if len(row)==7:
+                    summary,receipt = row[5:]
+                    if summary is not None:
+                        if type(summary) is not dict:
+                            raise Invalid("invalid summary")
+                        item.update(schema_version=2,summary=summary)
+                    raw = json.dumps(item,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+                    if (summary is not None or receipt is not None) and sha256(raw).hexdigest()!=receipt:
+                        raise Invalid("unbound reference")
+                items.append(item)
+            return items
         return self._review_query(principal, "SELECT * FROM public.sv_candidate_lab_history(%s,%s,%s,%s)",
             (UUID(draft.project_id),UUID(draft.assessment_id),UUID(uuid4_text(after)) if after is not None else None,
              limit),decode)

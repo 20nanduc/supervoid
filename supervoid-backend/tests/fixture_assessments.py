@@ -185,6 +185,18 @@ class FixtureAssessments:
         with self.projects.connection() as db:
             db.execute("BEGIN")
             self._scope(db,principal,draft)
-            return [json.loads(row[0]) for row in db.execute("""SELECT payload FROM fixture_lab_reference
+            items = []
+            for run, owner, raw in db.execute("""SELECT run_id,owner,payload FROM fixture_lab_reference
                     WHERE assessment_id=? AND (? IS NULL OR run_id>?) ORDER BY run_id LIMIT ?""",
-                    (draft.assessment_id,after,after,limit))]
+                    (draft.assessment_id,after,after,limit)):
+                item = json.loads(raw)
+                if item.get("run_id")!=run:
+                    raise Conflict()
+                bound = db.execute("""SELECT reference FROM fixture_lab_attempt WHERE assessment=? AND owner=?
+                    AND plan=? AND draft_hash=? AND state='complete'""",
+                    (draft.assessment_id,owner,item["plan_sha256"],item["draft_sha256"])).fetchone()
+                if ((bound is not None or item.get("schema_version")==2)
+                        and bound!=(sha256(raw.encode()).hexdigest(),)):
+                    raise Conflict()
+                items.append(item)
+            return items

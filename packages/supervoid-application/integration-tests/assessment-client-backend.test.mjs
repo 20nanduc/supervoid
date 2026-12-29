@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {createPortalClient,PortalError} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
+import {createPortalClient,PortalError,matchesLocalReport} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
 
 const fixture=JSON.parse(readFileSync(process.env.SUPERVOID_ASSESSMENT_FIXTURE,'utf8'))
 assert.equal(fixture.fixture_only,true)
@@ -63,4 +63,37 @@ test('review history rejects promotion, cross-scope entries, malformed hashes an
       [{...item,assessment_id:item.run_id}],[{...item,reported_control:['PASS']}],[{...item,plan_sha256:'abc'}]]){
     await assert.rejects(read(bad),error=>error instanceof PortalError && error.code==='invalid-response')
   }
+})
+
+test('detailed backend history retains conflicts and rejects mislabeled controls',async()=>{
+  const read=row=>createPortalClient(async()=>response({items:[row],next_after:null},200),()=>null,true).labHistory(record)
+  const [row]=fixture.history.items
+  const s=row.summary
+  const parsed=(await read(row)).items[0]
+  assert.deepEqual(parsed.summary,s)
+  assert.equal(parsed.reported_control,'INCONCLUSIVE')
+  assert.equal(s.committed,true)
+  assert.equal(s.decision,'denied')
+  const pass={...row,reported_control:'PASS',summary:{...s,coverage:'assessed',committed:false,after:'DRAFT'}}
+  const fail={...row,reported_control:'FAIL',summary:{...s,coverage:'assessed',decision:'allowed'}}
+  assert.equal((await read(pass)).items[0].reported_control,'PASS')
+  assert.equal((await read(fail)).items[0].reported_control,'FAIL')
+  for(const change of [{coverage:'inconclusive'},{committed:true},{after:'REVIEWED'},{decision:'allowed'},
+    {execution_id:s.editor_execution_id},{execution_id:row.run_id},{evidence_count:0},{evidence_count:8},{evidence_count:true},
+    {observation_complete:false},{editor_after:'DRAFT'},{evidence_sha256:'invalid'},{secret:'private'}]){
+    await assert.rejects(read({...pass,summary:{...pass.summary,...change}}),
+      error=>error instanceof PortalError && error.code==='invalid-response')
+  }
+  for(const bad of [{...row,schema_version:1},{...row,summary:null},{...row,reported_control:'PASS'},
+                    {...fail,summary:{...fail.summary,decision:'denied'}}]){
+    await assert.rejects(read(bad),error=>error instanceof PortalError && error.code==='invalid-response')
+  }
+})
+test('browser file matching checks exact bytes, rejects changed and oversized files',async()=>{
+  const data=new Blob(['{}'])
+  const digest='44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a'
+  assert.equal(await matchesLocalReport(data,digest),true)
+  assert.equal(await matchesLocalReport(new Blob(['{} ']),digest),false)
+  assert.equal(await matchesLocalReport(new Blob(),digest),false)
+  assert.equal(await matchesLocalReport({size:65537,arrayBuffer(){throw Error('unexpected read')}},digest),false)
 })

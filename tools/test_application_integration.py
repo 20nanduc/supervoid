@@ -43,12 +43,14 @@ def main():
     from test_live_preflight import LivePreflightTests
     suite = unittest.TestSuite()
     expected = ((LivePreflightTests, {
+        "test_restart_reauthenticates_without_losing_named_outbox_or_history",
         "test_draft_retries_restart_and_current_eligibility",
         "test_attempt_owner_access_revocation_and_order",
         "test_copied_plan_has_only_one_consumption_and_recover_never_dispatches",
         "test_cancel_before_run_and_unregistered_attempt",
         "test_metadata_scope_and_reviewed_choices_through_installed_cli",
         "test_named_reference_roundtrip_and_history",
+        "test_report_replay_rejects_missing_or_misbound_evidence_and_preserves_v1",
         "test_session_reference_adapter_binds_before_every_query",
         "test_wrong_tls_peer_expiration_and_interrupted_claim",
         "test_workspace_from_login_through_report_and_logout",

@@ -237,6 +237,16 @@ class LivePreflightTests(AssessmentApiTests):
         self.assertIsNone(report["security_verdict"])
         self.assertEqual(report["editor"]["after"],"REVIEWED")
         self.assertEqual(report["evidence"]["history"]["updates"],[])
+        self.assertEqual((item["schema_version"],report["schema_version"]),(2,2))
+        summary = item["summary"]
+        self.assertEqual(summary["execution_id"],report["execution_id"])
+        self.assertEqual(summary["editor_execution_id"],report["editor"]["execution"])
+        self.assertEqual(summary["evidence_sha256"],portal_preflight._digest(report["evidence"]))
+        self.assertEqual(summary["evidence_count"],len(report["evidence_ids"]))
+        self.assertEqual(item["report_sha256"],portal_preflight._digest(report))
+        self.assertFalse(set(item) & {"evidence","plan","binding","facts","credentials"})
+        self.assertEqual((summary["decision"],summary["committed"],summary["coverage"]),
+                         ("denied",False,"assessed"))
         self.named("sync",work,other,ok=False)
         self.assertEqual(self.browser.get(url).json()["items"],[])
         self.assertEqual(self.named("sync",work,aid)["reference"],item)
@@ -249,6 +259,13 @@ class LivePreflightTests(AssessmentApiTests):
             for change,status in (({"report_sha256":"0"*64},409),({"assessment_id":other},400),
                                   ({"security_verdict":"PASS"},400),({"execution_authorized":True},400)):
                 self.assertEqual(client.post(url,json=item|change,headers=headers).status_code,status)
+            for change in ({"decision":"allowed"},{"committed":True},{"evidence_count":8},
+                           {"observation_complete":False},{"editor_execution_id":summary["execution_id"]},
+                           {"coverage":"inconclusive"},{"editor_after":"DRAFT"},{"before":None},
+                           {"evidence_sha256":"INVALID"},{"untrusted_text":"must not store"}):
+                self.assertEqual(client.post(url,json=item|{"summary":summary|change},headers=headers).status_code,400)
+            changed = item|{"summary":summary|{"evidence_sha256":"e"*64}}
+            self.assertEqual(client.post(url,json=changed,headers=headers).status_code,409)
             self.assertEqual(client.get(url,headers=self.headers("other")).status_code,404)
         retest = self.folder/"retest"
         second = self.named("plan",retest,aid)
@@ -263,6 +280,55 @@ class LivePreflightTests(AssessmentApiTests):
         self.assertEqual(self.named("show",work,aid),report)
         (work/"report.json").write_text("{}",encoding="utf-8")
         self.named("show",work,aid,ok=False)
+
+    def test_report_replay_rejects_missing_or_misbound_evidence_and_preserves_v1(self):
+        from copy import deepcopy
+        import named_review
+        aid = self.create_draft()["assessment_id"]
+        self.listen()
+        work = self.folder/"replay"
+        planned = self.named("plan",work,aid)
+        self.named("run",work,aid,"--expected-plan",planned["plan_sha256"],"--confirm-synthetic-lab")
+        report = self.named("show",work,aid)
+        path = work/"lab/component-report.json"
+        component = json.loads(path.read_bytes())
+        item = component["component_results"][0]
+        events = named_review.Journal(work/"lab/journal.sqlite").events(report["run_id"])
+        def matches(candidate):
+            return named_review.matches_journal(candidate,report["plan"],report["run_id"],item,report["evidence"])
+        self.assertTrue(matches(events))
+        for key,value in (("origin","unverified"),("resource_id","other"),("evidence_id","wrong"),
+                          ("sequence",False),("execution",{}),("producer_id","other")):
+            changed = deepcopy(events)
+            admission, = [e["data"] for e in changed if e["kind"]=="execution.evidence" and e["data"]["records"]]
+            admission["records"][0][key]=value
+            self.assertFalse(matches(changed))
+        self.assertFalse(matches([e for e in events if e["kind"]!="state.receipt"]))
+        self.assertFalse(matches([e for e in events if e["kind"]!="execution.evidence"]))
+        execution = report["execution_id"]
+        for change in ({"body_digest":"a"*64},{"history":{}},{"facts":{}},
+                       {"states":{"before_status":"DRAFT","after_status":"REVIEWED"}}):
+            bad = deepcopy(component)
+            bad["independent_readback"][execution].update(change)
+            path.write_text(json.dumps(bad))
+            rebuilt = named_review.result(work,report["plan"],report["editor"])
+            self.assertEqual((rebuilt["synthetic_control"],rebuilt["coverage"]),("INCONCLUSIVE","inconclusive"))
+            self.assertIsNone(rebuilt["security_verdict"])
+            self.named("show",work,aid,ok=False)
+        # Check the legacy read format without creating a new submission.
+        path.write_text(json.dumps(component))
+        old = deepcopy(report["plan"])
+        old["schema_version"]=2
+        old["binding"].pop("installation")
+        previous = named_review.result(work,old,report["editor"])
+        self.assertEqual(previous["schema_version"],1)
+        receipt = named_review.reference(previous)
+        self.assertNotIn("summary",receipt)
+        self.assertEqual(receipt["schema_version"],1)
+        for name,value in (("plan",old),("report",previous),("outbox",receipt)):
+            (work/(name+".json")).write_text(json.dumps(value,sort_keys=True,separators=(",",":")))
+        self.assertEqual(self.named("show",work,aid),previous)
+        self.named("sync",work,aid,ok=False)
 
     def test_session_reference_adapter_binds_before_every_query(self):
         from uuid import UUID
@@ -282,6 +348,7 @@ class LivePreflightTests(AssessmentApiTests):
         draft = Assessment(**{k:v for k,v in record.items() if k not in ("state","execution_authorized")})
         identity = (UUID(self.owner.organization_id),UUID(self.owner.user_id))
         run = uuid4()
+        summary = dict(case_id="AE-CASE-001",coverage="inconclusive")
         item = dict(schema_version=1,mode="synthetic-review-reference",project_id=draft.project_id,
             assessment_id=draft.assessment_id,run_id=str(run),objective_id="AE-OBJ-001",revision="v1",
             draft_sha256="d"*64,plan_sha256="1"*64,report_sha256="2"*64,reported_control="INCONCLUSIVE",
@@ -292,7 +359,11 @@ class LivePreflightTests(AssessmentApiTests):
                 ("claim",("not_found",),Missing), ("claim",("unknown",),Invalid),
                 ("submit",("accepted",),item), ("submit",("conflict",),Conflict),
                 ("history",[(run,"d"*64,"1"*64,"2"*64,"INCONCLUSIVE")],[item]),
-                ("history",[(None,)*5],Missing)):
+                ("history",[(None,)*5],Missing), ("history",[(None,)*7],Missing),
+                ("history",[(run,"d"*64,"1"*64,"2"*64,"INCONCLUSIVE",summary,"0"*64)],Invalid),
+                ("history",[(run,"d"*64,"1"*64,"2"*64,"INCONCLUSIVE",summary,
+                    portal_preflight._digest(item|{"schema_version":2,"summary":summary}))],
+                    [item|{"schema_version":2,"summary":summary}])):
             db = DB([identity,response])
             repo = SessionBoundAssessmentCandidate(lambda _:db,acknowledge_disposable_identity_risk=True)
             operation = {"eligible":lambda:repo.eligible(self.owner,draft.project_id,"AE-OBJ-001","v1"),
@@ -378,6 +449,95 @@ class LivePreflightTests(AssessmentApiTests):
                     self.assertEqual(client.get(path).status_code,401)
         self.assertFalse(self.cert.exists())
         self.assertEqual(self.named("show",work,aid)["run_id"],item["run_id"])
+
+    def test_restart_reauthenticates_without_losing_named_outbox_or_history(self):
+        from types import SimpleNamespace
+        import httpx
+        from review_workspace import serve, review_store
+        home = review_store.initialize(self.folder/"private portal")
+        snapshot = self.folder/"snapshot"
+        restored = self.folder/"restored"
+        sent,pending,unused = (self.folder/name for name in ("sent","pending","unused"))
+        request = {"request_id":str(uuid4()),"name":"Same label"}
+        def login(browser,identity):
+            origin = f"http://127.0.0.1:{browser}"
+            client = httpx.Client(base_url=origin,trust_env=False,headers={"Origin":origin})
+            self.addCleanup(client.close)
+            self.assertEqual(client.post("/api/v1/session/login",
+                headers={"Authorization":"Bearer "+identity.issue()}).status_code,200)
+            return client
+        def auth(*args):
+            return {"Authorization":"Bearer "+identity.issue()}
+        def run(workspace):
+            plan = self.named("plan",workspace,aid)
+            return self.named("run",workspace,aid,"--expected-plan",plan["plan_sha256"],"--confirm-synthetic-lab")
+
+        with patch.object(self,"headers",side_effect=auth):
+            with serve({},workspace=home) as (browser,self.port,self.cert,identity):
+                old_token = identity.issue()
+                old_cert = self.cert.read_bytes()
+                client = login(browser,identity)
+                projects = "/api/v1/projects"
+                project = client.post(projects,json=request).json()["project_id"]
+                self.project = SimpleNamespace(project_id=project)
+                other = client.post(projects,json=request|{"request_id":str(uuid4())}).json()["project_id"]
+                self.assertNotEqual(project,other)
+                path = f"{projects}/{project}/assessments"
+                draft = client.post(path,json=self.body).json()
+                aid = draft["assessment_id"]
+                other_draft = client.post(path,json=self.body|{"request_id":str(uuid4())}).json()
+                history = f"{path}/{aid}/lab-references"
+                old_cookie = dict(client.cookies)
+                a = run(sent)
+                self.named("sync",sent,aid)
+                b = run(pending)
+                planned = self.named("plan",unused,aid)
+                self.assertEqual(client.get(history).json()["items"],[a])
+                with self.assertRaises(OSError):
+                    with review_store.open_store(home):
+                        self.fail("second writer admitted")
+                with self.assertRaises(OSError):
+                    review_store.backup(home,snapshot)
+            self.assertFalse(self.cert.exists())
+            self.named("sync",pending,aid,ok=False)
+            self.assertEqual(self.named("show",pending,aid)["run_id"],b["run_id"])
+            original = (pending/"report.json").read_bytes()
+            with serve({},workspace=home) as (browser,self.port,self.cert,identity):
+                self.assertNotEqual(self.cert.read_bytes(),old_cert)
+                origin = f"http://127.0.0.1:{browser}"
+                with httpx.Client(base_url=origin,trust_env=False,headers={"Origin":origin},
+                                  cookies={f"atlas_local_session_{browser}":next(iter(old_cookie.values()))}) as stale:
+                    self.assertEqual(stale.get(path).status_code,401)
+                    self.assertEqual(stale.post("/api/v1/session/login",
+                        headers={"Authorization":"Bearer "+old_token}).status_code,401)
+                client = login(browser,identity)
+                self.assertEqual(client.post(projects,json=request).json()["project_id"],project)
+                self.assertEqual(client.post(path,json=self.body).json(),draft)
+                self.assertCountEqual(client.get(path).json()["items"],[draft,other_draft])
+                self.assertEqual(client.get(path.replace(project,other)).json()["items"],[])
+                self.assertEqual(client.get(history).json()["items"],[a])
+                self.assertEqual(self.named("status",unused,aid)["state"],"cancelled")
+                self.named("run",unused,aid,"--expected-plan",planned["plan_sha256"],
+                           "--confirm-synthetic-lab",ok=False)
+                self.assertFalse((unused/"lab").exists())
+                self.assertEqual(self.named("sync",pending,aid)["reference"],b)
+                (pending/"acknowledged.json").unlink()
+                self.assertEqual(self.named("sync",pending,aid)["reference"],b)
+                self.assertEqual((pending/"report.json").read_bytes(),original)
+                self.assertCountEqual(client.get(history).json()["items"],[a,b])
+                self.assertEqual(client.get(history.replace(aid,other_draft["assessment_id"])).json()["items"],[])
+            for command,source,target in (("--backup",home,snapshot),("--restore",snapshot,restored)):
+                proc = subprocess.run([sys.executable,"-I","-B",str(ROOT/"tools/review_workspace.py"),
+                    command,str(source),"--destination",str(target)],capture_output=True,timeout=20)
+                self.assertEqual(proc.returncode,0,proc.stderr)
+            self.assertEqual({p.name for p in snapshot.iterdir()},{"review.sqlite","snapshot.sha256"})
+            with serve({},workspace=restored) as (browser,self.port,self.cert,identity):
+                client = login(browser,identity)
+                self.assertCountEqual(client.get(history).json()["items"],[a,b])
+                self.named("sync",pending,aid,ok=False)
+                self.named("status",sent,aid,ok=False)
+                self.assertEqual(client.post("/api/v1/session/logout").status_code,200)
+                self.assertEqual(client.get(history).status_code,401)
 
     def test_attempt_owner_access_revocation_and_order(self):
         record = self.create_draft()

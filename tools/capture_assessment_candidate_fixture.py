@@ -1,5 +1,7 @@
 """Capture disposable assessment API responses without starting a listener."""
 import argparse
+from hashlib import sha256
+import time
 import json
 from pathlib import Path
 import sys
@@ -33,7 +35,7 @@ def main():
         app = build_portal_app(human=fixture.human, projects=fixture.projects, reports=fixture.reports,
             portal=fixture.portal, assessment_service=Assessments(repository), objective_preview=catalog,review_drafts=True)
         command = {"request_id": uid(), "name": "Synthetic review", "objective_id": "AE-OBJ-001", "objective_revision": "v1"}
-        with TestClient(app) as client:
+        with TestClient(app,base_url="https://testserver") as client:
             headers = fixture.h(scope="projects:read projects:write")
             path = "/api/v1/projects/" + fixture.pid + "/assessments"
             setup = client.get(path + "/setup", headers=headers)
@@ -52,7 +54,34 @@ def main():
             foreign = client.get(path + "/" + record["assessment_id"], headers=fixture.h("foreign"))
             if objective.status_code != 200 or foreign.status_code != 404 or page2.status_code != 200:
                 raise ValueError("candidate assessment scope refused")
-            result = {"fixture_only": True, "setup": setup.json(), "command": command, "record": record,
+            def digest(value):
+                return sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+            # A reported denial conflicting with a commit must stay inconclusive.
+            summary = dict(case_id="AE-CASE-001",expectation_id="AE-EXP-001",unit="AE-SAU-001",
+                execution_id=uid(),editor_execution_id=uid(),execution="COMPLETE",recovery="verified",
+                coverage="inconclusive",decision="denied",before="DRAFT",after="REVIEWED",committed=True,
+                observation_complete=True,evidence_count=9,evidence_sha256="c"*64,
+                editor_decision="allowed",editor_after="REVIEWED")
+            request = dict(attempt_id=uid(),plan_sha256="a"*64,draft_sha256=digest(record),created=int(time.time()))
+            item = dict(schema_version=2,mode="synthetic-review-reference",project_id=record["project_id"],
+                assessment_id=record["assessment_id"],run_id=uid(),objective_id="AE-OBJ-001",revision="v1",
+                draft_sha256=request["draft_sha256"],plan_sha256=request["plan_sha256"],report_sha256="b"*64,
+                reported_control="INCONCLUSIVE",provenance="owner-submitted-unverified-reference",
+                execution_authorized=False,security_verdict=None,summary=summary)
+            base = path+"/"+record["assessment_id"]
+            lab_headers = headers|{"X-Supervoid-Challenge":"1"*64}
+            for stage in ("register","claim","baseline","reporter","editor","complete"):
+                payload = request|{"action":stage}
+                if stage=="complete":
+                    payload.update(reference_sha256=digest(item))
+                if client.post(base+"/lab-attempts",json=payload,headers=lab_headers).status_code!=200:
+                    raise ValueError("synthetic reference stage refused")
+            if client.post(base+"/lab-references",json=item,headers=lab_headers).status_code!=200:
+                raise ValueError("synthetic reference refused")
+            history = client.get(base+"/lab-references",headers=headers)
+            if history.status_code!=200 or history.json()!={"items":[item],"next_after":None}:
+                raise ValueError("synthetic history unavailable")
+            result = {"fixture_only": True, "history":history.json(), "setup": setup.json(), "command": command, "record": record,
                       "objective": objective.json(), "foreign_status": foreign.status_code,
                       "page1": page1.json(), "page2": page2.json()}
         with args.out.open("x", encoding="utf-8") as output:

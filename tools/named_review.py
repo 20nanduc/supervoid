@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import ssl
+from hashlib import sha256
 import sys
 import time
 from uuid import uuid4
@@ -42,9 +44,21 @@ def load(path):
     return _json_document(_read_bounded(path))
 
 
+def installation(certificate, verified_peer):
+    # _fetch has already authenticated this exact leaf before sending a token.
+    # Only post-dispatch operations can use same-key continuity across restarts.
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    der = ssl.PEM_cert_to_DER_cert(certificate.decode("ascii").strip())
+    require(sha256(der).hexdigest()==verified_peer)
+    public = x509.load_der_x509_certificate(der).public_key()
+    return sha256(public.public_bytes(serialization.Encoding.DER,
+                                       serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
+
+
 def plan(binding, created, attempt):
     measured = assess.pins("protected")
-    return dict(schema_version=2, mode=MODE, created=created, valid_until=created+300,
+    return dict(schema_version=3, mode=MODE, created=created, valid_until=created+300,
         attempt=attempt, binding=binding, case="AE-CASE-001", unit="AE-SAU-001",
         expectation="AE-EXP-001", expectation_revision=1, objective="AE-OBJ-001", revision="v1",
         application="native-review-lab", release="1", environment="synthetic-lab",
@@ -75,6 +89,48 @@ def editor_control(folder, before_dispatch):
                 decision=audit[0][4], resource=ROW, cleaned=not db.parent.exists())
 
 
+def matches_journal(events, selected, run, item, observed):
+    """Correlate the nine I01 lab facts with their actual admission and state receipts."""
+    from dataclasses import asdict
+    from types import SimpleNamespace
+    from supervoid_engine import ExecutionPhase, ExecutionRef
+
+    try:
+        execution = item["execution_id"]
+        plan = assess.plan_for("protected",selected["measurement"])
+        if plan.fingerprint!=selected["runner_plan"] or item["evidence_rejections"]!={}:
+            return False
+        reference = ExecutionRef(plan.identity,run,execution,ExecutionPhase.ASSESSMENT,
+                                 "AE-OBJ-001","AE-CASE-001",1)
+        facts = observed["facts"]
+        kinds = sorted(assess.OBJ.required_evidence)
+        if sorted(facts)!=kinds or item["evidence_kinds"]!=kinds:
+            return False
+        records = [e["data"] for e in events if e["kind"]=="state.receipt"
+                   and e["data"]["execution_id"]==execution]
+        if ([r["operation"] for r in records]!=["prepare","verify","cleanup"]
+                or any(r["resource"]!=plan.resource or r["verified"] is not True for r in records)):
+            return False
+        session, = {assess.refid(r["session_id"]) for r in records}
+        body = assess.make_body(plan,SimpleNamespace(session_id=session),reference,facts)
+        if assess.digest(body)!=observed["body_digest"]:
+            return False
+        admission, = [e["data"] for e in events if e["kind"]=="execution.evidence"
+                      and e["data"]["execution_id"]==execution]
+        ids = [f"{execution}:evidence:{i}" for i in range(len(kinds))]
+        if item["evidence_ids"]!=ids or item["admitted_evidence_ids"]!=ids:
+            return False
+        evidence = [dict(kind=kind,value=facts[kind],source=plan.producer,
+                         execution_id=execution,visibility="grey-box") for kind in kinds]
+        expected = [dict(evidence_id=ids[i],producer_id=f"{execution}:{i}",execution=asdict(reference),
+                         origin="independent-readback",resource_id=plan.resource,sequence=i,observation=obs)
+                    for i,obs in enumerate(evidence)]
+        return _digest(admission)==_digest(dict(execution_id=execution,evidence=evidence,
+                                                evidence_ids=ids,records=expected,rejected={}))
+    except (KeyError,TypeError,ValueError,IndexError):
+        return False
+
+
 def result(folder, selected, editor):
     report = load(folder/"lab/component-report.json")
     require(report["component_status"] == "COMPLETE" and report["security_verdict"] is None
@@ -101,25 +157,55 @@ def result(folder, selected, editor):
     observed = report["independent_readback"][execution]
     control = corroborate(observed, execution, ROW)
     if (control != item.get("verdict") or not item.get("admitted_evidence_ids")
-            or item["coverage"] != "assessed"):
+            or item["coverage"] != "assessed"
+            or (selected["schema_version"]==3 and
+                not matches_journal(journal.events(run_id),selected,run_id,item,observed))):
         control = "INCONCLUSIVE"
-    return dict(schema_version=1, mode=MODE, plan=selected, plan_sha256=_digest(selected),
+    output = dict(schema_version=1, mode=MODE, plan=selected, plan_sha256=_digest(selected),
         component_sha256=assess.filehash(folder/"lab/component-report.json"), run_id=run_id,
         editor=editor, evidence=observed, evidence_ids=item.get("admitted_evidence_ids",[]),
         execution="COMPLETE", recovery="verified", synthetic_control=control,
         coverage="inconclusive" if control=="INCONCLUSIVE" else "assessed",
         guidance=item.get("guidance"), limitations=report["limitations"],
         actual_target_qualified=False, security_verdict=None)
+    if selected["schema_version"]==3:
+        output.update(schema_version=2,execution_id=execution)
+    return output
 
 
 def reference(report):
     draft = report["plan"]["binding"]["assessment"]
-    return dict(schema_version=1, mode=MODE, project_id=draft["project_id"],
+    item = dict(schema_version=1, mode=MODE, project_id=draft["project_id"],
                 assessment_id=draft["assessment_id"], run_id=report["run_id"],
                 objective_id="AE-OBJ-001", revision="v1", draft_sha256=_digest(draft),
                 plan_sha256=report["plan_sha256"], report_sha256=_digest(report),
                 reported_control=report["synthetic_control"], provenance="owner-submitted-unverified-reference",
                 execution_authorized=False, security_verdict=None)
+    if report["plan"]["schema_version"] == 3:
+        item.update(schema_version=2,summary=projection(report))
+    return item
+
+
+def projection(report):
+    """Bounded, allowlisted summary. Never copy raw events, free text or authority."""
+    def known(value, *values):
+        return value if type(value) is str and value in values else None
+
+    evidence = report["evidence"]
+    fields = evidence if type(evidence) is dict else {}
+    states = fields.get("states") if type(fields.get("states")) is dict else {}
+    facts = fields.get("facts") if type(fields.get("facts")) is dict else {}
+    committed = facts.get("unauthorized_commit")
+    return dict(case_id="AE-CASE-001", expectation_id="AE-EXP-001", unit="AE-SAU-001",
+        execution_id=report["execution_id"], editor_execution_id=report["editor"]["execution"],
+        execution=report["execution"], recovery=report["recovery"], coverage=report["coverage"],
+        decision=known(facts.get("boundary_decision"),"allowed","denied"),
+        before=known(states.get("before_status"),"DRAFT","REVIEWED"),
+        after=known(states.get("after_status"),"DRAFT","REVIEWED"),
+        committed=committed if type(committed) is bool else None,
+        observation_complete=facts.get("observation_complete") is True,
+        evidence_count=len(report["evidence_ids"]), evidence_sha256=_digest(evidence),
+        editor_decision=report["editor"]["decision"],editor_after=report["editor"]["after"])
 
 
 def reopen(folder):
@@ -196,6 +282,7 @@ def main():
     data, server = fetch_review(port=args.portal_port,certificate=cert,credential=token,
                                project=args.project_id,assessment=args.assessment_id)
     binding = dict(assessment=data["assessment"], server=server, principal=data["access_binding"], card=CARD)
+    binding["installation"] = installation(cert,server)
     if args.action == "plan":
         selected = plan(binding,int(time.time()),str(uuid4()))
         require(not folder.exists() and folder.parent.is_dir())
@@ -204,9 +291,18 @@ def main():
         save(folder/"plan.json",selected)
         return {"plan":selected, "plan_sha256":_digest(selected)}
     selected = load(folder/"plan.json")
-    require(binding == selected["binding"])
+    version = selected["schema_version"]
+    require(type(version) is int and version in (1,2,3))
+    if version < 3:
+        # Legacy plans stay bound to their original leaf. No retroactive re-keying.
+        binding.pop("installation")
+    elif args.action in ("status","recover","sync","cancel"):
+        # The same installation can issue fresh short-lived certificates. Keep
+        # the old leaf in the immutable plan, and the new pin on every TLS call.
+        binding["server"] = selected["binding"]["server"]
+    require(_digest(binding) == _digest(selected["binding"]))
     def command(action, item=None):
-        require(selected["schema_version"] == 2)
+        require(version in (2,3))
         return update_attempt(args,selected,action,cert,token,server,item)
 
     if args.action in ("status","cancel"):

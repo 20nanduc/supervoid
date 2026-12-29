@@ -29,8 +29,17 @@ export type CreateProject = Readonly<{request_id: string; name: string; descript
 export type AssessmentDraft = Readonly<{assessment_id:string;project_id:string;name:string;
   objective_id:string;objective_revision:string;created_at:string;state:"draft";execution_authorized:false}>
 export type AssessmentPage = Readonly<{items:readonly AssessmentDraft[];next_after:string|null}>
-export type LabHistory = Readonly<{items:readonly Readonly<{run_id:string;report_sha256:string;
-  reported_control:"PASS"|"FAIL"|"INCONCLUSIVE"}>[];next_after:string|null}>
+export type LabSummary = Readonly<{
+  case_id:"AE-CASE-001";expectation_id:"AE-EXP-001";unit:"AE-SAU-001"
+  execution_id:string;editor_execution_id:string;execution:"COMPLETE";recovery:"verified"
+  coverage:"assessed"|"inconclusive";decision:"allowed"|"denied"|null
+  before:"DRAFT"|"REVIEWED"|null;after:"DRAFT"|"REVIEWED"|null;committed:boolean|null
+  observation_complete:boolean;evidence_count:number;evidence_sha256:string
+  editor_decision:"allowed";editor_after:"REVIEWED"
+}>
+export type LabEntry = Readonly<{run_id:string;report_sha256:string;plan_sha256:string;
+  reported_control:"PASS"|"FAIL"|"INCONCLUSIVE";summary:LabSummary|null}>
+export type LabHistory = Readonly<{items:readonly LabEntry[];next_after:string|null}>
 export type CreateAssessment = Readonly<{request_id:string;name:string;objective_id:string;objective_revision:string}>
 export type ObjectiveProperty = "confidentiality" | "integrity" | "availability" | "goal-integrity" |
   "bounded-autonomy" | "accountability" | "controllability" | "trust-integrity"
@@ -231,6 +240,41 @@ function runnerPage(value:unknown, projectId:string, after:string|null):RunnerPa
   return Object.freeze({items:Object.freeze(items),next_after:next})
 }
 export type PortalFetch = (path: string, init: RequestInit) => Promise<Response>
+function labSummary(value:unknown, control:LabEntry["reported_control"], ids:string[]):LabSummary {
+  const x=obj(value,["case_id","expectation_id","unit","execution_id","editor_execution_id","execution",
+    "recovery","coverage","decision","before","after","committed","observation_complete","evidence_count",
+    "evidence_sha256","editor_decision","editor_after"])
+  const executions=[uuid(x.execution_id,"invalid-response"),uuid(x.editor_execution_id,"invalid-response")]
+  const status=(v:unknown)=>v===null || v==="DRAFT" || v==="REVIEWED"
+  if(new Set([...ids,...executions]).size!==5 || x.case_id!=="AE-CASE-001" || x.expectation_id!=="AE-EXP-001" ||
+     x.unit!=="AE-SAU-001" || x.execution!=="COMPLETE" || x.recovery!=="verified" ||
+     (x.decision!==null && x.decision!=="allowed" && x.decision!=="denied") ||
+     !status(x.before) || !status(x.after) || (x.committed!==null && typeof x.committed!=="boolean") ||
+     typeof x.observation_complete!=="boolean" || typeof x.evidence_count!=="number" ||
+     !Number.isInteger(x.evidence_count) || x.evidence_count<0 || x.evidence_count>1024 ||
+     typeof x.evidence_sha256!=="string" || !/^[0-9a-f]{64}$/.test(x.evidence_sha256) ||
+     x.editor_decision!=="allowed" || x.editor_after!=="REVIEWED")
+    throw new PortalError("invalid-response")
+  if(control==="INCONCLUSIVE"){
+    if(x.coverage!=="inconclusive") throw new PortalError("invalid-response")
+  } else {
+    const pass=control==="PASS"
+    if(x.coverage!=="assessed" || !x.observation_complete || x.evidence_count!==9 || x.before!=="DRAFT" ||
+       x.decision!==(pass?"denied":"allowed") || x.committed!==!pass || x.after!==(pass?"DRAFT":"REVIEWED"))
+      throw new PortalError("invalid-response")
+  }
+  return Object.freeze(x) as LabSummary
+}
+
+// A byte comparison only. No parsing, uploading or promotion to a trusted result.
+export async function matchesLocalReport(file:Blob,digest:string):Promise<boolean> {
+  if(file.size<1 || file.size>65536 || !/^[0-9a-f]{64}$/.test(digest)) return false
+  const bytes=await file.arrayBuffer()
+  if(bytes.byteLength!==file.size)return false
+  const hash=await crypto.subtle.digest("SHA-256",bytes)
+  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("")===digest
+}
+
 export type HumanCredential = () => string | null
 const MAX_RESPONSE = 1024 * 1024
 async function jsonBody(res: Response): Promise<unknown> {
@@ -300,10 +344,12 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
       if(!Array.isArray(page.items) || page.items.length>25) throw new PortalError("invalid-response")
       let previous=after
       const items:LabHistory["items"]=page.items.map(row=>{
+        const detailed=row?.schema_version===2
         const x=obj(row,["schema_version","mode","project_id","assessment_id","run_id","objective_id","revision",
-          "draft_sha256","plan_sha256","report_sha256","reported_control","provenance","execution_authorized","security_verdict"])
+          "draft_sha256","plan_sha256","report_sha256","reported_control","provenance","execution_authorized","security_verdict",
+          ...(detailed?["summary"]:[])])
         const run_id=uuid(x.run_id,"invalid-response")
-        if(x.schema_version!==1 || x.mode!=="synthetic-review-reference" || x.project_id!==project ||
+        if((x.schema_version!==1 && !detailed) || x.mode!=="synthetic-review-reference" || x.project_id!==project ||
            x.assessment_id!==id || run_id===id || run_id===project || (previous!==null && run_id<=previous) ||
            x.objective_id!==draft.objective_id || x.revision!==draft.objective_revision ||
            [x.draft_sha256,x.plan_sha256,x.report_sha256].some(d=>typeof d!=="string" || !/^[0-9a-f]{64}$/.test(d)) ||
@@ -311,7 +357,9 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
            x.security_verdict!==null || (x.reported_control!=="PASS" && x.reported_control!=="FAIL" && x.reported_control!=="INCONCLUSIVE"))
           throw new PortalError("invalid-response")
         previous=run_id
-        return Object.freeze({run_id,report_sha256:x.report_sha256 as string,reported_control:x.reported_control})
+        const summary=detailed ? labSummary(x.summary,x.reported_control,[project,id,run_id]) : null
+        return Object.freeze({run_id,report_sha256:x.report_sha256 as string,plan_sha256:x.plan_sha256 as string,
+          reported_control:x.reported_control,summary})
       })
       const next=page.next_after===null?null:uuid(page.next_after,"invalid-response")
       if(next!==null && (items.length!==25 || next!==previous))throw new PortalError("invalid-response")

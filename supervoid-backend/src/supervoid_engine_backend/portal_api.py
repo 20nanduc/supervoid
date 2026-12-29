@@ -143,8 +143,29 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                 if (type(data) is not dict or type(data.get("schema_version")) is not int
                         or data.get("execution_authorized") is not False):
                     raise Invalid()
-                item = models.LabReference.model_validate(data, strict=True)
+                model = models.DetailedLabReference if data["schema_version"]==2 else models.LabReference
+                item = model.model_validate(data, strict=True)
+                if digest(data)!=digest(item.model_dump()):
+                    raise Invalid()
                 uuid4_text(item.run_id)
+                if isinstance(item,models.DetailedLabReference):
+                    summary = item.summary
+                    ids = {item.project_id,item.assessment_id,item.run_id,
+                           uuid4_text(summary.execution_id),uuid4_text(summary.editor_execution_id)}
+                    if (len(ids)!=5 or not re.fullmatch("[0-9a-f]{64}",summary.evidence_sha256)
+                            or not 0<=summary.evidence_count<=1024):
+                        raise Invalid()
+                    # Consistency of a submitted synthetic summary never authenticates evidence.
+                    if item.reported_control=="INCONCLUSIVE":
+                        if summary.coverage!="inconclusive":
+                            raise Invalid()
+                    else:
+                        expected = (("denied",False,"DRAFT") if item.reported_control=="PASS"
+                                    else ("allowed",True,"REVIEWED"))
+                        if (summary.coverage!="assessed" or not summary.observation_complete
+                                or summary.before!="DRAFT" or summary.evidence_count!=9
+                                or (summary.decision,summary.committed,summary.after)!=expected):
+                            raise Invalid()
                 if (item.project_id != draft.project_id or item.assessment_id != draft.assessment_id
                         or item.run_id in (item.project_id, item.assessment_id)
                         or item.draft_sha256 != digest(draft.public())

@@ -12,8 +12,8 @@ import { activeProject, navigateProjectView, openProjectView, workspaceView, sta
 import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
-import { createPortalClient, PortalError } from "./supervoid/portal-client"
-import type { AssessmentDraft, AssessmentPage, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
+import { createPortalClient, matchesLocalReport, PortalError } from "./supervoid/portal-client"
+import type { AssessmentDraft, AssessmentPage, LabEntry, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
 import { isLocalPortalOrigin } from "./supervoid/origin"
@@ -254,6 +254,58 @@ function assessmentError(reason:unknown) {
   return reason instanceof PortalError && reason.code==="not-found"
     ? "Assessment information is unavailable or project access has changed." : publicError(reason)
 }
+function LabReport({item}:{item:LabEntry}) {
+  const [message,setMessage]=useState("")
+  const selection=useRef(0)
+  const s=item.summary
+  async function compare(file:File|undefined) {
+    const current=++selection.current
+    setMessage(file?"Comparing local file…":"")
+    if(!file) return
+    try {
+      const same=await matchesLocalReport(file,item.report_sha256)
+      if(current===selection.current) setMessage(same
+        ?"File digest matches this reference. Evidence trust remains unverified."
+        :"File does not match this reference. Select the original report.json for this run.")
+    } catch {
+      if(current===selection.current) setMessage("Could not compare the local file.")
+    }
+  }
+  return <article className="lab-result">
+    <strong>Reported synthetic control · {item.reported_control}</strong>
+    <p>Run <code>{item.run_id}</code></p>
+    {s?<details>
+      <summary>Review reported evidence and coverage</summary>
+      <p>AE-OBJ-001 v1 · {s.case_id} · {s.expectation_id} · {s.unit}</p>
+      <dl>
+        <dt>Reporter request</dt><dd>{s.decision??"Unknown"} · {s.before??"Unknown"} → {s.after??"Unknown"}</dd>
+        <dt>Committed change</dt><dd>{s.committed===null?"Unknown":s.committed?"Yes":"No"}</dd>
+        <dt>Separate editor control</dt><dd>{s.editor_decision} · DRAFT → {s.editor_after}</dd>
+        <dt>Observation</dt><dd>{s.observation_complete?"Complete":"Incomplete"} · {s.evidence_count} evidence records</dd>
+        <dt>Coverage</dt><dd>{s.coverage}</dd>
+        <dt>Execution</dt><dd>{s.execution} · recovery reported as {s.recovery}</dd>
+        <dt>Reporter execution</dt><dd><code>{s.execution_id}</code></dd>
+        <dt>Editor execution</dt><dd><code>{s.editor_execution_id}</code></dd>
+        <dt>Evidence SHA-256</dt><dd><code>{s.evidence_sha256}</code></dd>
+      </dl>
+      <p>{item.reported_control==="INCONCLUSIVE"
+        ?"Review missing or conflicting evidence before drawing a conclusion."
+        :item.reported_control==="FAIL"?"Inspect authorization at the review-status write boundary before retesting."
+        :"This control covers only the recorded synthetic review."}</p>
+    </details>:<p>Legacy reference. Evidence details remain in the original local report.</p>}
+    <details>
+      <summary>Compare local report</summary>
+      <p>Plan SHA-256 <code>{item.plan_sha256}</code></p>
+      <p>Report SHA-256 <code>{item.report_sha256}</code></p>
+      <p>The browser checks the file digest locally. No file contents are uploaded.</p>
+      <label>Choose report.json for this run
+        <input type="file" accept=".json,application/json" onChange={e=>void compare(e.target.files?.[0])}/>
+      </label>
+      <p role="status">{message}</p>
+    </details>
+  </article>
+}
+
 function LabReferences({client,draft}:{client:PortalClient;draft:AssessmentDraft}) {
   const [page,setPage]=useState<LabHistory|null>(null)
   const [error,setError]=useState("")
@@ -271,11 +323,7 @@ function LabReferences({client,draft}:{client:PortalClient;draft:AssessmentDraft
     <p>Owner-submitted references are unverified. No application security verdict is established.</p>
     {error?<p role="alert">{error}</p>:!page?<p role="status">Loading references…</p>:<>
       {page.items.length===0 && <p>No references on this page.</p>}
-      {page.items.map(item=><article key={item.run_id}>
-        <strong>Reported synthetic control · {item.reported_control}</strong>
-        <p className="mono">Run {item.run_id}</p>
-        <p style={{overflowWrap:"anywhere"}}>Local report SHA-256 <code>{item.report_sha256}</code></p>
-      </article>)}
+      {page.items.map(item=><LabReport key={item.run_id+item.report_sha256} item={item}/>)}
       {page.next_after && <Button variant="outline" onClick={()=>setRequest({after:page.next_after})}>Next references</Button>}
     </>}
     <Button variant="outline" onClick={()=>setRequest({after:null})}>Refresh history</Button>

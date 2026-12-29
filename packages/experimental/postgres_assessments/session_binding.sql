@@ -143,6 +143,7 @@ CREATE TABLE public.sv_candidate_lab_reference (
     plan_hash text NOT NULL CHECK (plan_hash ~ '^[0-9a-f]{64}$'),
     report_hash text NOT NULL CHECK (report_hash ~ '^[0-9a-f]{64}$'),
     reported_control text NOT NULL CHECK (reported_control IN ('PASS','FAIL','INCONCLUSIVE')),
+    summary jsonb CHECK (jsonb_typeof(summary)='object'),
     CHECK (run_id <> assessment_id)
 );
 REVOKE ALL ON TABLE public.sv_candidate_lab_reference FROM PUBLIC;
@@ -250,9 +251,11 @@ BEGIN
     IF NOT FOUND THEN RETURN 'not_found'; END IF;
     -- Compare both the normalized metadata and the digest recorded at completion.
     IF p_reference IS NULL OR octet_length(p_reference)>4096
-        OR p_reference::jsonb IS DISTINCT FROM jsonb_build_object(
+        OR (p_reference::jsonb ? 'summary' AND jsonb_typeof(p_reference::jsonb->'summary')<>'object')
+        OR (p_reference::jsonb - 'summary') IS DISTINCT FROM jsonb_build_object(
             'assessment_id',p_assessment,'project_id',p_project,'run_id',p_run,
-            'schema_version',1,'draft_sha256',p_draft,'plan_sha256',p_plan,'report_sha256',p_report,
+            'schema_version',CASE WHEN p_reference::jsonb ? 'summary' THEN 2 ELSE 1 END,
+            'draft_sha256',p_draft,'plan_sha256',p_plan,'report_sha256',p_report,
             'reported_control',p_control,'mode','synthetic-review-reference','objective_id','AE-OBJ-001',
             'revision','v1','provenance','owner-submitted-unverified-reference',
             'execution_authorized',false,'security_verdict',NULL)
@@ -262,14 +265,15 @@ BEGIN
               AND t.receipt=encode(sha256(convert_to(p_reference,'UTF8')),'hex'))
     THEN RETURN 'conflict'; END IF;
     INSERT INTO public.sv_candidate_lab_reference
-        (run_id,assessment_id,submitted_by,draft_hash,plan_hash,report_hash,reported_control)
-        VALUES (p_run,p_assessment,actor,p_draft,p_plan,p_report,p_control)
+        (run_id,assessment_id,submitted_by,draft_hash,plan_hash,report_hash,reported_control,summary)
+        VALUES (p_run,p_assessment,actor,p_draft,p_plan,p_report,p_control,p_reference::jsonb->'summary')
         ON CONFLICT (run_id) DO NOTHING;
     IF FOUND THEN RETURN 'accepted'; END IF;
     IF EXISTS (SELECT 1 FROM public.sv_candidate_lab_reference r
         WHERE r.run_id=p_run AND r.assessment_id=p_assessment AND r.submitted_by=actor
           AND r.draft_hash=p_draft AND r.plan_hash=p_plan AND r.report_hash=p_report
-          AND r.reported_control=p_control) THEN
+          AND r.reported_control=p_control
+          AND r.summary IS NOT DISTINCT FROM (p_reference::jsonb->'summary')) THEN
         RETURN 'accepted';
     END IF;
     RETURN 'conflict';
@@ -278,7 +282,8 @@ $function$;
 REVOKE ALL ON FUNCTION public.sv_candidate_submit_lab(uuid,uuid,uuid,text,text,text,text,text) FROM PUBLIC;
 
 CREATE FUNCTION public.sv_candidate_lab_history(p_project uuid,p_assessment uuid,p_after uuid,p_limit integer)
-RETURNS TABLE (run_id uuid,draft_hash text,plan_hash text,report_hash text,reported_control text)
+RETURNS TABLE (run_id uuid,draft_hash text,plan_hash text,report_hash text,reported_control text,
+               summary jsonb,receipt text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
 BEGIN
@@ -292,11 +297,14 @@ BEGIN
       AND a.objective_id='AE-OBJ-001' AND a.revision='v1'
     FOR SHARE OF m;
     IF NOT FOUND THEN
-        RETURN QUERY SELECT NULL::uuid,NULL::text,NULL::text,NULL::text,NULL::text;
+        RETURN QUERY SELECT NULL::uuid,NULL::text,NULL::text,NULL::text,NULL::text,NULL::jsonb,NULL::text;
         RETURN;
     END IF;
-    RETURN QUERY SELECT r.run_id,r.draft_hash,r.plan_hash,r.report_hash,r.reported_control
-        FROM public.sv_candidate_lab_reference r WHERE r.assessment_id=p_assessment
+    RETURN QUERY SELECT r.run_id,r.draft_hash,r.plan_hash,r.report_hash,r.reported_control,r.summary,t.receipt
+        FROM public.sv_candidate_lab_reference r LEFT JOIN public.sv_candidate_lab_attempt t
+        ON t.assessment_id=r.assessment_id AND t.owner_id=r.submitted_by AND t.plan_hash=r.plan_hash
+           AND t.draft_hash=r.draft_hash AND t.stage='complete'
+        WHERE r.assessment_id=p_assessment
         AND (p_after IS NULL OR r.run_id>p_after) ORDER BY r.run_id LIMIT p_limit;
 END;
 $function$;

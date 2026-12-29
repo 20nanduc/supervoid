@@ -659,10 +659,32 @@ def main():
                 pass
             else:
                 raise RuntimeError("unauthorized or conflicting reference accepted")
+        legacy = item
+        summary = dict(case_id="AE-CASE-001",expectation_id="AE-EXP-001",unit="AE-SAU-001",
+            execution_id=uid(),editor_execution_id=uid(),execution="COMPLETE",recovery="verified",
+            coverage="inconclusive",decision="denied",before="DRAFT",after="REVIEWED",committed=True,
+            observation_complete=True,evidence_count=9,evidence_sha256="c"*64,
+            editor_decision="allowed",editor_after="REVIEWED")
+        item = legacy | dict(schema_version=2,run_id=uid(),plan_sha256="4"*64,
+                             report_sha256="5"*64,summary=summary)
+        attempt,created = uid(),int(time.time())
+        for stage,expected in (("register","registered"),("claim","claimed"),("baseline","baseline"),
+                               ("reporter","reporter"),("editor","editor"),("complete","complete")):
+            require(step(stage)==expected,"detailed reference stage")
+        require(review_repo.submit_lab(principal,draft,item)==item,"detailed reference refused")
+        require(review_repo.lab_history(principal,draft,None,26)==sorted([legacy,item],key=lambda r:r["run_id"]),
+                "mixed reference history drift")
+        try:
+            review_repo.submit_lab(principal,draft,item | {"summary":summary | {"committed":False}})
+        except Conflict:
+            pass
+        else:
+            raise RuntimeError("altered reference accepted")
         with psycopg.connect(**login_details("owner")) as connection:
-            require(not connection.execute("""SELECT has_table_privilege(current_user,
-                'public.sv_candidate_lab_reference','SELECT,INSERT,UPDATE,DELETE')""").fetchone()[0],
-                "direct reference table privilege")
+            for relation in ("public.sv_candidate_lab_reference","public.sv_candidate_lab_attempt"):
+                require(not connection.execute("""SELECT has_table_privilege(current_user,
+                    %s,'SELECT,INSERT,UPDATE,DELETE')""",(relation,)).fetchone()[0],
+                    "direct reference table privilege")
 
         # Exercise the repository's connection precondition with actual psycopg
         # connections; these credentials and the database are disposable.

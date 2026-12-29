@@ -85,8 +85,7 @@ class ReviewPreflight(DTO):
     assessment:DraftRecord
     objective:ObjectivePreview
 
-class LabReference(DTO):
-    schema_version:Literal[1]
+class _LabIdentity(DTO):
     mode:Literal["synthetic-review-reference"]
     project_id:str
     assessment_id:str
@@ -101,8 +100,37 @@ class LabReference(DTO):
     execution_authorized:Literal[False]
     security_verdict:None
 
+class LabReference(_LabIdentity):
+    schema_version:Literal[1]
+
+
+class ReviewSummary(DTO):
+    case_id:Literal["AE-CASE-001"]
+    expectation_id:Literal["AE-EXP-001"]
+    unit:Literal["AE-SAU-001"]
+    execution_id:str
+    editor_execution_id:str
+    execution:Literal["COMPLETE"]
+    recovery:Literal["verified"]
+    coverage:Literal["assessed","inconclusive"]
+    decision:Literal["allowed","denied"]|None
+    before:Literal["DRAFT","REVIEWED"]|None
+    after:Literal["DRAFT","REVIEWED"]|None
+    committed:bool|None
+    observation_complete:bool
+    evidence_count:int
+    evidence_sha256:str
+    editor_decision:Literal["allowed"]
+    editor_after:Literal["REVIEWED"]
+
+
+class DetailedLabReference(_LabIdentity):
+    schema_version:Literal[2]
+    summary:ReviewSummary
+
+
 class LabHistory(DTO):
-    items:list[LabReference]
+    items:list[LabReference|DetailedLabReference]
     next_after:str|None
 
 class ObjectiveCursor(DTO):
