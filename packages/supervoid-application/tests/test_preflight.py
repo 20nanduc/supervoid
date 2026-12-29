@@ -203,6 +203,52 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["requirements"][2]["availability"], "missing")
         self.assertEqual(result["resource_conflicts"], [])
 
+    def test_installed_cli_discovers_input_surfaces_without_selecting_or_executing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base=Path(folder);d=draft();marker=base/"called"
+            draft_file=base/"draft.json";mf=base/"manifest.json";source=base/"agent.py"
+            draft_file.write_text(json.dumps({k:getattr(d,k) for k in
+                ("project_id","assessment_id","name","objective_id","objective_revision")}))
+            mf.write_text(json.dumps(manifest("a",("request","write","read","audit"))))
+            exe=Path(sys.executable).parent/("supervoid-preflight.exe" if os.name=="nt" else "supervoid-preflight")
+            command=[str(exe),"--draft",str(draft_file),"--manifest",str(mf),"--application-id","a",
+                     "--project-id",d.project_id,"--assessment-id",d.assessment_id,"--python-source",str(source)]
+            def run(extra=()):return subprocess.run(command+list(extra),capture_output=True,text=True,cwd=base)
+            source.write_text(f'open({str(marker)!r},"w").write("executed")\ndef invoke(user_input: str): pass\n')
+            first=run();self.assertEqual(first.returncode,0,first.stderr)
+            result=json.loads(first.stdout);discovery=result["static_discovery"]
+            self.assertEqual(discovery["next_step"],"review-surface")
+            self.assertEqual([(x["symbol"],x["category"],x["candidate_roles"]) for x in discovery["surfaces"]],
+                             [("invoke","callable",["request-text"])])
+            self.assertIsNone(discovery["selected_symbol"]);self.assertFalse(discovery["runtime_verified"])
+            self.assertFalse(result["execution_authorized"]);self.assertIsNone(result["security_verdict"])
+            self.assertNotIn("input_suggestions",result);self.assertFalse(marker.exists())
+            self.assertEqual(run(["--expected-snapshot",result["snapshot_id"]]).returncode,0)
+            source.write_text(source.read_text()+"# changed\n")
+            self.assertEqual(run(["--expected-snapshot",result["snapshot_id"]]).returncode,2)
+            source.write_text("class State(TypedDict):\n    prompt: str\n    context: Unknown\n")
+            second=run();self.assertEqual(second.returncode,0,second.stderr)
+            surface=json.loads(second.stdout)["static_discovery"]["surfaces"][0]
+            self.assertEqual((surface["symbol"],surface["category"]),("State","typed-state"))
+            self.assertIn("unsupported-annotation",surface["unknowns"])
+            source.write_text("def first(message: str): pass\ndef second(prompt: str): pass\n")
+            ambiguous=json.loads(run().stdout)["static_discovery"]
+            self.assertEqual(ambiguous["next_step"],"resolve-surfaces");self.assertIsNone(ambiguous["selected_symbol"])
+            source.write_text("def process(context: int): pass\n")
+            unmatched=json.loads(run().stdout)
+            self.assertEqual(unmatched["static_discovery"]["next_step"],"provide-hints")
+            rules=base/"rules.json";rules.write_text(json.dumps({"schema_version":1,"version":"v1","source":"fixture",
+                "needs":[{"requirement_id":"request","semantic_role":"request-text","accepted_types":["integer"]}],
+                "rules":[{"semantic_role":"request-text","aliases":["context"]}]}))
+            changed=run(["--input-rules",str(rules)]);self.assertEqual(changed.returncode,0,changed.stderr)
+            self.assertEqual(json.loads(changed.stdout)["static_discovery"]["next_step"],"review-surface")
+            self.assertEqual(run(["--input-rules",str(rules),"--expected-snapshot",unmatched["snapshot_id"]]).returncode,2)
+            source.write_text("def same(message: str): pass\nclass same(TypedDict):\n    prompt: str\n")
+            rejected=run();self.assertEqual(rejected.returncode,2);self.assertEqual(rejected.stdout,"")
+            source.write_text("\n".join(f"def f{i}(prompt: str): pass" for i in range(65)))
+            self.assertEqual(run().returncode,2)
+            self.assertFalse(marker.exists())
+
     def test_installed_cli_inspects_syntax_without_executing_or_asserting_capabilities(self):
         with tempfile.TemporaryDirectory() as folder:
             base=Path(folder);d=draft(); marker=base/"called"

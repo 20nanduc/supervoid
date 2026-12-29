@@ -13,7 +13,7 @@ from ._mapping.declaration_intake import plan_from_manifest, read_manifest, MAX_
 from ._mapping.workflow_mapping import ObjectivePlan, Requirement, Step, snapshot_id
 from ._mapping.input_schema_mapping import read_input_shape
 from ._mapping.input_name_suggestions import read_rule_spec, suggest_name_hints
-from ._mapping.python_static_intake import inspect_callable, inspect_typed_state
+from ._mapping.python_static_intake import discover_inputs, inspect_callable, inspect_typed_state
 
 # This provisional vocabulary requires owner declarations. It is not a
 # semantic classifier or the final verified objective descriptor.
@@ -73,17 +73,45 @@ def preview(draft, manifest, *, expected_application, expected_project,
     identifier = snapshot_id(plan)
     input_suggestions = None
     static_inspection = None
+    static_discovery = None
     if python_source is not None or python_symbol is not None or python_kind is not None:
-        if input_schema is not None or python_source is None or python_symbol is None or python_kind not in ("callable", "typed-state"):
+        if input_schema is not None or python_source is None or python_kind not in ("callable", "typed-state", "discover"):
             raise ValueError("incomplete or conflicting Python input inspection")
-        inspection = (inspect_callable if python_kind == "callable" else inspect_typed_state)(python_source, python_symbol)
-        input_schema = inspection.schema_json
-        static_inspection = {"source_digest": inspection.source_digest,
-            "inspection_digest": inspection.inspection_digest, "symbol": inspection.symbol,
-            "category": inspection.category, "fields": [asdict(field) for field in inspection.fields],
-            "unknowns": list(inspection.unknowns), "runtime_verified": False,
-            "execution_authorized": False}
-    if input_schema is None and input_rules is not None:
+        if python_kind == "discover":
+            if python_symbol is not None:
+                raise ValueError("discovery cannot select a Python symbol")
+            spec = read_rule_spec(DEFAULT_INPUT_RULES if input_rules is None else input_rules)
+            surfaces = []
+            for inspection in discover_inputs(python_source):
+                suggestions = suggest_name_hints(read_input_shape(inspection.schema_json), spec.needs, spec.rules)
+                surfaces.append({"symbol": inspection.symbol, "category": inspection.category,
+                    "inspection_digest": inspection.inspection_digest,
+                    "fields": [asdict(field) for field in inspection.fields],
+                    "unknowns": list(inspection.unknowns),
+                    "candidate_roles": sorted({hint.semantic_role for hint in suggestions.hints}),
+                    "candidate_count": len(suggestions.hints), "ambiguous_count": len(suggestions.ambiguous)})
+            plausible = [item for item in surfaces if item["candidate_count"] or item["ambiguous_count"]]
+            static_discovery = {"source_digest": sha256(python_source).hexdigest(), "surfaces": surfaces,
+                "next_step": "provide-hints" if not plausible else "review-surface" if len(plausible) == 1 else "resolve-surfaces",
+                "limitations": ["dynamic-definitions-not-inspected", "runtime-bindings-not-verified"],
+                "selected_symbol": None, "runtime_verified": False, "execution_authorized": False}
+            # Bind both caller-supplied role needs and rules even if no surface
+            # matches, so a changed vocabulary cannot reuse a stale snapshot.
+            context = {"schema_version": 1, "declaration_snapshot": identifier,
+                       "static_discovery": static_discovery, "rules": asdict(spec)}
+            identifier = sha256(json.dumps(context, sort_keys=True, ensure_ascii=True,
+                separators=(",", ":"), allow_nan=False).encode("ascii")).hexdigest()
+        else:
+            if python_symbol is None:
+                raise ValueError("Python symbol required")
+            inspection = (inspect_callable if python_kind == "callable" else inspect_typed_state)(python_source, python_symbol)
+            input_schema = inspection.schema_json
+            static_inspection = {"source_digest": inspection.source_digest,
+                "inspection_digest": inspection.inspection_digest, "symbol": inspection.symbol,
+                "category": inspection.category, "fields": [asdict(field) for field in inspection.fields],
+                "unknowns": list(inspection.unknowns), "runtime_verified": False,
+                "execution_authorized": False}
+    if input_schema is None and input_rules is not None and static_discovery is None:
         raise ValueError("input rules require a schema")
     if input_schema is not None:
         shape = read_input_shape(input_schema)
@@ -167,6 +195,8 @@ def preview(draft, manifest, *, expected_application, expected_project,
         result["input_suggestions"] = input_suggestions
     if static_inspection is not None:
         result["static_inspection"] = static_inspection
+    if static_discovery is not None:
+        result["static_discovery"] = static_discovery
     return result
 
 
@@ -279,9 +309,9 @@ def main(argv=None):
     parser.add_argument("--expected-snapshot", help="Refuse if the previous snapshot changed")
     parser.add_argument("--input-schema", help="Optional bounded JSON input schema for unverified suggestions")
     parser.add_argument("--input-rules", help="Optional suggestion rules; requires an input schema or Python inspection")
-    parser.add_argument("--python-source", help="Inspect supplied Python source as syntax only; never imports it")
-    parser.add_argument("--python-symbol", help="Top-level callable or TypedDict name")
-    parser.add_argument("--python-kind", choices=("callable", "typed-state"), help="Syntactic input surface kind")
+    parser.add_argument("--python-source", help="Inspect supplied Python source as syntax only; discovers candidates by default")
+    parser.add_argument("--python-symbol", help="Top-level callable or TypedDict name; omit for discovery")
+    parser.add_argument("--python-kind", choices=("callable", "typed-state", "discover"), help="Syntactic input surface kind")
     args = parser.parse_args(argv)
     if bool(args.assessment_record) != bool(args.objective and args.objective_digest):
         parser.error("--assessment-record requires both --objective and --objective-digest")
@@ -294,7 +324,8 @@ def main(argv=None):
                        input_schema=_read_bounded(args.input_schema) if args.input_schema else None,
                        input_rules=_read_bounded(args.input_rules) if args.input_rules else None,
                        python_source=_read_bounded(args.python_source) if args.python_source else None,
-                       python_symbol=args.python_symbol, python_kind=args.python_kind)
+                       python_symbol=args.python_symbol, python_kind=args.python_kind or
+                       ("discover" if args.python_source and args.python_symbol is None else None))
         if args.assessment_record:
             result = preview_assessment_objective(_json_document(_read_bounded(args.assessment_record)),
                 _json_document(_read_bounded(args.objective)), manifest,

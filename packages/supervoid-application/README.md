@@ -38,6 +38,14 @@ and run the adjacent `assessment-client-backend.test.mjs` with the same Node
 options. The capture contains disposable data and excludes authentication
 tokens. Remove it after the test.
 
+Development version 0.1.0.dev12 discovers bounded top-level Python callable
+and `TypedDict` input candidates from `--python-source FILE` without importing
+or executing it. It reports candidate roles and whether to review a surface,
+resolve several surfaces, or supply hints. It never chooses a symbol, verifies
+runtime behavior or grants authority. Dynamic definitions, imports, rebinding,
+other source files and unsupported annotations remain unverified. Source and
+suggestion rules are bound to the snapshot; a change requires a fresh review.
+
 Development version 0.1.0.dev11 connects syntax-only Python input inspection to
 the installed preflight. Supply `--python-source FILE --python-symbol NAME
 --python-kind callable` (or `typed-state`) instead of `--input-schema`. Supervoid

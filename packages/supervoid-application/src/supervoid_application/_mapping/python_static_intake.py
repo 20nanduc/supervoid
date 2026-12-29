@@ -13,6 +13,7 @@ from .input_schema_mapping import InputPlan, add_input_shape, read_input_shape
 MAX_SOURCE = 65536
 MAX_AST_NODES = 12000
 MAX_MEMBERS = 64
+MAX_SURFACES = 64
 _TYPE_NAMES = {"str":"string", "int":"integer", "float":"number", "bool":"boolean"}
 
 
@@ -125,6 +126,10 @@ def inspect_callable(source, symbol):
     """Project one top-level function's syntactic parameters; defaults omitted."""
     symbol = _symbol(symbol)
     node = _one(_module(source), symbol, (ast.FunctionDef, ast.AsyncFunctionDef))
+    return _inspect_callable_node(source, symbol, node)
+
+
+def _inspect_callable_node(source, symbol, node):
     args = node.args
     ordered = [(arg,"positional-only") for arg in args.posonlyargs] + [
                (arg,"positional-or-keyword") for arg in args.args]
@@ -155,6 +160,10 @@ def inspect_typed_state(source, symbol):
     """Project one syntactic TypedDict declaration; no runtime type is loaded."""
     symbol = _symbol(symbol)
     node = _one(_module(source), symbol, (ast.ClassDef,))
+    return _inspect_typed_state_node(source, symbol, node)
+
+
+def _inspect_typed_state_node(source, symbol, node):
     if len(node.bases) != 1 or not _typed_dict_base(node.bases[0]):
         raise ValueError("unsupported state declaration")
     flags = {"runtime-not-inspected"}
@@ -183,6 +192,32 @@ def inspect_typed_state(source, symbol):
         else:
             flags.add("dynamic-state-body")
     return _result(source,symbol,"typed-state",entries,flags)
+
+
+def discover_inputs(source):
+    """Inspect bounded top-level syntax candidates, without choosing a binding.
+
+    Dynamic definitions, imports, aliases and runtime rebinding are not
+    resolved; returned syntax is never proof of a usable application surface.
+    """
+    tree = _module(source)
+    definitions = [node for node in tree.body
+                   if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    supported = [(node.name, "callable", node) for node in definitions
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    supported += [(node.name, "typed-state", node) for node in definitions
+                  if isinstance(node, ast.ClassDef) and len(node.bases) == 1 and _typed_dict_base(node.bases[0])]
+    if len(supported) > MAX_SURFACES:
+        raise ValueError("too many input surfaces")
+    # Cross-kind definitions with the same name are just as ambiguous as two
+    # functions with that name. Other bindings remain explicitly unverified.
+    counts = {}
+    for node in definitions:
+        counts[node.name] = counts.get(node.name, 0) + 1
+    if any(counts[name] != 1 for name, _, _ in supported):
+        raise ValueError("ambiguous top-level symbol")
+    return tuple((_inspect_callable_node if kind == "callable" else _inspect_typed_state_node)(source, _symbol(name), node)
+                 for name, kind, node in sorted(supported, key=lambda entry: (entry[0], entry[1])))
 
 
 @dataclass(frozen=True, slots=True)

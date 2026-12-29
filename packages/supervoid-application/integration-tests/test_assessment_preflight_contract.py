@@ -96,6 +96,13 @@ class AssessmentPreflightContractTests(AssessmentApiTests):
                 self.assertEqual(inspected["input_suggestions"]["next_steps"][0]["action"],"confirm-candidate")
                 self.assertFalse(inspected["static_inspection"]["runtime_verified"])
                 self.assertFalse(inspected["execution_authorized"]);self.assertFalse(marker.exists())
+                discovered=subprocess.run(command+["--python-source",str(source)],capture_output=True,text=True,cwd=folder)
+                self.assertEqual(discovered.returncode,0,discovered.stderr)
+                report=json.loads(discovered.stdout)
+                self.assertEqual(report["scope"]["assessment_id"],aid)
+                self.assertEqual(report["static_discovery"]["next_step"],"review-surface")
+                self.assertIsNone(report["static_discovery"]["selected_symbol"])
+                self.assertFalse(report["execution_authorized"]);self.assertFalse(marker.exists())
                 rejected=subprocess.run(command+["--assessment-id",str(uuid4())],capture_output=True,text=True,cwd=folder)
                 self.assertEqual(rejected.returncode,2);self.assertEqual(rejected.stdout,"")
 
