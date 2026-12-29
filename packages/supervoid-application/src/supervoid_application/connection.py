@@ -35,10 +35,11 @@ def read_local(path):
         return data
 
 
-def save_new(path, document):
+def save_new(path, document, *, compact=False):
     """Write a new review artifact only. Never replace a prior decision."""
     _require(type(document) is dict)
-    raw = json.dumps(document,sort_keys=True,allow_nan=False,indent=2).encode("ascii")
+    raw = json.dumps(document,sort_keys=True,allow_nan=False,indent=None if compact else 2,
+                     separators=(",",":") if compact else None).encode("ascii")
     _require(len(raw)<=MAX_BYTES)
     path = Path(path).absolute()
     for node in path.parents:

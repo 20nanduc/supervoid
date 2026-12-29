@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "supervoid-application"
-version = "0.1.0.dev16"
+version = "0.1.0.dev17"
 description = "Development candidate for preserving native application graph results"
 requires-python = ">=3.12,<3.13"
 dependencies = ["supervoid-engine==1.0.0"]
 
 [project.scripts]
 supervoid-preflight = "supervoid_application.preflight:main"
+supervoid-evidence = "supervoid_application.evidence_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

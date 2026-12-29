@@ -73,6 +73,31 @@ class StoreTests(unittest.TestCase):
         with store.open_store(self.home):
             pass
 
+    def test_evidence_upgrade_rolls_back_ddl_and_preserves_snapshot(self):
+        from unittest.mock import patch
+        original = store._validate
+        def reject_after_ddl(db):
+            if db.execute("PRAGMA user_version").fetchone()==(2,):
+                raise ValueError("injected validation failure")
+            return original(db)
+        key = (self.home/store.KEY).read_bytes()
+        snapshot = self.parent/"old backup"
+        with patch.object(store,"_validate",side_effect=reject_after_ddl):
+            with self.assertRaises(ValueError):
+                store.backup(self.home,snapshot,enable_evidence=True)
+        self.assertEqual((self.home/store.KEY).read_bytes(),key)
+        rollback = store.initialize(self.parent/"rollback",snapshot=snapshot)
+        for location in (self.home,rollback):
+            with store.open_store(location,serving=False) as (projects,_,_,_):
+                with projects.connection() as db:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(1,))
+                    self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='signed_review'").fetchall())
+        store.backup(self.home,self.parent/"before retry",enable_evidence=True)
+        with store.open_store(self.home,serving=False) as (projects,_,_,_):
+            with projects.connection() as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(2,))
+        self.assertEqual((self.home/store.KEY).read_bytes(),key)
+
     def test_no_nested_backup_or_restore(self):
         with self.assertRaises(ValueError):
             store.backup(self.home,self.home/"nested")

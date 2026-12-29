@@ -152,11 +152,16 @@ def fetch_review(*, port, certificate, token_stdin=False, credential=None, proje
 
 
 def live_preview(manifest, *, port, certificate, token_stdin=False, expected_snapshot=None,
-                 baseline=None, baseline_context=None, mapping_review=None, measurements=None, **options):
+                 baseline=None, baseline_context=None, mapping_review=None, measurements=None,
+                 evidence_scope=False, **options):
     data, identity = fetch_review(port=port, certificate=certificate, token_stdin=token_stdin,
                                   project=options["expected_project"], assessment=options["expected_assessment"])
-    return _preview_retrieved(manifest,data,identity,expected_snapshot=expected_snapshot,baseline=baseline,
+    result = _preview_retrieved(manifest,data,identity,expected_snapshot=expected_snapshot,baseline=baseline,
         baseline_context=baseline_context,mapping_review=mapping_review,measurements=measurements,**options)
+    if evidence_scope:
+        from .evidence import binding, installation
+        result["evidence_scope"] = binding(data["assessment"],data["access_binding"],installation(certificate))
+    return result
 
 
 def _preview_retrieved(manifest,data,identity,*,expected_snapshot=None,baseline=None,

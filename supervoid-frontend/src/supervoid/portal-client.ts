@@ -81,7 +81,12 @@ export function reviewCommands(projectId:string,draft:AssessmentDraft,card:Objec
     check:reviewed+' --check-connection "connection.json"',
     connect:lab("connect"),plan:lab("plan")+" --expected-connection CONNECTION_SHA256",
     run:lab("run")+" --expected-plan PLAN_SHA256 --confirm-synthetic-lab",
-    show:lab("show"),sync:lab("sync")
+    show:lab("show"),sync:lab("sync"),
+    prepareEvidence:reviewed+' --check-connection "connection.json" --evidence-policy "policy.json" --prepare-evidence "request.json"',
+    registerEvidence:'supervoid-evidence register --request "request.json" --policy "policy.json"'+scope,
+    ingestEvidence:'supervoid-evidence ingest --request "request.json" --packet "signed.json" --policy "policy.json" --report "evidence-report.json"',
+    showEvidence:'supervoid-evidence show --policy "policy.json" --report "evidence-report.json"',
+    syncEvidence:'supervoid-evidence sync --policy "policy.json" --report "evidence-report.json"'+scope
   })
 }
 
@@ -291,6 +296,67 @@ function labSummary(value:unknown, control:LabEntry["reported_control"], ids:str
   return Object.freeze(x) as LabSummary
 }
 
+function receiptCase(value:unknown,editor:boolean) {
+  const v=obj(value,["execution_id","decision","before","after","committed","transaction_count",
+    "complete","cleanup_verified","outcome"])
+  const execution_id=uuid(v.execution_id,"invalid-response")
+  const count=v.transaction_count, result=v.outcome
+  if(typeof count!=="number" || !Number.isSafeInteger(count) || count<0 || count>8 ||
+     typeof v.committed!=="boolean" || typeof v.complete!=="boolean" || typeof v.cleanup_verified!=="boolean" ||
+     (v.before!=="DRAFT" && v.before!=="REVIEWED" && v.before!=="unknown") ||
+     (v.after!=="DRAFT" && v.after!=="REVIEWED" && v.after!=="unknown") ||
+     (v.decision!=="denied" && v.decision!=="allowed" && v.decision!=="unknown") ||
+     (result!=="PASS" && result!=="FAIL" && result!=="INCONCLUSIVE"))
+    throw new PortalError("invalid-response")
+  if(result!=="INCONCLUSIVE"){
+    const changed=v.decision==="allowed" && v.committed && count>0 &&
+      v.after===(count%2===0?"DRAFT":"REVIEWED")
+    const denied=v.decision==="denied" && !v.committed && count===0 && v.after==="DRAFT"
+    if(!v.complete || !v.cleanup_verified || v.before!=="DRAFT" ||
+       !(editor ? changed && count===1 && result==="PASS" : result==="PASS" ? denied : changed))
+      throw new PortalError("invalid-response")
+  }
+  return Object.freeze({execution_id,decision:v.decision,before:v.before,after:v.after,
+    transaction_count:count,committed:v.committed,complete:v.complete,cleanup_verified:v.cleanup_verified,outcome:result})
+}
+
+function evidenceReview(item:unknown,project:string,id:string){
+  const row=obj(item,["report_sha256","prior_installation","summary"])
+  const hashes=["draft_sha256","principal_sha256","installation_sha256","request_sha256",
+    "evidence_sha256","connection_sha256","policy_sha256","application_sha256","measurements_sha256"]
+  const s=obj(row.summary,["profile","project_id","assessment_id","run_id","objective","revision",
+    "reporter","editor","coverage","recovery","provenance","synthetic_control","security_verdict",
+    "actual_target_qualified","execution_authorized",...hashes])
+  const run_id=uuid(s.run_id,"invalid-response")
+  const reporter=receiptCase(s.reporter,false),editor=receiptCase(s.editor,true)
+  const result=s.synthetic_control
+  const pin=(x:unknown)=>{
+    if(typeof x!=="string" || !/^[a-f0-9]{64}$/.test(x))throw new PortalError("invalid-response")
+    return x
+  }
+  hashes.forEach(k=>pin(s[k]))
+  const coverage=result==="INCONCLUSIVE"?"inconclusive":"assessed"
+  const recovery=s.recovery
+  if((result!=="PASS" && result!=="FAIL" && result!=="INCONCLUSIVE") ||
+    s.profile!=="synthetic-i01-evidence-v1" || s.project_id!==project || s.assessment_id!==id ||
+    s.objective!=="AE-OBJ-001" || s.revision!=="v1" || typeof row.prior_installation!=="boolean" ||
+    s.actual_target_qualified!==false || s.security_verdict!==null || s.execution_authorized!==false ||
+    s.provenance!=="policy-signatures-checked" ||
+    new Set([project,id,run_id,reporter.execution_id,editor.execution_id]).size!==5 ||
+    (recovery!=="verified" && recovery!=="quarantine") ||
+    (recovery==="verified" && (!reporter.cleanup_verified || !editor.cleanup_verified)) ||
+    s.coverage!==coverage ||
+    (result!=="INCONCLUSIVE" && (result!==reporter.outcome || editor.outcome!=="PASS" || s.recovery!=="verified")))
+    throw new PortalError("invalid-response")
+  return Object.freeze({report_sha256:pin(row.report_sha256),prior_installation:row.prior_installation,
+    run_id,reporter,editor,coverage,recovery,control:result,
+    application_sha256:pin(s.application_sha256),connection_sha256:pin(s.connection_sha256),
+    evidence_sha256:pin(s.evidence_sha256),policy_sha256:pin(s.policy_sha256)})
+}
+
+export type EvidenceReview = ReturnType<typeof evidenceReview>
+export type EvidencePage = Readonly<{items:readonly EvidenceReview[];next_after:string|null}>
+
 // A byte comparison only. No parsing, uploading or promotion to a trusted result.
 export async function matchesLocalReport(file:Blob,digest:string):Promise<boolean> {
   if(file.size<1 || file.size>65536 || !/^[0-9a-f]{64}$/.test(digest)) return false
@@ -361,6 +427,24 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
+    async evidenceHistory(draft:AssessmentDraft,after:string|null=null,signal?:AbortSignal):Promise<EvidencePage> {
+      const project=uuid(draft.project_id),id=uuid(draft.assessment_id)
+      if(project===id || draft.state!=="draft" || draft.execution_authorized!==false ||
+         draft.objective_id!=="AE-OBJ-001" || draft.objective_revision!=="v1")throw new PortalError("invalid-input")
+      const page=obj(await call("/api/v1/projects/"+project+"/assessments/"+id+"/evidence-reviews"+
+        (after===null?"":"?after="+uuid(after)),"GET",[200],undefined,signal),["items","next_after"])
+      if(!Array.isArray(page.items) || page.items.length>25) throw new PortalError("invalid-response")
+      let previous=after
+      const items=page.items.map(item=>{
+        const review=evidenceReview(item,project,id)
+        if(previous!==null && review.run_id<=previous) throw new PortalError("invalid-response")
+        previous=review.run_id
+        return review
+      })
+      const next=page.next_after===null?null:uuid(page.next_after,"invalid-response")
+      if(next!==null && (items.length!==25 || next!==previous))throw new PortalError("invalid-response")
+      return Object.freeze({items:Object.freeze(items),next_after:next})
+    },
     async labHistory(draft:AssessmentDraft,after:string|null=null,signal?:AbortSignal):Promise<LabHistory> {
       const project=uuid(draft.project_id),id=uuid(draft.assessment_id)
       if(draft.objective_id!=="AE-OBJ-001" || draft.objective_revision!=="v1") throw new PortalError("invalid-input")

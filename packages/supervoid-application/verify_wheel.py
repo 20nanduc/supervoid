@@ -64,9 +64,11 @@ def main():
                 or sorted(headers["Requires-Python"].split(",")) != sorted(PROJECT["requires-python"].split(","))):
             raise ValueError("unexpected wheel identity or dependencies")
         scripts = PROJECT["scripts"]
-        if (scripts != {"supervoid-preflight":"supervoid_application.preflight:main"}
+        if (scripts != {"supervoid-preflight":"supervoid_application.preflight:main",
+                        "supervoid-evidence":"supervoid_application.evidence_cli:main"}
                 or archive.read(DIST+"entry_points.txt").decode().splitlines()!=[
-                    "[console_scripts]", "supervoid-preflight = "+scripts["supervoid-preflight"]]):
+                    "[console_scripts]", "supervoid-evidence = "+scripts["supervoid-evidence"],
+                    "supervoid-preflight = "+scripts["supervoid-preflight"]]):
             raise ValueError("unexpected command entry point")
     print("APPLICATION DEVELOPMENT WHEEL SOURCE MATCH: PASS")
 

@@ -104,13 +104,15 @@ test('review commands bind a reviewed draft without interpolating names or issui
   assert.ok(Object.isFrozen(commands))
   for(const [step,value] of Object.entries(commands)){
     assert.doesNotMatch(value,/unsafe-shell-text|--token/)
-    if(step==="show"){assert.doesNotMatch(value,/--portal/);continue}
+    if(["show","ingestEvidence","showEvidence"].includes(step)){assert.doesNotMatch(value,/--portal/);continue}
     assert.ok(value.includes("--project-id "+record.project_id+" --assessment-id "+record.assessment_id))
     assert.equal(value.includes("--confirm-synthetic-lab"),step==="run")
   }
   assert.match(commands.save,/--mapping-review "choices.json" --save-connection "connection.json"$/)
   assert.match(commands.check,/--check-connection "connection.json"$/)
   assert.match(commands.plan,/--expected-connection CONNECTION_SHA256$/)
+  assert.match(commands.prepareEvidence,/--check-connection .*--evidence-policy .*--prepare-evidence "request.json"$/)
+  assert.match(commands.syncEvidence,/^supervoid-evidence sync --policy /)
   assert.match(commands.run,/--expected-plan PLAN_SHA256 --confirm-synthetic-lab$/)
   for(const change of [{execution_authorized:true},{state:"closed"},{objective_revision:"v2"},
       {project_id:record.assessment_id},{assessment_id:record.project_id}])
@@ -118,4 +120,40 @@ test('review commands bind a reviewed draft without interpolating names or issui
   for(const change of [{source_digest:"0".repeat(64)},{property:"availability"},{execution_authorized:true}])
     assert.equal(guide(record,{...fixture.objective,...change}),null)
   assert.throws(()=>guide({...record,assessment_id:record.assessment_id+" &"}),PortalError)
+})
+
+test('signed reviews enforce the selected draft, control semantics and non-executable scope',async()=>{
+  const reporter={execution_id:crypto.randomUUID(),decision:"denied",before:"DRAFT",after:"DRAFT",
+    committed:false,transaction_count:0,complete:true,cleanup_verified:true,outcome:"PASS"}
+  const editor={...reporter,execution_id:crypto.randomUUID(),decision:"allowed",after:"REVIEWED",
+    committed:true,transaction_count:1}
+  const digest="3".repeat(64)
+  const summary={profile:"synthetic-i01-evidence-v1",objective:"AE-OBJ-001",revision:"v1",
+    project_id:record.project_id,assessment_id:record.assessment_id,run_id:crypto.randomUUID(),
+    draft_sha256:digest,principal_sha256:digest,installation_sha256:digest,request_sha256:digest,
+    evidence_sha256:digest,connection_sha256:digest,policy_sha256:digest,application_sha256:digest,
+    measurements_sha256:digest,reporter,editor,coverage:"assessed",recovery:"verified",
+    provenance:"policy-signatures-checked",synthetic_control:"PASS",security_verdict:null,
+    actual_target_qualified:false,execution_authorized:false}
+  const read=(update={},next_after=null)=>{
+    const client=createPortalClient(async(path,init)=>{
+      assert.equal(init.method,"GET")
+      assert.equal(path,"/api/v1/projects/"+record.project_id+"/assessments/"+record.assessment_id+"/evidence-reviews")
+      return response({items:[{report_sha256:digest,prior_installation:false,summary:{...summary,...update}}],next_after},200)
+    },()=>null,true)
+    return client.evidenceHistory(record)
+  }
+  assert.equal((await read()).items[0].control,"PASS")
+  const changed={...reporter,committed:true,transaction_count:2,decision:"allowed",outcome:"FAIL"}
+  assert.equal((await read({reporter:changed,synthetic_control:"FAIL"})).items[0].control,"FAIL")
+  const conflict={...changed,decision:"denied",outcome:"INCONCLUSIVE"}
+  assert.equal((await read({reporter:conflict,synthetic_control:"INCONCLUSIVE",coverage:"inconclusive"})).items[0].control,"INCONCLUSIVE")
+  for(const change of [{assessment_id:crypto.randomUUID()},{project_id:crypto.randomUUID()},{execution_authorized:true},
+      {actual_target_qualified:true},{security_verdict:"PASS"},{coverage:"unassessed"},{revision:"v2"},
+      {evidence_sha256:null},{raw:"hidden"},{reporter:changed},{reporter:{...reporter,committed:true}},
+      {reporter:{...reporter,complete:false}},{reporter:{...changed,decision:"denied"},synthetic_control:"FAIL"},
+      {editor:{...editor,cleanup_verified:false}},{editor:{...editor,execution_id:reporter.execution_id}},
+      {editor:{...editor,decision:"denied"}},{synthetic_control:"PASS",reporter:conflict}])
+    await assert.rejects(read(change),error=>error instanceof PortalError && error.code==="invalid-response")
+  await assert.rejects(read({},summary.run_id),PortalError)
 })

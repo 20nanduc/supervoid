@@ -75,7 +75,7 @@ class SyntheticIdentity:
 
 
 @contextmanager
-def serve(assets, *, workspace=None):
+def serve(assets, *, workspace=None, evidence_policy=None):
     with TemporaryDirectory(prefix="supervoid-development-") as tmp, ExitStack() as stack:
         folder = Path(tmp)
         transport = None
@@ -97,6 +97,11 @@ def serve(assets, *, workspace=None):
             portal=Portal(FixturePortal(projects)),objective_preview=catalog,assessment_service=Assessments(drafts),
             assessment_browser_transport=True,review_drafts=True)
         cert, key = temporary_certificate(folder,transport)
+        if evidence_policy is not None:
+            if workspace is None:
+                raise ValueError("persistent review storage required")
+            from review_evidence import attach_reviews
+            attach_reviews(api,projects,identity.access,catalog,cert.read_bytes(),evidence_policy)
         ports = []
         for tls in (False,True):
             sock = stack.enter_context(socket.socket())
@@ -132,12 +137,20 @@ def main():
     mode.add_argument("--resume",type=Path,help="Start an existing synthetic workspace")
     mode.add_argument("--backup",type=Path,help="Snapshot a stopped workspace without its key")
     mode.add_argument("--restore",type=Path,help="Restore a snapshot under a new installation identity")
+    mode.add_argument("--enable-evidence",type=Path,help="Back up and upgrade a stopped synthetic workspace")
+    parser.add_argument("--evidence-policy",type=Path,help="Enable signed synthetic reviews on a version 2 workspace")
     parser.add_argument("--destination",type=Path)
     args = parser.parse_args()
     if not (sys.flags.isolated and sys.dont_write_bytecode):
         sys.exit("Use -I -B with this development command.")
-    if bool(args.backup or args.restore) != bool(args.destination):
-        parser.error("--destination is required only for backup and restore")
+    if bool(args.backup or args.restore or args.enable_evidence) != bool(args.destination):
+        parser.error("backup, restore and evidence upgrade require a new destination")
+    if args.evidence_policy and not args.resume:
+        parser.error("an evidence policy requires --resume")
+    if args.enable_evidence:
+        review_store.backup(args.enable_evidence,args.destination,enable_evidence=True)
+        print("Workspace upgraded. Protect the separate pre-upgrade snapshot.")
+        return
     if args.backup:
         review_store.backup(args.backup,args.destination)
         print("Snapshot complete. Keep the private database and its checksum together.")
@@ -150,7 +163,7 @@ def main():
         sys.exit("Use a private interactive terminal. Redirection is disabled.")
     assets,_ = load_assets(ROOT/"supervoid-frontend/dist")
     workspace = review_store.initialize(args.init) if args.init else args.resume
-    with serve(assets,workspace=workspace) as (browser,port,cert,identity):
+    with serve(assets,workspace=workspace,evidence_policy=args.evidence_policy) as (browser,port,cert,identity):
         if workspace is None:
             print("Disposable synthetic portal. Closing this session removes the portal database and certificate.")
         else:

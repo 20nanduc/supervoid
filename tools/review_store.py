@@ -28,6 +28,26 @@ CREATE TABLE synthetic_installation (
     transport TEXT NOT NULL, location TEXT NOT NULL);
 PRAGMA user_version=1;
 """
+EVIDENCE = """
+CREATE TABLE evidence_request (
+    run_id TEXT PRIMARY KEY,
+    assessment_id TEXT NOT NULL REFERENCES fixture_assessment(assessment_id),
+    owner TEXT NOT NULL,
+    policy TEXT NOT NULL,
+    request_hash TEXT NOT NULL UNIQUE,
+    registered_at INTEGER NOT NULL);
+CREATE TABLE signed_review (
+    run_id TEXT PRIMARY KEY REFERENCES evidence_request(run_id),
+    assessment_id TEXT NOT NULL REFERENCES fixture_assessment(assessment_id),
+    owner TEXT NOT NULL,
+    policy TEXT NOT NULL,
+    request_hash TEXT NOT NULL UNIQUE,
+    reporter_execution TEXT NOT NULL UNIQUE,
+    editor_execution TEXT NOT NULL UNIQUE,
+    report_hash TEXT NOT NULL UNIQUE,
+    packet BLOB NOT NULL CHECK(length(packet) BETWEEN 1 AND 16384));
+PRAGMA user_version=2;
+"""
 DB = "review.sqlite"
 KEY = "transport.pem"
 LOCK = "instance.lock"
@@ -107,9 +127,10 @@ def _schema(db):
 
 
 def _validate(db):
-    check(db.execute("PRAGMA user_version").fetchone()==(1,))
+    version, = db.execute("PRAGMA user_version").fetchone()
+    check(version in (1,2))
     with closing(sqlite3.connect(":memory:")) as expected:
-        expected.executescript(SCHEMA)
+        expected.executescript(SCHEMA + (EVIDENCE if version==2 else ""))
         check(_schema(db)==_schema(expected))
     check(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)])
     check(not db.execute("PRAGMA foreign_key_check").fetchall())
@@ -193,8 +214,11 @@ def open_store(path, *, serving=True):
         yield _ExistingProjects(folder/DB),organization,user,key
 
 
-def backup(path, destination):
+def backup(path, destination, *, enable_evidence=False):
     with open_store(path,serving=False) as (projects,_,_,_):
+        if enable_evidence:
+            with projects.connection() as src:
+                check(src.execute("PRAGMA user_version").fetchone()==(1,))
         check(not Path(destination).resolve().is_relative_to(projects.path.parent))
         target = _folder(destination,create=True)
         _create(target/DB)
@@ -202,3 +226,9 @@ def backup(path, destination):
             src.backup(dest)
             _validate(dest)
         _create(target/SEAL,_digest(target/DB).encode())
+        if enable_evidence:
+            # Keep the installation lock through snapshot and transactional upgrade.
+            with projects.connection() as db:
+                db.executescript("BEGIN IMMEDIATE;"+EVIDENCE)
+                _validate(db)
+                db.commit()

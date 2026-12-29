@@ -1,6 +1,6 @@
 # Application graph binding: development candidate
 
-## Live preflight in dev16
+## Live preflight in dev17
 
 Start with the [named review walkthrough](../../docs/I01.md). The installed CLI retrieves
 the exact named draft and reviewed objective over authenticated local TLS. Optional
@@ -11,7 +11,7 @@ never promotes a name match or developer selection to verified evidence.
 
 ### Connect a named draft to a local input contract
 
-Use the installed dev16 command from the selected draft. Replace the capitalized
+Use the installed dev17 command from the selected draft. Replace the capitalized
 placeholders with values from your trusted local session and synthetic application.
 Use a private working folder. Each file must be a regular file of 1 to 65,536 bytes.
 
@@ -40,6 +40,16 @@ Use new files for new decisions. Optional passive baseline and context inputs mu
 be repeated unchanged through review. A consistent selection provides no authorization
 or verified capability. The separate fixed lab uses a built-in profile and the same
 resolver. It cannot consume arbitrary application receipts or invoke the supplied code.
+
+### Signed evidence review
+
+Dev17 adds the installed `supervoid-evidence` command for the synthetic I01
+receipt profile. Use an environment with the approved cryptography dependency
+from the portal development environment. The offline core install alone does
+not include that dependency. See the [evidence walkthrough](../../docs/I01.md#review-signed-synthetic-evidence)
+and the [receipt contract](../../docs/I01_EVIDENCE.md). Receipt verification
+cannot start an application or confer authority. The fixed native lab and
+older local reports retain their separate commands and storage.
 
 ## Declaration preflight development candidate
 
@@ -183,7 +193,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev16-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev17-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```

@@ -326,7 +326,12 @@ def main(argv=None):
     artifact.add_argument("--propose-review",help="Write unique, unverified choices to a new local file")
     artifact.add_argument("--save-connection",help="Save a complete reviewed connection in a new local file")
     artifact.add_argument("--check-connection",help="Recompute and compare an existing local connection")
+    parser.add_argument("--prepare-evidence",help="Write a scoped request for independent synthetic receipts")
+    parser.add_argument("--evidence-policy",help="Operator-provisioned policy for the receipt request")
     args = parser.parse_args(argv)
+    if args.prepare_evidence is not None or args.evidence_policy is not None:
+        if not (args.prepare_evidence and args.evidence_policy and args.connect and args.check_connection):
+            parser.error("evidence requests require a policy and a live connection check")
     if args.connect:
         if (args.portal_port is None or not args.environment or not args.configuration_file or
                 not ((args.workflow_file and args.input_schema and args.python_source is None) or
@@ -374,7 +379,7 @@ def main(argv=None):
                                   baseline=read(args.baseline) if args.baseline is not None else None,
                                   baseline_context=read(args.baseline_context) if args.baseline_context is not None else None,
                                   mapping_review=read(args.mapping_review) if args.mapping_review is not None else None,
-                                  measurements=measurements,**options)
+                                  measurements=measurements,evidence_scope=bool(args.prepare_evidence),**options)
             if args.propose_review is not None:
                 save_new(args.propose_review,review_template(result["connection"]))
             if args.save_connection is not None:
@@ -384,13 +389,18 @@ def main(argv=None):
                 if _digest(current)!=_digest(_json_document(read(args.check_connection))):
                     raise ValueError("local connection changed")
                 result["connection_check"]="matches-current-preflight"
+                if args.prepare_evidence:
+                    from .evidence import prepare
+                    request = prepare(current,result["evidence_scope"],_json_document(read(args.evidence_policy)))
+                    save_new(args.prepare_evidence,request)
+                    result["evidence_request"] = request
         elif args.assessment_record:
             result = preview_assessment_objective(_json_document(_read_bounded(args.assessment_record)),
                 _json_document(_read_bounded(args.objective)), manifest,
                 expected_objective_digest=args.objective_digest, **options)
         else:
             result = preview(_draft(_read_bounded(args.draft)), manifest, **options)
-    except (ValueError, TypeError, KeyError, UnicodeError, OSError, RecursionError):
+    except (ValueError, TypeError, KeyError, UnicodeError, OSError, RecursionError, ImportError):
         print("Preflight refused. Check draft, application scope and declarations.", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2))

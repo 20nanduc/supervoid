@@ -13,7 +13,7 @@ import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
 import { createPortalClient, matchesLocalReport, PortalError, reviewCommands } from "./supervoid/portal-client"
-import type { AssessmentDraft, AssessmentPage, LabEntry, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
+import type { AssessmentDraft, AssessmentPage, EvidencePage, EvidenceReview, LabEntry, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
 import { isLocalPortalOrigin } from "./supervoid/origin"
@@ -329,6 +329,20 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
       <p>Selections remain unverified. This review grants no execution authority.</p>
     </details>
     <details>
+      <summary>Review signed synthetic evidence</summary>
+      <p>Requires an upgraded workspace and a separately provisioned policy for this application.
+        Use fresh connection files from the current portal session. These commands cannot start an assessment.</p>
+      <ol>
+        {step("Compare the reviewed connection with the policy and prepare a five-minute receipt request.",commands.prepareEvidence)}
+        {step("Register the request with this portal before collecting receipts. Registration grants no execution permission.",commands.registerEvidence)}
+        {step("Collect signed.json from the authorized synthetic issuers. Verify the packet and save a new local report.",commands.ingestEvidence)}
+        {step("Recheck signatures, decisions and coverage offline.",commands.showEvidence)}
+        {step("Submit the signed evidence for verification, then load signed reviews below.",commands.syncEvidence)}
+      </ol>
+      <p>Sync sends the bounded signed packet, including pseudonymous identifiers, status history and fingerprints.
+        Keep signing keys, raw inputs and personal data out of the packet.</p>
+    </details>
+    <details>
       <summary>Run the disposable review lab</summary>
       <p>Only the fixed synthetic lab can run. It uses its own connection and never loads your application.
         Start in the Supervoid checkout. Choose a new private sibling folder for each attempt.</p>
@@ -342,6 +356,78 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
       <p>A synthetic result cannot establish the security of your application.</p>
     </details>
   </>
+}
+
+function SignedReview({item}:{item:EvidenceReview}) {
+  const [message,setMessage]=useState("")
+  const selection=useRef(0)
+  async function compare(file:File|undefined) {
+    const current=++selection.current
+    setMessage(file?"Comparing file…":"")
+    if(!file)return
+    try {
+      const same=await matchesLocalReport(file,item.report_sha256)
+      if(selection.current===current)setMessage(same?"Report digest matches.":"Report digest differs.")
+    } catch { if(selection.current===current)setMessage("Could not compare the file.") }
+  }
+  return <article>
+    <h4>Synthetic control · {item.control}</h4>
+    <p>Coverage {item.coverage} · Recovery {item.recovery}</p>
+    {item.prior_installation && <p>Archived from an earlier installation.</p>}
+    <p>Run <code>{item.run_id}</code></p>
+    {item.recovery==="quarantine" && <p role="alert">Keep the affected resources isolated until cleanup is verified.</p>}
+    {item.control==="INCONCLUSIVE" && <p>{item.reporter.decision==="denied" &&
+      (item.reporter.committed || item.reporter.transaction_count>0)
+      ?"The denial conflicts with commit evidence. Independent review is required."
+      :"Resolve missing or conflicting evidence before drawing a conclusion."}</p>}
+    {item.control==="FAIL" && <p>Check the reporting actor’s permissions at the review write boundary.</p>}
+    <details>
+      <summary>Review decisions and compare the local file</summary>
+      {(["reporter","editor"] as const).map(role=>{
+        const record=item[role]
+        return <div key={role}>
+          <h5>{role==="reporter"?"Restricted reporter":"Editor control"}</h5>
+          <p>{record.decision} · {record.before} → {record.after} · Committed transitions {record.transaction_count}</p>
+          <p>Execution <code>{record.execution_id}</code></p>
+        </div>
+      })}
+      <dl style={{overflowWrap:"anywhere"}}>
+        <dt>Application fingerprint</dt><dd>{item.application_sha256}</dd>
+        <dt>Policy SHA-256</dt><dd>{item.policy_sha256}</dd>
+        <dt>Connection SHA-256</dt><dd>{item.connection_sha256}</dd>
+        <dt>Evidence SHA-256</dt><dd>{item.evidence_sha256}</dd>
+        <dt>Report SHA-256</dt><dd>{item.report_sha256}</dd>
+      </dl>
+      <label>Compare local evidence report without uploading
+        <input type="file" accept=".json,application/json" onChange={e=>void compare(e.target.files?.[0])}/>
+      </label>
+      <p role="status">{message}</p>
+    </details>
+  </article>
+}
+
+function EvidenceHistory({client,draft}:{client:PortalClient;draft:AssessmentDraft}) {
+  const [page,setPage]=useState<EvidencePage|null>(null)
+  const [message,setMessage]=useState("")
+  const [request,setRequest]=useState<{after:string|null}|null>(null)
+  useEffect(()=>{
+    if(!request)return
+    const abort=new AbortController()
+    setPage(null);setMessage("Checking evidence history…")
+    client.evidenceHistory(draft,request.after,abort.signal)
+      .then(value=>{if(!abort.signal.aborted){setPage(value);setMessage(value.items.length?"":"No signed reviews for this policy.")}})
+      .catch(reason=>{if(!abort.signal.aborted)setMessage(reason instanceof PortalError && reason.code==="not-found"
+        ?"Signed reviews are unavailable. Check the workspace policy and current project access.":assessmentError(reason))})
+    return ()=>abort.abort()
+  },[client,draft,request])
+  return <section aria-label="Signed synthetic reviews">
+    <h3>Signed synthetic reviews</h3>
+    <p>Requires an evidence policy. Signatures identify the configured issuers. These checks cannot qualify a real application.</p>
+    <Button variant="outline" onClick={()=>setRequest({after:null})}>{request?"Refresh signed reviews":"Load signed reviews"}</Button>
+    <p role="status">{message}</p>
+    {page?.items.map(item=><SignedReview item={item} key={item.report_sha256}/>)}
+    {page?.next_after && <Button variant="outline" onClick={()=>setRequest({after:page.next_after})}>Next signed reviews</Button>}
+  </section>
 }
 
 function LabReferences({client,draft}:{client:PortalClient;draft:AssessmentDraft}) {
@@ -483,6 +569,7 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
             {objective.objective_id==="AE-OBJ-001" && objective.revision==="v1" && <>
               <ReviewGuide projectId={projectId} draft={selected} card={objective}/>
               <LabReferences key={selected.assessment_id} client={client} draft={selected}/>
+              <EvidenceHistory key={"signed-"+selected.assessment_id} client={client} draft={selected}/>
             </>}
           </>}
         </section>}

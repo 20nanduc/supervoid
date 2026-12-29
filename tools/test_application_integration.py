@@ -41,6 +41,7 @@ def main():
     from test_portal_assessment_candidate import PortalAssessmentTests
     from test_assessment_preflight_contract import AssessmentPreflightContractTests
     from test_live_preflight import LivePreflightTests
+    from test_signed_review import EvidenceJourney, ReceiptChecks
     suite = unittest.TestSuite()
     expected = ((LivePreflightTests, {
         "test_restart_reauthenticates_without_losing_named_outbox_or_history",
@@ -71,6 +72,9 @@ def main():
         "test_pinned_catalog_v1_reaches_preflight_without_aliasing",
         "test_session_listing_checks_identity_order_and_scope",
         "test_scoped_descriptor_to_installed_preview"}))
+    expected += ((ReceiptChecks,{"test_denial_commit_reversal_unknown_and_editor_control",
+                                 "test_receipt_tampering_identity_scope_policy_clock_and_budget"}),
+                 (EvidenceJourney,{"test_installed_evidence_workspace_upgrade_sync_restore_and_revocation"}))
     if args.with_langgraph:
         from test_live_preflight import LangGraphPreflightTests
         expected += ((LangGraphPreflightTests, {
