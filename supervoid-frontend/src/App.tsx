@@ -333,7 +333,7 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
         {step("Only if the matches are correct, replace PROPOSAL_SHA256 to save the three connection files.",mapping.accept)}
       </ol>
       <p>For exported tools, custom labels or JSON input, see APPLICATION_REVIEW.md. Repeat the same file
-        options for requirements, plan and start. These choices remain unverified. Continue to your own test records below.</p>
+        options for requirements, plan, start and bind. These choices remain unverified. Continue to your own test records below.</p>
     </details>}
     <details>
       <summary>Review local capability mappings</summary>
@@ -355,6 +355,7 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
         {step("Verify your connection and export the identifiers the policy owner needs.",app.requirements)}
         {step("After enabling the policy, refresh the connection and inspect the scoped plan.",app.plan)}
         {step("Review the conditions. Replace PLAN_SHA256 with the exact plan digest to register the review.",app.start)}
+        {mapping && step("For lifecycle v2, obtain the owner approval and isolation provider’s observation lease. Bind the two isolated instances to this draft. This grants no execution permission.",mapping.bind)}
         {mapping && step("Check the registration and missing records. Provide your local receipt files as they arrive.",mapping.status)}
         {step("Obtain the independent owner, examiner and isolation receipts and the normalized audit export.",app.collect)}
         {step("Verify the canonical application report offline.",app.show)}
@@ -413,6 +414,12 @@ function SignedReview({item,application}:{item:EvidenceReview;application:boolea
   return <article>
     <h4>{application?"Application control":"Synthetic control"} · {item.control}</h4>
     <p>Coverage {item.coverage} · Recovery {item.recovery}</p>
+    {item.lifecycle ? <>
+      <p>Passive observation {item.lifecycle.observation_complete?"complete":"incomplete"} ·
+        State restoration {item.lifecycle.state_verified?"verified":"unverified"}</p>
+      {item.lifecycle.revocation_reported && <p role="alert">Provider reported revocation. Keep this result inconclusive.</p>}
+      <p>Observation lease digest <code>{item.lifecycle.lease_sha256}</code></p>
+    </> : application && <p>Earlier evidence profile. No lifecycle reconciliation is available.</p>}
     {item.prior_installation && <p>Archived from an earlier installation.</p>}
     <p>Run <code>{item.run_id}</code></p>
     {item.recovery==="quarantine" && <p role="alert">Keep the affected resources isolated until cleanup is verified.</p>}

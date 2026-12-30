@@ -143,14 +143,14 @@ test('installed guide uses only scoped workspace commands for the identical revi
 test('automatic connection and review controls are bound to this draft',()=>{
   const guide=(draft=record,card=fixture.objective)=>connectionCommands(record.project_id,draft,card)
   const steps=guide({...record,name:"unsafe-user-string"})
-  assert.deepEqual(Object.keys(steps),["discover","accept","status","cancel"])
+  assert.deepEqual(Object.keys(steps),["discover","accept","bind","status","cancel"])
   assert.equal(steps.accept,steps.discover+" --accept-proposal PROPOSAL_SHA256")
   for(const [name,command] of Object.entries(steps)){
     assert.ok(command.startsWith("supervoid assessment application "))
     assert.ok(command.includes("--project-id "+record.project_id+" --assessment-id "+record.assessment_id))
     assert.doesNotMatch(command,/unsafe-user-string|--token|synthetic|assessment lab|tools\//)
     assert.equal(command.includes("--confirm-cancel"),name==="cancel")
-    assert.equal(command.includes("--expected-plan"),["status","cancel"].includes(name))
+    assert.equal(command.includes("--expected-plan"),["bind","status","cancel"].includes(name))
   }
   assert.equal(guide({...record,execution_authorized:true}),null)
   assert.equal(guide({...record,project_id:record.assessment_id}),null)
@@ -197,6 +197,24 @@ test('signed reviews enforce the selected draft, control semantics and non-execu
     return client.evidenceHistory(record)
   }
   assert.equal((await read()).items[0].control,"PASS")
+  const {synthetic_control,...common}=summary
+  const lifecycle={observation_complete:true,state_verified:true,revocation_reported:false,lease_sha256:digest}
+  const review=async(update={})=>{
+    const client=createPortalClient(async(path)=>{
+      assert.ok(path.endsWith("/application-reviews"))
+      const current={...common,application_control:"PASS",profile:"application-i01-lifecycle-v2",lifecycle,...update}
+      return response({items:[{report_sha256:digest,prior_installation:false,summary:current}],next_after:null},200)
+    },()=>null,true)
+    return (await client.evidenceHistory(record,null,undefined,true)).items[0]
+  }
+  assert.deepEqual((await review()).lifecycle,lifecycle)
+  const revoked={...lifecycle,revocation_reported:true}
+  const inconclusive={application_control:"INCONCLUSIVE",coverage:"inconclusive",recovery:"quarantine"}
+  assert.equal((await review({...inconclusive,lifecycle:revoked})).control,"INCONCLUSIVE")
+  for(const update of [{lifecycle:revoked},{lifecycle:{...lifecycle,state_verified:false}},
+    {lifecycle:{...lifecycle,observation_complete:false}},{lifecycle:{...lifecycle,lease_sha256:"foreign"}},
+    {lifecycle:null},{profile:"application-i01-conformance-v1"},{profile:"application-i01-lifecycle-v3"}])
+    await assert.rejects(review(update),PortalError)
   const changed={...reporter,committed:true,transaction_count:2,decision:"allowed",outcome:"FAIL"}
   assert.equal((await read({reporter:changed,synthetic_control:"FAIL"})).items[0].control,"FAIL")
   const conflict={...changed,decision:"denied",outcome:"INCONCLUSIVE"}

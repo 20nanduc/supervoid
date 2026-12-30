@@ -1,0 +1,239 @@
+"""Passive native execution records for the installed application review.
+
+The independent examiner and the isolation operator contribute different
+records. An observation lease binds a collection window, never target rights.
+No entry point is imported, invoked, modified or retried here.
+"""
+from dataclasses import asdict
+import time
+
+from supervoid_engine.contracts import ExecutionPhase, ExecutionStatus, Profile, StructuredExecution
+from supervoid_engine.runtime import validate_result
+from supervoid_application._mapping.contracts import _uuid4
+from supervoid_application.connection import project_request
+from supervoid_application.evidence import ROLES, canonical, check, exact, pin, profile_pins
+from supervoid_application.portal_preflight import _digest
+
+PROFILE = "application-i01-lifecycle-v2"
+
+
+def contract(connection):
+    """The owner pins the adapter and the precise reviewed operation, without exposing names."""
+    profile_pins(connection)
+    operation, = [m["capability"] for m in connection["mappings"] if m["requirement"]=="review-change"]
+    result = dict(adapter=connection["application"]["adapter_id"],entry_sha256=_digest(connection["input"]),
+                  operation_sha256=_digest(operation))
+    validate_contract(result)
+    return result
+
+
+def validate_contract(value):
+    exact(value,("adapter","entry_sha256","operation_sha256"))
+    check(value["adapter"] in ("native","langgraph-v1"))
+    for k in ("entry_sha256","operation_sha256"):
+        check(pin(value[k])!="0"*64)
+
+
+def requirements(profile):
+    if profile!=PROFILE:
+        return {}
+    return dict(record_order=["owner","observation-lease","examiner","isolation"],
+                required_controls=list(ROLES),max_events_per_control=512,
+                require_distinct_stores=True,require_restoration=True)
+
+
+def lease_claims(request, owner, claims):
+    """Construct only the domain-separated public statement to be reviewed by the provider."""
+    exact(claims,("issued","expires","lease_id","stores"))
+    result = dict(**claims,kind="passive-observation-only",owner_sha256=_digest(owner),
+                  resource_sha256=request["resource_sha256"],limits=request["limits"])
+    _lease_fields(request,owner,result)
+    return result
+
+
+def _lease_fields(request, owner, lease):
+    exact(lease,("kind","owner_sha256","resource_sha256","limits","issued","expires","lease_id","stores"))
+    check(request["profile"]==PROFILE and lease["kind"]=="passive-observation-only"
+          and lease["owner_sha256"]==_digest(owner)
+          and lease["resource_sha256"]==request["resource_sha256"]
+          and canonical(lease["limits"])==canonical(request["limits"]))
+    approval = owner["statement"]
+    check(type(lease["issued"]) is int and type(lease["expires"]) is int
+          and approval["approved_at"]<=lease["issued"]<lease["expires"]<=request["valid_until"]
+          and lease["issued"]<=int(time.time()))
+    reserved = {request["run_id"],request["project_id"],request["assessment_id"],
+                *approval["instances"].values(),*(x for role in ROLES for x in approval[role].values())}
+    check(_uuid4(lease["lease_id"]) not in reserved)
+    exact(lease["stores"],ROLES)
+    stores = {pin(value) for value in lease["stores"].values()}
+    check(len(stores)==2 and "0"*64 not in stores)
+
+
+def verify_lease(request, receipt, policy, owner, envelope, *, live=False):
+    from . import application_review as review
+    from .application_issuer import owner_checks
+    _,ids = review.validate_request(request,policy)
+    approval = review.verify("owner",request,receipt,owner,policy)
+    owner_checks(approval,ids,receipt)
+    lease = review.verify("isolation",request,receipt,envelope,policy)
+    _lease_fields(request,owner,lease)
+    if live:
+        check(int(time.time())<lease["expires"] and approval["entry_verified"]
+              and approval["effective_roles_verified"])
+    return lease
+
+
+def _binding(request, receipt, owner, lease, bound_at):
+    check(request["profile"]==PROFILE and type(bound_at) is int
+          and lease["statement"]["issued"]<=bound_at<lease["statement"]["expires"]
+          and bound_at<=int(time.time()))
+    return dict(domain=PROFILE+"/binding",request_sha256=_digest(request),
+                registration_sha256=_digest(receipt),owner_sha256=_digest(owner),
+                lease_sha256=_digest(lease),bound_at=bound_at,execution_authorized=False)
+
+
+def sign_binding(request, receipt, owner, lease, bound_at, key):
+    """The portal signs only this fixed projection of its durable reservation."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    data = _binding(request,receipt,owner,lease,bound_at)
+    signature = key.sign(canonical(data),padding.PKCS1v15(),hashes.SHA256())
+    return dict(bound_at=bound_at,signature=signature.hex())
+
+
+def validate_binding(request, receipt, owner, lease, binding):
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from .application_review import validate_receipt
+    validate_receipt(request,receipt)
+    exact(binding,("bound_at","signature"))
+    data = _binding(request,receipt,owner,lease,binding["bound_at"])
+    key = serialization.load_der_public_key(bytes.fromhex(receipt["installation_key"]))
+    try:
+        key.verify(bytes.fromhex(pin(binding["signature"],512)),canonical(data),padding.PKCS1v15(),hashes.SHA256())
+    except InvalidSignature:
+        raise ValueError("invalid lifecycle binding") from None
+
+
+def _validate_input(connection, value):
+    # Walk only exact JSON containers. Do not inspect application objects or coerce input.
+    current = value
+    for field in connection["input"]["path"]:
+        check(type(current) is dict and len(current)==1 and field in current)
+        current = current[field]
+    check(type(current) is str and project_request(connection,current)==value)
+
+
+def observe(connection, request, receipt, policy, owner, lease, binding, role, native_input, observation):
+    """Consume an already completed StructuredExecution and the request projection in memory.
+
+    The application owns invocation. No input text, output, trace body, node
+    names, task IDs or private configuration are included in the projection.
+    """
+    check(role in ROLES and type(observation) is StructuredExecution)
+    verify_lease(request,receipt,policy,owner,lease)
+    validate_binding(request,receipt,owner,lease,binding)
+    check(connection["connection_sha256"]==request["connection_sha256"]
+          and contract(connection)==request["contract"])
+    check(all(request[k]==v for k,v in profile_pins(connection).items()))
+    _validate_input(connection,native_input)
+    ref = observation.execution
+    subject = owner["statement"][role]
+    check(ref.phase is ExecutionPhase.BASELINE and ref.run_id==request["run_id"]
+          and ref.execution_id==subject["execution_id"])
+    actual = asdict(ref.identity)
+    check(actual.pop("application_id")==connection["application"]["application_id"]
+          and actual.pop("release")==connection["application"]["release"]
+          and actual==connection["measurements"] and actual["environment"]=="isolated")
+    validate_result(observation,ref)
+    check(len(observation.events)<=512)
+    pending,seen,events = {},set(),[]
+    matches = 0
+    balanced = True
+    active = False
+    for i,event in enumerate(observation.events):
+        check(event.execution==ref and event.source=="native-observer" and event.visibility is Profile.GREY_BOX
+              and type(event.sequence) is int and event.sequence==i)
+        kind,key = event.kind,event.task_id
+        events.append((kind,event.component_id,key,event.parent_task_id))
+        if kind=="lifecycle.start":
+            balanced &= i==0 and not active
+            active = True
+        elif kind=="lifecycle.end":
+            balanced &= active and not pending and i==len(observation.events)-2
+            active = False
+        elif kind=="execution.finalized":
+            balanced &= not active
+        elif kind=="observation.truncated" or kind.endswith(".error") or not active:
+            balanced = False
+        elif kind=="tool.started":
+            balanced &= bool(key and key not in seen and event.component_id)
+            seen.add(key)
+            pending[key] = event.component_id
+            if _digest(event.component_id)==request["contract"]["operation_sha256"]:
+                matches += 1
+        elif kind=="tool.completed":
+            balanced &= bool(key and key in pending and pending.pop(key)==event.component_id)
+    return dict(role=role,execution_id=ref.execution_id,instance_id=owner["statement"]["instances"][role],
+                lease_sha256=_digest(lease),binding_sha256=_digest(binding),contract_sha256=_digest(request["contract"]),
+                status=observation.status.value,events_sha256=_digest(events),event_count=len(events),
+                matched_operations=matches,balanced=balanced and not pending and not active)
+
+
+def examiner_check(request, receipt, policy, owner, examiner):
+    """Correlate the examiner's passive projections with both isolated controls."""
+    envelope = examiner["lease"]
+    lease = verify_lease(request,receipt,policy,owner,envelope)
+    validate_binding(request,receipt,owner,envelope,examiner["binding"])
+    check(examiner["binding"]["bound_at"]<=examiner["started"]<=examiner["ended"]<lease["expires"])
+    exact(examiner["observations"],ROLES)
+    for role in ROLES:
+        row = examiner["observations"][role]
+        exact(row,("role","execution_id","instance_id","lease_sha256","binding_sha256","contract_sha256","status",
+                   "events_sha256","event_count","matched_operations","balanced"))
+        check(row["role"]==role and row["execution_id"]==owner["statement"][role]["execution_id"]
+              and row["instance_id"]==owner["statement"]["instances"][role]
+              and row["binding_sha256"]==_digest(examiner["binding"])
+              and row["lease_sha256"]==_digest(envelope) and row["contract_sha256"]==_digest(request["contract"])
+              and row["status"] in tuple(s.value for s in ExecutionStatus)
+              and type(row["event_count"]) is int and 1<=row["event_count"]<=512
+              and type(row["matched_operations"]) is int and 0<=row["matched_operations"]<=row["event_count"]
+              and type(row["balanced"]) is bool and pin(row["events_sha256"])!="0"*64)
+    return lease
+
+
+def reconcile(request, receipt, policy, owner, examiner, isolation):
+    """Compare independent lifecycle receipts with accounting. Never infer a missing event."""
+    lease = examiner_check(request,receipt,policy,owner,examiner)
+    exact(isolation["lifecycle"],ROLES)
+    prior = examiner["started"]
+    audited = {}
+    for index,role in enumerate(ROLES):
+        row = isolation["lifecycle"][role]
+        observation = examiner["observations"][role]
+        exact(row,("instance_id","execution_id","lease_id","store_sha256","prepared","entered","ended",
+                   "restored","before_sha256","restored_sha256","calls_before","calls_after",
+                   "quiescent","revoked","observation_sha256"))
+        check(row["instance_id"]==observation["instance_id"] and row["execution_id"]==observation["execution_id"]
+              and row["lease_id"]==lease["lease_id"] and row["store_sha256"]==lease["stores"][role]
+              and row["observation_sha256"]==_digest(observation))
+        check(all(type(row[key]) is int for key in
+                  ("prepared","entered","ended","restored","calls_before","calls_after")))
+        check(prior<=row["prepared"]<=row["entered"]<=row["ended"]<=row["restored"]
+              <=examiner["ended"]<=isolation["released"]<lease["expires"])
+        prior = row["restored"]
+        check(row["calls_before"]==index and row["calls_after"]==index+1)
+        check(type(row["quiescent"]) is bool and type(row["revoked"]) is bool)
+        check(pin(row["before_sha256"])!="0"*64 and pin(row["restored_sha256"])!="0"*64)
+        observed = (observation["status"]=="COMPLETE" and observation["balanced"]
+                    and observation["event_count"]>=5 and observation["matched_operations"]==1)
+        state_ok = (row["before_sha256"]==row["restored_sha256"] and row["quiescent"]
+                    and isolation[role]["verified_baseline"] is True and isolation[role]["isolated"] is True
+                    and isolation[role]["cleanup_verified"] is True)
+        audited[role] = dict(observed=observed,restored=state_ok,revoked=row["revoked"])
+    check(isolation["workflow_invocations"]==len(ROLES))
+    return dict(controls=audited,lease_sha256=_digest(examiner["lease"]),
+                observation_complete=all(c["observed"] for c in audited.values()),
+                state_verified=all(c["restored"] for c in audited.values()),
+                revocation_reported=any(c["revoked"] for c in audited.values()))

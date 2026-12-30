@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc5 · private development candidate · external testing pending approval**
+**0.2.1rc6 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -60,7 +60,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc5, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc6, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -85,7 +85,10 @@ Scripts or bin by absolute path. Never put a token in a command or project file.
    resource before saving the choices. Stop on ambiguous or conflicting mappings.
    A receipt records a selection. No application code runs during preflight.
 5. For your own application, follow APPLICATION_REVIEW.md and use the application
-   panel in this draft. No lab result can substitute for your own records.
+   panel in this draft. Automatic connections require the v2 passive lifecycle
+   policy and a version 4 workspace. Upgrade an older workspace once with
+   enable-application and retain the private backup. The CLI binds evidence only.
+   No lab result can substitute for your own records.
 6. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
    separate connection and plan before pasting their digests. Use a fresh review-01
    output name for each attempt, consistently across the commands. Only the explicit
@@ -130,7 +133,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev17 application wheel and
-the rc5 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc6 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks
@@ -162,5 +165,6 @@ against temporary loopback data. It makes no claim about visual browser operatio
 "../Supervoid CLI/bin/python" -I -B tools/test_application_records.py
 "../Supervoid CLI/bin/python" -I -B tools/test_auto_connect.py
 "../Supervoid CLI/bin/python" -I -B tools/test_application_status.py
+"../Supervoid CLI/bin/python" -I -B tools/test_passive_lifecycle.py
 "../Supervoid CLI/bin/python" -I -B tools/test_installed_workspace.py
 ```

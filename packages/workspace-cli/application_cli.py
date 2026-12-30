@@ -81,8 +81,25 @@ def execute(args):
         return connect(args,data,peer,read_inputs(args),persist)
     if action=="requirements":
         data,peer,scope,_ = live(args)
-        return review.requirements(current(args,data,peer),scope)
+        return review.requirements(current(args,data,peer),scope,require_lifecycle=args.require_lifecycle)
     policy = review.trusted(load(args.policy),args.policy_sha256,active=action!="show")
+    if action=="bind":
+        data,peer,scope,submit = live(args)
+        plan,receipt = load(args.plan),load(args.registration)
+        check(_digest(plan)==pin(args.expected_plan))
+        review.validate_request(plan,policy,scope=scope)
+        connection = current(args,data,peer)
+        check(plan["connection_sha256"]==connection["connection_sha256"])
+        review.check_connection(connection,scope,plan)
+        owner,lease = load(args.owner),load(args.lease)
+        review.lifecycle.verify_lease(plan,receipt,policy,owner,lease,live=True)
+        if Path(args.out).exists():
+            review.lifecycle.validate_binding(plan,receipt,owner,lease,load(args.out))
+        result = submit(dict(action="bind",request=plan,registration=receipt,owner=owner,lease=lease))
+        review.lifecycle.validate_binding(plan,receipt,owner,lease,result)
+        persist(args.out,result)
+        return dict(state="observation-bound",run_id=plan["run_id"],binding_sha256=_digest(result),
+                    expires=lease["statement"]["expires"],execution_authorized=False,security_verdict=None)
     if action in ("status","cancel"):
         _,_,scope,submit = live(args)
         plan,receipt = load(args.plan),load(args.registration)
@@ -118,7 +135,19 @@ def execute(args):
         def optional(path):
             return load(path) if path else None
         signature = read_local(args.signature).decode("ascii").strip() if args.signature else None
-        output = assemble(args.issuer,load(args.claims),plan,registration,policy,
+        claims = load(args.claims)
+        if args.observation_files:
+            check(args.issuer=="examiner" and plan["profile"]==review.lifecycle.PROFILE
+                  and not set(claims).intersection({"lease","binding","observations"}))
+            lease,binding_path,reporter,editor = args.observation_files
+            claims = dict(claims,lease=load(lease),binding=load(binding_path),
+                          observations=dict(reporter=load(reporter),editor=load(editor)))
+        if args.state_files:
+            check(args.issuer=="isolation" and plan["profile"]==review.lifecycle.PROFILE
+                  and "lifecycle" not in claims)
+            reporter,editor = args.state_files
+            claims = dict(claims,lifecycle=dict(reporter=load(reporter),editor=load(editor)))
+        output = assemble(args.issuer,claims,plan,registration,policy,
                           owner=optional(args.owner),examiner=optional(args.examiner),
                           audit=optional(args.audit_export),signature=signature)
         persist(args.out,output)
@@ -136,7 +165,7 @@ def execute(args):
         check(read_local(args.plan)==canonical(plan) and _digest(plan)==pin(args.expected_plan)
               and plan["connection_sha256"]==connection["connection_sha256"]
               and int(time.time())<plan["valid_until"])
-        check(all(plan[k]==v for k,v in review.requirements(connection,scope).items()))
+        review.check_connection(connection,scope,plan)
         destination = Path(args.registration)
         if destination.exists():
             review.validate_receipt(plan,load(destination))
@@ -179,18 +208,21 @@ def main(argv=None):
                                      allow_abbrev=False)
     sub = parser.add_subparsers(dest="action",required=True)
     sub.add_parser("policy-digest",allow_abbrev=False).add_argument("--policy",required=True)
-    for name in ("connect","requirements","plan","start","status","cancel","normalize","issuer","collect","show","sync"):
+    for name in ("connect","requirements","plan","start","bind","status","cancel","normalize","issuer","collect","show","sync"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         def field(*names):
             for item in names:
                 cmd.add_argument("--"+item,required=True)
+        if name=="requirements":
+            cmd.add_argument("--require-lifecycle",action="store_true",
+                             help="Require passive observation and lifecycle receipts for manual mappings too")
         if name not in ("connect","requirements"):
             field("policy","policy-sha256")
-        if name in ("connect","requirements","plan","start","status","cancel","sync"):
+        if name in ("connect","requirements","plan","start","bind","status","cancel","sync"):
             field("portal-cert","project-id","assessment-id")
             cmd.add_argument("--portal-port",type=int,required=True)
             cmd.add_argument("--token-stdin",action="store_true")
-        if name in ("connect","requirements","plan","start"):
+        if name in ("connect","requirements","plan","start","bind"):
             field("configuration-file","application-id")
             cmd.add_argument("--tools",help="Local JSON tool catalog")
             cmd.add_argument("--vocabulary",help="Local JSON role aliases")
@@ -214,10 +246,12 @@ def main(argv=None):
             cmd.add_argument("--input-rules")
             cmd.add_argument("--baseline")
             cmd.add_argument("--baseline-context")
-        if name in ("plan","start","status","cancel","normalize","issuer","collect"):
+        if name in ("plan","start","bind","status","cancel","normalize","issuer","collect"):
             field("plan")
-        if name in ("start","status","cancel","normalize","issuer","collect"):
+        if name in ("start","bind","status","cancel","normalize","issuer","collect"):
             field("registration","expected-plan")
+        if name=="bind":
+            field("owner","lease","out")
         if name=="status":
             for opt in (*ISSUERS,"audit-export"):
                 cmd.add_argument("--"+opt)
@@ -229,7 +263,10 @@ def main(argv=None):
             field("reporter-record","editor-record","owner","out")
         if name=="issuer":
             field("claims","out")
-            cmd.add_argument("--issuer",choices=ISSUERS,required=True)
+            cmd.add_argument("--issuer",choices=(*ISSUERS,"lease"),required=True)
+            inputs = cmd.add_mutually_exclusive_group()
+            inputs.add_argument("--observation-files",nargs=4,metavar=("LEASE","BINDING","REPORTER","EDITOR"))
+            inputs.add_argument("--state-files",nargs=2,metavar=("REPORTER","EDITOR"))
             for opt in ("owner","examiner","audit-export","signature"):
                 cmd.add_argument("--"+opt)
         if name=="collect":

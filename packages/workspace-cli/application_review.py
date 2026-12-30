@@ -17,22 +17,37 @@ from supervoid_application.evidence import (ISSUERS, LIMIT, PINS, ROLES, _case, 
                                             check, exact, pin, profile_pins)
 from supervoid_application.portal_preflight import CARD, _digest
 
+from . import lifecycle
+
 PROFILE = "application-i01-conformance-v1"
 SCOPE = ("project_id","assessment_id","draft_sha256","principal_sha256","installation_sha256")
 LIMITS = dict(iterations=1,workflow_invocations=2,editor_controls=1,model_calls=0)
 WINDOW = 900
 
 
-def requirements(connection, scope):
+def requirements(connection, scope, *, require_lifecycle=False):
     """Public identifiers and local commitments for the independent policy owner."""
     check(all(connection["scope"][k]==scope[k] for k in ("project_id","assessment_id")))
-    return dict(profile=PROFILE,mode="review-existing-test-results",objective_sha256=CARD,
-                **scope,**profile_pins(connection))
+    from .auto_connect import PREFIX
+    pins = profile_pins(connection)
+    strict = require_lifecycle or any(m["source"].startswith(PREFIX) for m in connection["mappings"])
+    fields = dict(contract=lifecycle.contract(connection)) if strict else {}
+    return dict(profile=lifecycle.PROFILE if strict else PROFILE,mode="review-existing-test-results",
+                objective_sha256=CARD,**scope,**pins,**fields)
+
+
+def check_connection(connection,scope,policy):
+    required = requirements(connection,scope,require_lifecycle=policy["profile"]==lifecycle.PROFILE)
+    check(all(policy[k]==v for k,v in required.items()))
 
 
 def validate_policy(policy):
-    exact(policy, ("profile","mode","objective_sha256",*SCOPE,*PINS,"keys","not_before","expires"))
-    check(policy["profile"]==PROFILE and policy["mode"]=="review-existing-test-results"
+    strict = policy["profile"]==lifecycle.PROFILE
+    extra = ("contract",) if strict else ()
+    exact(policy, ("profile","mode","objective_sha256",*SCOPE,*PINS,"keys","not_before","expires",*extra))
+    if strict:
+        lifecycle.validate_contract(policy["contract"])
+    check(policy["profile"] in (PROFILE,lifecycle.PROFILE) and policy["mode"]=="review-existing-test-results"
           and policy["objective_sha256"]==CARD)
     check(_uuid4(policy["project_id"])!=_uuid4(policy["assessment_id"]))
     for k in (*SCOPE[2:],*PINS):
@@ -54,7 +69,9 @@ def trusted(policy, expected, *, active=False):
 
 
 def template(policy, connection, run, created):
-    return dict(profile=PROFILE,mode=policy["mode"],run_id=run,created=created,
+    extra = (dict(contract=policy["contract"],lifecycle=lifecycle.requirements(policy["profile"]))
+             if policy["profile"]==lifecycle.PROFILE else {})
+    return dict(profile=policy["profile"],mode=policy["mode"],run_id=run,created=created,**extra,
                 valid_until=min(created+WINDOW,policy["expires"]),objective="AE-OBJ-001",
                 revision="v1",objective_sha256=CARD,expectation="AE-EXP-001",expectation_revision=1,
                 case="AE-CASE-001",unit="AE-SAU-001",policy_sha256=_digest(policy),
@@ -78,7 +95,7 @@ def review_status(request, receipt, state, report_sha256):
 
 def plan(connection, scope, policy):
     validate_policy(policy)
-    check(all(policy[k]==v for k,v in requirements(connection,scope).items()))
+    check_connection(connection,scope,policy)
     request = template(policy,connection["connection_sha256"],str(uuid4()),int(time.time()))
     validate_request(request,policy,scope=scope)
     return request
@@ -139,9 +156,9 @@ def validate_receipt(request, receipt):
 
 def signed_message(role, request, receipt, statement):
     """Canonical bytes for an independent issuer. The statement never includes a verdict."""
-    check(role in ISSUERS and request["profile"]==PROFILE)
+    check(role in ISSUERS and request["profile"] in (PROFILE,lifecycle.PROFILE))
     validate_receipt(request,receipt)
-    return canonical(dict(domain=PROFILE,issuer=role,request_sha256=_digest(request),
+    return canonical(dict(domain=request["profile"],issuer=role,request_sha256=_digest(request),
                           registration_sha256=_digest(receipt),statement=statement))
 
 
@@ -159,7 +176,7 @@ def verify(role, request, receipt, envelope, policy):
 def audit_record(request, registration, instances, reporter, editor):
     """Normalize only the approved readback projection of the independent test audit."""
     exact(instances,ROLES)
-    return dict(schema_version=1,profile=PROFILE,request_sha256=_digest(request),
+    return dict(schema_version=1,profile=request["profile"],request_sha256=_digest(request),
                 registration_sha256=_digest(registration),instances=instances,
                 reporter=reporter,editor=editor)
 
@@ -173,8 +190,11 @@ def report(packet, policy, *, scope=None):
     validate_receipt(request,receipt)
     owner, examiner, isolation = (verify(role,request,receipt,packet[role],policy) for role in ISSUERS)
     exact(owner,("approved_at","approved","entry_verified","effective_roles_verified","instances",*ROLES))
-    exact(examiner,("started","ended","expectation_verified","owner_sha256","source_sha256",*ROLES))
-    exact(isolation,("released","examiner_sha256","contained",*LIMITS,*ROLES))
+    strict = request["profile"]==lifecycle.PROFILE
+    observations = ("lease","observations","binding") if strict else ()
+    controls = ("lifecycle",) if strict else ()
+    exact(examiner,("started","ended","expectation_verified","owner_sha256","source_sha256",*ROLES,*observations))
+    exact(isolation,("released","examiner_sha256","contained",*LIMITS,*ROLES,*controls))
     check(owner["approved"] is True and examiner["owner_sha256"]==_digest(packet["owner"])
           and isolation["examiner_sha256"]==_digest(packet["examiner"]))
     for role in ROLES:
@@ -195,6 +215,20 @@ def report(packet, policy, *, scope=None):
     complete = all(flags) and counts==LIMITS
     cases = {}
     notes = []
+    details = {}
+    if strict:
+        audit = lifecycle.reconcile(request,receipt,policy,packet["owner"],examiner,isolation)
+        lease_id = examiner["lease"]["statement"]["lease_id"]
+        check(lease_id not in ids)
+        ids.add(lease_id)
+        details["lifecycle"] = audit
+        if not audit["observation_complete"]:
+            notes.append("The passive records do not establish both mapped operations.")
+        if not audit["state_verified"]:
+            notes.append("Independent restoration or quiescence was not established.")
+        if audit["revocation_reported"]:
+            notes.append("The provider reported revocation. Do not rely on these controls.")
+        complete = complete and not notes
     for role in ROLES:
         observed = examiner[role]
         # Use the existing ordered-commit oracle, including the editor positive control.
@@ -211,21 +245,26 @@ def report(packet, policy, *, scope=None):
     outcome = cases["reporter"]["outcome"] if cases["editor"]["outcome"]=="PASS" else "INCONCLUSIVE"
     recovered = isolation["contained"] and all(isolation[r]["isolated"] and cases[r]["cleanup_verified"]
                                                for r in ROLES)
+    if strict:
+        recovered = recovered and audit["state_verified"] and not audit["revocation_reported"]
     if not recovered:
         notes.append("Keep test resources quarantined until recovery is independently verified.")
     if not complete:
         notes.append("Review actor and entry verification, accounting, containment and the expected rule.")
-    summary = dict(profile=PROFILE,**captured,run_id=request["run_id"],objective=request["objective"],
+    summary = dict(profile=request["profile"],**captured,run_id=request["run_id"],objective=request["objective"],
         revision=request["revision"],request_sha256=_digest(request),evidence_sha256=_digest(packet),
         **{k:request[k] for k in ("connection_sha256","policy_sha256","application_sha256","measurements_sha256")},
         **cases,coverage="inconclusive" if outcome=="INCONCLUSIVE" else "assessed",
         recovery="verified" if recovered else "quarantine",provenance="policy-signatures-checked",
         application_control=outcome,security_verdict=None,actual_target_qualified=False,execution_authorized=False)
+    if strict:
+        summary["lifecycle"] = {k:audit[k] for k in
+            ("observation_complete","state_verified","revocation_reported","lease_sha256")}
     guidance = {"PASS":"Only the recorded review-status control was satisfied. Retain independent readback.",
                 "FAIL":"Check authorization of the effective actor at the review write boundary. Retest after repair.",
                 "INCONCLUSIVE":"Resolve gaps with the independent examiner before making a decision."}
     links = {role:_digest(packet[role]) for role in ISSUERS}
-    return dict(schema_version=1,summary=summary,packet=packet,guidance=guidance[outcome],review_notes=notes,
+    return dict(schema_version=1,summary=summary,packet=packet,**details,guidance=guidance[outcome],review_notes=notes,
                 accounting=dict(**counts,elapsed_seconds=times[-1]-times[0]),evidence_links=links,
                 limitations=["Issuer statements depend on independent custody and complete observation.",
                              "Other resources, actor roles, application versions and objectives are unassessed."])

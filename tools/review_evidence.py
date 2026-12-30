@@ -39,10 +39,12 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
         path = PATH.replace("/evidence-reviews","/application-reviews")
     else:
         validate_policy(policy)
+    strict = application and policy["profile"]==protocol.lifecycle.PROFILE
     policy_id = _digest(policy)
     with projects.connection() as db:
         version, = db.execute("PRAGMA user_version").fetchone()
-        require(version==3 if application else version in (2,3))
+        require(version in (3,4) if application else version in (2,3,4))
+        require(not strict or version==4)
         require(db.execute("SELECT transport FROM synthetic_installation").fetchone()==(instance,))
         require(db.execute("SELECT 1 FROM project WHERE project_id=?",(policy["project_id"],)).fetchone()==(1,))
 
@@ -88,10 +90,59 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                 require(row is not None)
                 return row[0]
 
+            def reserve(body, owner, lease, *, bound_at=None):
+                # A reservation only binds passive records. Never recycle
+                # identifiers from a cancelled, expired or quarantined review.
+                run = body["run_id"]
+                details = lease["statement"]
+                approval = owner["statement"]
+                fields = (details["lease_id"],_digest(lease))
+                rows = [(approval["instances"][role], details["stores"][role],
+                         approval[role]["execution_id"], run, role) for role in ("editor","reporter")]
+                previous = db.execute("SELECT lease_id,lease_hash,bound_at FROM observation_lease WHERE run_id=?",
+                                      (run,)).fetchone()
+                if previous is None:
+                    require(bound_at is None)
+                    now = int(time.time())
+                    if db.execute("SELECT 1 FROM observation_lease WHERE lease_id=? OR lease_hash=?",fields).fetchone():
+                        raise Conflict("lease replay")
+                    for item in rows:
+                        if db.execute("""SELECT 1 FROM observation_instance
+                            WHERE instance=? OR store_hash=? OR execution=?""",item[:3]).fetchone():
+                            raise Conflict("resource conflict")
+                        if db.execute("""SELECT 1 FROM signed_review
+                            WHERE reporter_execution=? OR editor_execution=?""",(item[2],item[2])).fetchone():
+                            raise Conflict("execution replay")
+                    db.execute("INSERT INTO observation_lease VALUES (?,?,?,?)",(run,*fields,now))
+                    db.executemany("INSERT INTO observation_instance VALUES (?,?,?,?,?)",rows)
+                    return now
+                retained = db.execute("SELECT * FROM observation_instance WHERE run_id=? ORDER BY role",(run,)).fetchall()
+                if previous[:2]!=fields or rows!=retained:
+                    raise Conflict("binding mismatch")
+                require(bound_at is None or bound_at==previous[2])
+                return previous[2]
+
             def require_registration(document, registered):
                 if application:
                     issued = document["registration"]
                     require(issued["registered_at"]==registered and issued["nonce"]==nonce(document["request"]["run_id"]))
+                    if strict:
+                        examined = document["examiner"]["statement"]
+                        reserve(document["request"],document["owner"],examined["lease"],
+                                bound_at=examined["binding"]["bound_at"])
+
+            if strict and writing and set(packet)=={"action","request","registration","owner","lease"}:
+                body,receipt,owner,lease = (packet[k] for k in ("request","registration","owner","lease"))
+                require(packet["action"]=="bind")
+                validate(body,policy,scope=scope)
+                _,registered = registration(body)
+                require(registered is not None and registered==receipt["registered_at"]
+                        and receipt["nonce"]==nonce(body["run_id"]))
+                protocol.lifecycle.verify_lease(body,receipt,policy,owner,lease,live=True)
+                if db.execute("SELECT 1 FROM signed_review WHERE run_id=?",(body["run_id"],)).fetchone():
+                    raise Conflict("completed review")
+                bound = reserve(body,owner,lease)
+                return protocol.lifecycle.sign_binding(body,receipt,owner,lease,bound,registration_key)
 
             if control:
                 action,body,receipt = packet["action"],packet["request"],packet["registration"]
@@ -120,6 +171,7 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                     require(saved!=retired and canonical(document)==raw and document["request"]==body
                             and document["registration"]==receipt)
                     result = evaluate(document,policy,scope=scope)
+                    require_registration(document,registered)
                     summary = result["summary"]
                     require(_digest(result)==report_hash and summary["reporter"]["execution_id"]==reporter
                             and summary["editor"]["execution_id"]==editor)
@@ -168,6 +220,9 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                 values = (run,assessment,p.user_id,policy_id,summary["request_sha256"],*ids,digest,canonical(packet))
                 previous = db.execute("SELECT * FROM signed_review WHERE run_id=?",(run,)).fetchone()
                 if previous is None:
+                    if version==4 and db.execute("""SELECT 1 FROM observation_instance
+                        WHERE execution IN (?,?) AND run_id<>?""",(*ids,run)).fetchone():
+                        raise Conflict("execution already reserved")
                     if db.execute("""SELECT 1 FROM signed_review WHERE reporter_execution IN (?,?)
                             OR editor_execution IN (?,?) OR request_hash=?""",(*ids,*ids,values[4])).fetchone():
                         raise Conflict("submission conflict")

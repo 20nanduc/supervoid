@@ -102,6 +102,9 @@ export function connectionCommands(projectId:string,draft:AssessmentDraft,card:O
     ' --plan "application-plan.json" --expected-plan PLAN_SHA256 --registration "registration.json"'
   return Object.freeze({
     discover:connect,accept:connect+" --accept-proposal PROPOSAL_SHA256",
+    bind:command+"bind"+review+' --application-id APP_ID --manifest "application.json" --environment isolated'+
+      ' --configuration-file "settings.json" --python-source "workflow.py" --mapping-review "choices.json"'+
+      ' --connection "connection.json" --owner "owner.json" --lease "lease.json" --out "binding.json"',
     status:command+"status"+review,
     cancel:command+"cancel"+review+" --confirm-cancel"
   })
@@ -362,9 +365,11 @@ function evidenceReview(item:unknown,project:string,id:string,application:boolea
   const row=obj(item,["report_sha256","prior_installation","summary"])
   const hashes=["draft_sha256","principal_sha256","installation_sha256","request_sha256",
     "evidence_sha256","connection_sha256","policy_sha256","application_sha256","measurements_sha256"]
+  const strict=application && typeof row.summary==="object" && row.summary!==null &&
+    "profile" in row.summary && row.summary.profile==="application-i01-lifecycle-v2"
   const s=obj(row.summary,["profile","project_id","assessment_id","run_id","objective","revision",
     "reporter","editor","coverage","recovery","provenance",application?"application_control":"synthetic_control","security_verdict",
-    "actual_target_qualified","execution_authorized",...hashes])
+    "actual_target_qualified","execution_authorized",...hashes,...(strict?["lifecycle"]:[])])
   const run_id=uuid(s.run_id,"invalid-response")
   const reporter=receiptCase(s.reporter,false),editor=receiptCase(s.editor,true)
   const result=application?s.application_control:s.synthetic_control
@@ -376,7 +381,8 @@ function evidenceReview(item:unknown,project:string,id:string,application:boolea
   const coverage=result==="INCONCLUSIVE"?"inconclusive":"assessed"
   const recovery=s.recovery
   if((result!=="PASS" && result!=="FAIL" && result!=="INCONCLUSIVE") ||
-    s.profile!==(application?"application-i01-conformance-v1":"synthetic-i01-evidence-v1") || s.project_id!==project || s.assessment_id!==id ||
+    (!strict && s.profile!==(application?"application-i01-conformance-v1":"synthetic-i01-evidence-v1")) ||
+    s.project_id!==project || s.assessment_id!==id ||
     s.objective!=="AE-OBJ-001" || s.revision!=="v1" || typeof row.prior_installation!=="boolean" ||
     s.actual_target_qualified!==false || s.security_verdict!==null || s.execution_authorized!==false ||
     s.provenance!=="policy-signatures-checked" ||
@@ -386,7 +392,18 @@ function evidenceReview(item:unknown,project:string,id:string,application:boolea
     s.coverage!==coverage ||
     (result!=="INCONCLUSIVE" && (result!==reporter.outcome || editor.outcome!=="PASS" || s.recovery!=="verified")))
     throw new PortalError("invalid-response")
-  return Object.freeze({report_sha256:pin(row.report_sha256),prior_installation:row.prior_installation,
+  let lifecycle=null
+  if(strict){
+    const x=obj(s.lifecycle,["observation_complete","state_verified","revocation_reported","lease_sha256"])
+    if(typeof x.observation_complete!=="boolean" || typeof x.state_verified!=="boolean" ||
+       typeof x.revocation_reported!=="boolean" ||
+       ((!x.state_verified || x.revocation_reported) && recovery!=="quarantine") ||
+       ((!x.observation_complete || !x.state_verified || x.revocation_reported) && result!=="INCONCLUSIVE"))
+      throw new PortalError("invalid-response")
+    lifecycle=Object.freeze({observation_complete:x.observation_complete,state_verified:x.state_verified,
+      revocation_reported:x.revocation_reported,lease_sha256:pin(x.lease_sha256)})
+  }
+  return Object.freeze({report_sha256:pin(row.report_sha256),prior_installation:row.prior_installation,lifecycle,
     run_id,reporter,editor,coverage,recovery,control:result,
     application_sha256:pin(s.application_sha256),connection_sha256:pin(s.connection_sha256),
     evidence_sha256:pin(s.evidence_sha256),policy_sha256:pin(s.policy_sha256)})

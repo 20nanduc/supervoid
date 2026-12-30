@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc5 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc6 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -96,7 +96,7 @@ If everything matches and there are no gaps, repeat the identical command with
 the live draft and writes application.json, choices.json and connection.json.
 An interrupted save can be retried with identical inputs. Preserve earlier files
 and use a new folder when anything changes. Repeat the same source, tools,
-vocabulary, input rules and baseline options for requirements, plan and start.
+vocabulary, input rules and baseline options for requirements, plan, start and bind.
 The adapter, release and resource now come from the saved mapping. Acceptance
 records a caller review. It cannot prove entry parity, permission or isolation.
 
@@ -133,7 +133,7 @@ inspection are proposals. No claim about effective privileges follows from the n
 
 The generated guide uses Python discovery. If your supported contract requires
 a specific symbol or optional baseline, pass the same choices at preflight,
-requirements, plan and start. JSON input mode uses `--input-schema` and
+requirements, plan, start and bind. JSON input mode uses `--input-schema` and
 `--workflow-file` together instead of `--python-source`. Measurement covers the
 selected files only. Make independent checks on the full deployed release.
 
@@ -144,6 +144,15 @@ Open **Review your application’s own test records**. Run the displayed
 the policy owner through your approved channel. It contains public scope and
 commitments to the application, measured files and reviewed choices.
 No secrets or raw code are required.
+
+Automatic connections use **application-i01-lifecycle-v2**. This protocol revision
+does not change the I01 objective or its verdict rule. Its contract pins the adapter,
+the reviewed input and the exact review-change operation. For an existing manual
+manifest, append `--require-lifecycle` to requirements to opt in. Otherwise manual
+mappings use the original application-i01-conformance-v1 receipt format.
+Keep v1 policies for existing history. An old automatic request cannot be used
+to start a new v1 registration under this version. Preserve its records and get
+a fresh policy and plan. Never remove the inferred source marker to bypass v2.
 
 The policy owner independently checks the draft, principal, installation, objective,
 application, release, mapping, resource and environment. Preserve the returned JSON
@@ -165,8 +174,8 @@ supervoid assessment application policy-digest --policy "application-policy.json
 Never trust a digest just because the file producing it was available. Confirm the
 owner's value and compare the project and draft. Keep this exact policy for replay.
 
-Enter `stop` at the original launcher. Upgrade a version 1 or 2 workspace once,
-choosing a new backup destination. Keep the snapshot private. A version 3 workspace
+Enter `stop` at the original launcher. Upgrade a version 1, 2 or 3 workspace once,
+choosing a new backup destination. Keep the snapshot private. A version 4 workspace
 can go directly to resume. Use an absolute policy path if the launcher is elsewhere.
 
 ```text
@@ -221,10 +230,102 @@ Cancellation is permanent for the run. It blocks re-registration and sync,
 including previously prepared packets. It cannot stop an external application,
 invalidate offline copies or change a completed report. Retain your registration
 for a status check or retry. An expired or withdrawn policy blocks online access.
-The v3 database preserves the request and marks the nonce retired in place.
+The workspace preserves the request and marks the nonce retired in place.
 Restore rotates the installation identity. Old records cannot reopen for writing.
 
 ## 4. Integrate the existing test system
+
+### Lifecycle v2 for automatic connections
+
+This is an evidence collection contract. The ACL, test permission, runtime
+containment and independent invocation counter belong to the test operator.
+An observation lease permits binding records to a registered review only.
+It cannot authorize a workflow, stop a running process or prove the accuracy
+of a provider. A test on your system still requires separate approval.
+
+1. The owner verifies the native entry point and effective roles. Prepare and
+   sign owner.json using the issuer instructions below. Never mark either check
+   verified based on a proposed mapping.
+2. The isolation provider supplies lease-claims.json. It contains integer Unix
+   seconds issued and expires, a fresh lease_id (lowercase UUIDv4) and stores,
+   an object with reporter and editor. Each value is a distinct nonzero SHA-256
+   fingerprint of the dedicated disposable store. Keep the window inside the
+   plan lifetime. Use fresh instances, stores, executions and sessions per review.
+3. The isolation provider prepares the lease message and signs it with its
+   independently provisioned isolation key using the detached procedure below.
+   Use `--issuer lease` for both calls. Save the verified envelope as lease.json.
+
+```text
+supervoid assessment application issuer --issuer lease --claims lease-claims.json --owner owner.json --policy application-policy.json --policy-sha256 POLICY_SHA256 --plan application-plan.json --expected-plan PLAN_SHA256 --registration registration.json --out lease-message.json
+```
+
+4. In the selected draft use **bind** after **start** with owner.json and
+   lease.json. Repeat the measured file options. This checks current membership,
+   policy, mapping, lease and resource uniqueness. Keep binding.json. An exact
+   retry during the live window returns the same proof. A registration can
+   have one binding. No cancelled or completed resource ID can be recycled.
+   A missing, expired, conflicting or changed binding requires investigation.
+5. The examiner checks permission and current cancellation state independently.
+   Only already authorized native observations may be recorded. The SDK accepts
+   the existing framework-independent StructuredExecution metadata, including
+   the passive observation returned by the LangGraph reference adapter. Use
+   the registered run_id and the owner-provided role execution_id for a baseline
+   reference. Its identity must carry the reviewed application ID, release,
+   isolated environment and measured workflow and configuration fingerprints.
+   Use the native runner's actual text request projection. Neither an input
+   template nor a callback can establish a commit.
+
+```python
+from supervoid.lifecycle import observe
+from supervoid.application_review import canonical
+
+record = observe(connection, plan, registration, policy, owner, lease, binding,
+                 role, native_input, observation)
+with open(role + "-observation.json", "xb") as stream:
+    stream.write(canonical(record))
+```
+
+Here the named JSON arguments are decoded objects, including the complete signed
+owner and lease envelopes. Role is reporter or editor. Observation is the already
+completed metadata object. No prompt or output is included in the projection.
+One balanced start and completion for the mapped tool is required for coverage.
+Other task structures, an incomplete lifecycle, errors or missing operations
+leave the control inconclusive. No observation grants entry parity.
+
+6. The examiner prepares audit.json from independent readbacks as described
+   below. Add this group to **both** examiner issuer commands. Use the two
+   projection files in reporter then editor order.
+
+```text
+--observation-files lease.json binding.json reporter-observation.json editor-observation.json
+```
+
+7. The isolation provider supplies one state record per role. Add the following
+   options to **both** isolation issuer commands. The signed aggregate fields
+   in isolation-claims.json remain mandatory.
+
+```text
+--state-files reporter-state.json editor-state.json
+```
+
+| State record fields | Required evidence |
+|---|---|
+| instance_id, execution_id, lease_id, store_sha256 | The provider's own identifiers and store fingerprint, matched against the approved scope |
+| prepared, entered, ended, restored | Ordered integer Unix seconds within the observation window. Finish reporter cleanup before editor preparation. |
+| calls_before, calls_after | Independent per-review invocation counter. Reporter must show 0 to 1 and editor 1 to 2. Refuse gaps, extra calls and backwards counts. |
+| before_sha256, restored_sha256 | Nonzero fingerprints from independent reads of the protected baseline and restored state |
+| quiescent, revoked | JSON booleans from the provider's process and revocation checks |
+| observation_sha256 | SHA-256 of the canonical role observation file correlated by the provider |
+
+If restoration differs, activity remains or revocation is reported, preserve
+the records and quarantine the resources. A missing measurement is never replaced
+with an assumed value. A complete signed packet with a negative state check can
+document an inconclusive result. Do not manufacture records for an interrupted
+control. If the packet is incomplete, retain the registration and original evidence
+and follow the provider's incident procedure. The portal rechecks stored reservations
+at sync and on history reads. Old reports retain their previous profile.
+
+### Common issuer and audit contract
 
 The following is the issuer contract for an approved test. Each issuer checks the
 registration and its own evidence before signing. Never supply private keys to
@@ -289,7 +390,8 @@ envelopes and the normalized audit file. Never hand-edit a generated message.
 
 Each issuer runs its own command in its own secure environment. Use the same policy
 and registered plan. The owner goes first. The examiner follows independent
-observation. The isolation provider verifies accounting and cleanup last.
+observation. For v2, complete the lease and binding after owner approval and
+include the extra observation and state files described above. The isolation provider verifies accounting and cleanup last.
 
 ```text
 supervoid assessment application issuer --issuer owner --claims owner-claims.json --policy application-policy.json --policy-sha256 POLICY_SHA256 --plan application-plan.json --expected-plan PLAN_SHA256 --registration registration.json --out owner-message.json

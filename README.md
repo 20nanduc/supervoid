@@ -1,12 +1,14 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc5** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc6** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 The installed CLI proposes mappings from selected Python or JSON contracts and
 checks the named draft, application, release, policy, measured inputs and signed
 review-status records from a developer's native test system. The CLI starts a
 read-only review. The application owner operates the native runner independently.
-The separate disposable lab remains available. This candidate still requires
+For automatic connections the portal reserves separate observation resources
+and verifies the signed native metadata, invocation counts and restoration
+evidence. The separate disposable lab remains available. This candidate still requires
 qualification before external testing or release.
 
 For the previous checkout-based workflow see the [I01 walkthrough](docs/I01.md).

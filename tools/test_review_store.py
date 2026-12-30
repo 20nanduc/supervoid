@@ -98,17 +98,20 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(2,))
         self.assertEqual((self.home/store.KEY).read_bytes(),key)
 
-    def test_application_upgrade_and_rollback_from_both_supported_versions(self):
+    def test_application_upgrade_and_rollback_from_all_supported_versions(self):
         from unittest.mock import patch
         validate = store._validate
         def reject(db):
-            if db.execute("PRAGMA user_version").fetchone()==(3,):
+            if db.execute("PRAGMA user_version").fetchone()==(4,):
                 raise ValueError("injected validation failure")
             return validate(db)
-        for version in (1,2):
+        for version in (1,2,3):
             home = store.initialize(self.parent/("prior-"+str(version)))
             if version==2:
                 store.backup(home,self.parent/"v1",enable_evidence=True)
+            if version==3:
+                with closing(sqlite3.connect(home/store.DB)) as db:
+                    db.executescript(store.EVIDENCE+store.APPLICATION)
             backup = self.parent/("fallback-"+str(version))
             key = (home/store.KEY).read_bytes()
             with patch.object(store,"_validate",side_effect=reject),self.assertRaises(ValueError):
@@ -120,10 +123,38 @@ class StoreTests(unittest.TestCase):
             store.backup(home,self.parent/("upgrade-"+str(version)),enable_application=True)
             self.assertEqual((home/store.KEY).read_bytes(),key)
             with store.open_store(home,serving=False) as (projects,_,_,_),projects.connection() as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(3,))
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(4,))
+                self.assertEqual(db.execute("SELECT * FROM observation_lease").fetchall(),[])
+                self.assertEqual(db.execute("SELECT * FROM observation_instance").fetchall(),[])
                 self.assertEqual(db.execute("SELECT * FROM application_registration").fetchall(),[])
             with self.assertRaises(ValueError):
                 store.backup(home,self.parent/"again",enable_application=True)
+
+    def test_existing_v3_history_survives_upgrade_and_v4_restore(self):
+        # Store-level compatibility: opaque payload bytes must survive unchanged.
+        # The receipt evaluator is separately covered by the protocol tests.
+        with store.open_store(self.home,serving=False) as (repo,org,user,_),repo.connection() as db:
+            db.executescript(store.EVIDENCE+store.APPLICATION)
+            db.execute("INSERT INTO project VALUES (?,?,?,?,?,?,?)",
+                       ("project",org,user,"request","Reviews","example","date"))
+            db.execute("INSERT INTO fixture_assessment VALUES (?,?,?,?,?,?,?,?,?)",
+                       ("draft",org,"project",user,"request","Review","AE-OBJ-001","v1","date"))
+            db.execute("INSERT INTO evidence_request VALUES (?,?,?,?,?,?)",
+                       ("run","draft",user,"policy","request-hash",1234))
+            db.execute("INSERT INTO application_registration VALUES (?,?)",("run","a"*64))
+            db.execute("INSERT INTO signed_review VALUES (?,?,?,?,?,?,?,?,?)",
+                       ("run","draft",user,"policy","request-hash","ec1","ec2","hash",b"opaque-prior-data"))
+            def snapshot(conn):
+                return {t:conn.execute("SELECT * FROM "+t).fetchall() for t in
+                        ("project","fixture_assessment","evidence_request","application_registration","signed_review")}
+            original = snapshot(db)
+        store.backup(self.home,self.parent/"old",enable_application=True)
+        store.backup(self.home,self.parent/"new")
+        for label,version in (("old",3),("new",4)):
+            restored = store.initialize(self.parent/(label+"-restored"),snapshot=self.parent/label)
+            with store.open_store(restored,serving=False) as (repo,_,_,_),repo.connection() as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(version,))
+                self.assertEqual(snapshot(db),original)
 
     def test_no_nested_backup_or_restore(self):
         with self.assertRaises(ValueError):

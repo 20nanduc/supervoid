@@ -54,6 +54,21 @@ CREATE TABLE application_registration (
     nonce TEXT NOT NULL UNIQUE CHECK(length(nonce)=64));
 PRAGMA user_version=3;
 """
+LIFECYCLE = """
+CREATE TABLE observation_lease (
+    run_id TEXT PRIMARY KEY REFERENCES application_registration(run_id),
+    lease_id TEXT UNIQUE NOT NULL,
+    lease_hash TEXT UNIQUE NOT NULL,
+    bound_at INTEGER NOT NULL);
+CREATE TABLE observation_instance (
+    instance TEXT PRIMARY KEY,
+    store_hash TEXT UNIQUE NOT NULL,
+    execution TEXT UNIQUE NOT NULL,
+    run_id TEXT NOT NULL REFERENCES observation_lease(run_id),
+    role TEXT NOT NULL CHECK(role IN ('reporter','editor')),
+    UNIQUE(run_id,role));
+PRAGMA user_version=4;
+"""
 DB = "review.sqlite"
 KEY = "transport.pem"
 LOCK = "instance.lock"
@@ -134,9 +149,10 @@ def _schema(db):
 
 def _validate(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    check(version in (1,2,3))
+    check(version in (1,2,3,4))
     with closing(sqlite3.connect(":memory:")) as expected:
-        expected.executescript(SCHEMA + (EVIDENCE if version>=2 else "") + (APPLICATION if version==3 else ""))
+        expected.executescript(SCHEMA + (EVIDENCE if version>=2 else "") + (APPLICATION if version>=3 else "")
+                               + (LIFECYCLE if version==4 else ""))
         check(_schema(db)==_schema(expected))
     check(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)])
     check(not db.execute("PRAGMA foreign_key_check").fetchall())
@@ -226,7 +242,7 @@ def backup(path, destination, *, enable_evidence=False, enable_application=False
         if enable_evidence or enable_application:
             with projects.connection() as src:
                 version, = src.execute("PRAGMA user_version").fetchone()
-                check(version==1 or (version==2 and enable_application))
+                check(version==1 or (version in (2,3) and enable_application))
         check(not Path(destination).resolve().is_relative_to(projects.path.parent))
         target = _folder(destination,create=True)
         _create(target/DB)
@@ -237,7 +253,9 @@ def backup(path, destination, *, enable_evidence=False, enable_application=False
         if enable_evidence or enable_application:
             # Keep the installation lock through snapshot and transactional upgrade.
             with projects.connection() as db:
-                changes = (EVIDENCE if version==1 else "") + (APPLICATION if enable_application else "")
+                changes = ((EVIDENCE if version==1 else "")
+                           + (APPLICATION if enable_application and version<3 else "")
+                           + (LIFECYCLE if enable_application else ""))
                 db.executescript("BEGIN IMMEDIATE;"+changes)
                 _validate(db)
                 db.commit()

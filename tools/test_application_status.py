@@ -23,7 +23,8 @@ import review_store
 from supervoid_engine_backend.assessments import Assessment
 
 
-class RegistrationTests(unittest.TestCase):
+class RegistrationFixture(unittest.TestCase):
+    strict = False
     @classmethod
     def setUpClass(cls):
         test_portal.PortalTests.setUpClass()
@@ -38,10 +39,11 @@ class RegistrationTests(unittest.TestCase):
         who = portal.p
         setup = controls.ApplicationRecordTests()
         setup.setUp()
+        self.key = setup.installation
         public = setup.scope["installation_sha256"]
         with portal.db.connection() as db:
             db.executescript(review_store.SCHEMA[review_store.SCHEMA.index("CREATE TABLE synthetic_installation"):]
-                             +review_store.EVIDENCE+review_store.APPLICATION)
+                             +review_store.EVIDENCE+review_store.APPLICATION+(review_store.LIFECYCLE if self.strict else ""))
             db.execute("INSERT INTO synthetic_installation VALUES (1,?,?,?,?)",
                        (who.organization_id,who.user_id,public,"test"))
             db.execute("INSERT INTO fixture_objective VALUES (?,?,1)",(draft.objective_id,draft.objective_revision))
@@ -50,6 +52,23 @@ class RegistrationTests(unittest.TestCase):
                         draft.name,draft.objective_id,draft.objective_revision,draft.created_at))
         principal = api._digest([who.organization_id,who.user_id,portal.pid])
         self.policy = setup.policy | binding(draft.public(),principal,public)
+        connection_hash = api._digest("connection")
+        if self.strict:
+            import test_auto_connect
+            bridge = test_auto_connect.Contracts()
+            bridge.card = self.catalog.get("AE-OBJ-001","v1")
+            bridge.setUp()
+            self.bridge = bridge
+            self.addCleanup(bridge.doCleanups)
+            bridge.data.update(assessment=draft.public(),access_binding=principal)
+            bridge.args.project_id,bridge.args.assessment_id = portal.pid,draft.assessment_id
+            if getattr(self,"schema_mode",False):
+                bridge.as_schema()
+                bridge.args.adapter_id = "langgraph-v1"
+            self.connection = bridge.accept()
+            self.policy.update(api.requirements(self.connection,binding(draft.public(),principal,public)))
+            self.assertEqual(self.policy["profile"],api.lifecycle.PROFILE)
+            connection_hash = self.connection["connection_sha256"]
         self.keys = setup.keys
         self.file = Path(portal.tmp.name)/"public-policy"
         self.file.write_bytes(canonical(self.policy))
@@ -60,7 +79,7 @@ class RegistrationTests(unittest.TestCase):
         self.client = TestClient(app,base_url="https://testserver")
         self.addCleanup(self.client.close)
         self.path = portal.base+"/assessments/"+draft.assessment_id+"/application-reviews"
-        self.plan = api.template(self.policy,api._digest("connection"),str(uuid4()),int(time.time()))
+        self.plan = api.template(self.policy,connection_hash,str(uuid4()),int(time.time()))
         self.receipt = self.post(dict(registration=self.plan)).json()["receipt"]
         self.query = dict(action="status",request=self.plan,registration=self.receipt)
 
@@ -70,6 +89,8 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(response.status_code,code,response.text)
         return response
 
+
+class RegistrationTests(RegistrationFixture):
     def test_cancel_is_permanent_idempotent_and_preserves_the_request(self):
         status = self.post(self.query,scope="projects:read").json()["receipt"]
         self.assertEqual(status,api.review_status(self.plan,self.receipt,"pending",None))
