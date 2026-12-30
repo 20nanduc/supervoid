@@ -17,6 +17,14 @@ from . import application_review as review
 
 
 def live(args, *, expected_installation=None):
+    # Once a policy is pinned, reject a different installation or draft
+    # before reading a bearer token. Resume can rotate the leaf, never the key.
+    if getattr(args,"policy_sha256",None) is not None:
+        path = (Path(args.directory)/"application-policy.json" if args.action=="review" else args.policy)
+        policy = review.trusted(load(path),args.policy_sha256,active=True)
+        check((args.project_id,args.assessment_id)==(policy["project_id"],policy["assessment_id"]))
+        check(expected_installation is None or expected_installation==policy["installation_sha256"])
+        expected_installation = policy["installation_sha256"]
     cert = read_local(args.portal_cert)
     if expected_installation is not None:
         check(installation(cert)==expected_installation)
@@ -69,6 +77,73 @@ def persist(path, value):
     check(read_local(path)==canonical(value))
 
 
+def registration_status(plan, receipt, policy, session, action="status"):
+    _,_,scope,submit = session
+    review.validate_request(plan,policy,scope=scope)
+    review.validate_receipt(plan,receipt)
+    inspect = action=="status" and plan["profile"]==review.lifecycle.PROFILE
+    response = submit(dict(action="inspect" if inspect else action,request=plan,registration=receipt))
+    expected = review.review_status(plan,receipt,response["state"],response["report_sha256"])
+    if inspect:
+        review.lifecycle.inspect_reservation(plan,receipt,response["reservation"])
+        expected["reservation"] = response["reservation"]
+    check(canonical(response)==canonical(expected) and (action!="cancel" or expected["state"]=="cancelled"))
+    return expected
+
+
+def capture_wait(reservation):
+    if reservation is not None and reservation["captures"]:
+        for role in review.ROLES:
+            row = reservation["captures"].get(role)
+            if row is None:
+                return "missing-observation","check-existing-records-only",role
+            if row["closed"] is None:
+                return "closure-unconfirmed","preserve-records-and-reconcile-close",role
+
+
+def collect_document(args, policy):
+    request = load(args.plan)
+    check(_digest(request)==pin(args.expected_plan))
+    packet = dict(request=request,registration=load(args.registration),
+                  **{k:load(getattr(args,k)) for k in ISSUERS})
+    doc = review.report(packet,policy)
+    # The examiner binds its independent, local audit export. Never upload those bytes.
+    check(sha256(read_local(args.audit_export)).hexdigest()==packet["examiner"]["statement"]["source_sha256"])
+    return doc
+
+
+def replay_document(path, policy):
+    raw = read_local(path)
+    doc = review.report(_json_document(raw)["packet"],policy)
+    check(raw==canonical(doc))
+    return doc
+
+
+def send_document(args, session, doc, policy):
+    packet = doc["packet"]
+    if getattr(args,"sync_report",None) is not None:
+        # Compare the exact document we are about to send. Never reopen it
+        # between checking the caller's digest and submitting the packet.
+        check(_digest(doc)==pin(args.sync_report) and _digest(packet["request"])==pin(args.expected_plan))
+    _,_,scope,submit = session or live(args)
+    review.validate_request(packet["request"],policy,scope=scope)
+    summary = doc["summary"]
+    expected = dict(project_id=args.project_id,assessment_id=args.assessment_id,run_id=summary["run_id"],
+                    report_sha256=_digest(doc),evidence_sha256=summary["evidence_sha256"])
+    ack = Path(str(args.report)+".ack.json")
+    if ack.exists():
+        check(read_local(ack)==canonical(expected))
+    receipt = submit(packet)
+    check(canonical(receipt)==canonical(expected))
+    persist(ack,receipt)
+    return dict(acknowledged=True,receipt=receipt)
+
+
+def describe(doc, policy):
+    return {k:v for k,v in doc.items() if k!="packet"} | dict(report_sha256=_digest(doc),
+        policy_active_at_read=policy["not_before"]<=int(time.time())<policy["expires"])
+
+
 def advance(args, session):
     """Resume one draft using the existing actions and one authenticated session.
 
@@ -99,13 +174,56 @@ def advance(args, session):
     check(not args.confirm_review_only or (args.expected_plan and args.policy_sha256))
     check(not args.expected_plan or args.policy_sha256)
     check(args.sync_report is None or present("report"))
-    # Reconcile the original outbox independently of current application files.
-    # A different release or resource on the command line cannot silently send it.
-    if present("report"):
+
+    def finish(policy, plan, *, saved=False):
+        # Work on one immutable snapshot. Inspect the live registration after
+        # verifying the local evidence. Sync repeats the checks atomically.
+        args.stage = "report" if saved else "collect"
+        if saved:
+            doc = replay_document(files["report"],policy)
+        else:
+            doc = collect_document(argparse.Namespace(**(vars(args)|files)),policy)
+        packet = doc["packet"]
+        check(canonical(packet["request"])==canonical(plan))
+        if not saved:
+            examined = packet["examiner"]["statement"]
+            check(load(files["out"])==examined["binding"] and load(files["lease"])==examined["lease"])
+        args.stage = "status"
+        current_status = registration_status(plan,packet["registration"],policy,session)
+        state = current_status["state"]
+        if state=="cancelled":
+            return result(state,"preserve-records",registration=current_status)
+        reservation = current_status["reservation"]
+        wait = capture_wait(reservation)
+        if wait:
+            return result(*wait[:2],role=wait[2],registration=current_status)
+        args.stage = "capture"
+        review.lifecycle.match_records(reservation,packet,historical=state=="synchronized")
+        if state=="synchronized":
+            check(current_status["report_sha256"]==_digest(doc))
+        if not saved:
+            persist(files["report"],doc)
+        if args.sync_report is not None:
+            args.stage = "sync"
+            return result("synchronized","compare-portal-history",
+                          **send_document(argparse.Namespace(**(vars(args)|files)),session,doc,policy))
+        if state=="synchronized":
+            return result(state,"compare-portal-history",**describe(doc,policy))
+        return result("local-report","review-before-sync",**describe(doc,policy))
+
+    # An old transport leaf is never accepted for new mapping or binding.
+    # A complete signed packet may be reconciled on the same installation.
+    saved = present("report")
+    if args.recover_records:
+        check(args.confirm_review_only and not saved and args.accept_proposal is None)
+        check(all(present(k) for k in ("registration","out","lease","audit_export",*ISSUERS)))
+    if saved or args.recover_records:
         args.stage = "report"
         check(args.policy_sha256 and args.expected_plan)
+        policy = review.trusted(load(files["policy"]),args.policy_sha256,active=True)
         plan = load(files["plan"])
-        check(_digest(plan)==pin(args.expected_plan))
+        check(_digest(plan)==pin(args.expected_plan) and plan["profile"]==review.lifecycle.PROFILE)
+        review.validate_request(plan,policy,scope=scope)
         connection = load(files["connection"])
         app = connection["application"]
         check(app["application_id"]==args.application_id and app["release"]==args.release
@@ -114,13 +232,7 @@ def advance(args, session):
         if args.review_resource is not None:
             check(_digest(args.review_resource)==plan["resource_sha256"])
         review.check_connection(connection,scope,plan)
-        if args.sync_report is not None:
-            return result("synchronized","compare-portal-history",**step("sync"))
-        saved = step("show")
-        summary = saved["summary"]
-        check(summary["request_sha256"]==pin(args.expected_plan)
-              and all(summary[k]==v for k,v in scope.items()))
-        return result("local-report","review-before-sync",**saved)
+        return finish(policy,plan,saved=saved)
 
     if args.accept_proposal is not None:
         check(args.expected_plan is None or present("plan"))
@@ -169,10 +281,18 @@ def advance(args, session):
             return result("registered","obtain-owner-and-observation-lease",registration=status,
                           missing=[files[k].name for k in ("owner","lease") if not present(k)])
         step("bind")
+        status = step("status",owner=None,examiner=None,isolation=None,audit_export=None)
+        if status["state"] in ("cancelled","synchronized"):
+            return result(status["state"],status["review"]["next_action"],registration=status)
     args.stage = "binding"
     owner,lease,receipt = (load(files[k]) for k in ("owner","lease","registration"))
     support = review.lifecycle.verify_lease(plan,receipt,policy,owner,lease)
-    review.lifecycle.validate_binding(plan,receipt,owner,lease,load(files["out"]))
+    bound = load(files["out"])
+    review.lifecycle.validate_binding(plan,receipt,owner,lease,bound)
+    review.lifecycle.match_reservation(status["reservation"],owner,lease,bound)
+    wait = capture_wait(status["reservation"])
+    if wait:
+        return result(*wait[:2],role=wait[2],registration=status)
     missing = [files[k].name for k in ("audit_export","examiner","isolation") if not present(k)]
     if missing:
         if present("examiner") and present("audit_export"):
@@ -181,7 +301,7 @@ def advance(args, session):
                      read_local(files["audit_export"]))
         return result("observation-bound","check-existing-receipts-only" if int(time.time())>=support["expires"]
                       else "await-independent-records",missing=missing,run_id=plan["run_id"])
-    return result("local-report","review-before-sync",**step("collect"))
+    return finish(policy,plan)
 
 
 def execute(args, *, session=None):
@@ -220,19 +340,27 @@ def execute(args, *, session=None):
         return dict(state="observation-bound",run_id=plan["run_id"],binding_sha256=_digest(result),
                     expires=lease["statement"]["expires"],execution_authorized=False,security_verdict=None)
     if action in ("status","cancel"):
-        _,_,scope,submit = session or live(args)
         plan,receipt = load(args.plan),load(args.registration)
         check(_digest(plan)==pin(args.expected_plan))
-        review.validate_request(plan,policy,scope=scope)
-        review.validate_receipt(plan,receipt)
-        response = submit(dict(action=action,request=plan,registration=receipt))
-        expected = review.review_status(plan,receipt,response["state"],response["report_sha256"])
-        check(canonical(response)==canonical(expected) and (action!="cancel" or expected["state"]=="cancelled"))
+        expected = registration_status(plan,receipt,policy,session or live(args),action)
         if action=="status":
             from .application_issuer import progress
             artifacts = {k:load(getattr(args,k)) for k in ISSUERS if getattr(args,k)}
             audit = read_local(args.audit_export) if args.audit_export else None
-            return dict(expected,review=progress(plan,receipt,policy,expected["state"],artifacts,audit))
+            advisory = progress(plan,receipt,policy,expected["state"],artifacts,audit)
+            wait = capture_wait(expected.get("reservation"))
+            if wait and expected["state"] in ("pending","window-closed"):
+                advisory.update(next_action=wait[1],role=wait[2])
+            elif "reservation" in expected and "examiner" in artifacts:
+                examined = artifacts["examiner"]["statement"]
+                reservation = expected["reservation"]
+                review.lifecycle.match_reservation(reservation,artifacts["owner"],examined["lease"],
+                                                   examined["binding"])
+                for role,row in reservation["captures"].items():
+                    check(row["digest"]==_digest(examined["observations"][role]))
+                if "isolation" in artifacts:
+                    review.lifecycle.match_records(reservation,artifacts)
+            return dict(expected,review=advisory)
         return expected
     if action=="normalize":
         from .application_issuer import normalize
@@ -293,37 +421,11 @@ def execute(args, *, session=None):
         persist(destination,receipt)
         return dict(state="awaiting-independent-receipts",registration=receipt,execution_authorized=False)
     if action=="collect":
-        request = load(args.plan)
-        check(_digest(request)==pin(args.expected_plan))
-        packet = dict(request=request,registration=load(args.registration),
-                      **{k:load(getattr(args,k)) for k in ISSUERS})
-        doc = review.report(packet,policy)
-        # The examiner binds its independent, local audit export. Never upload those bytes.
-        check(sha256(read_local(args.audit_export)).hexdigest()==packet["examiner"]["statement"]["source_sha256"])
-        persist(args.report,doc)
-    raw = read_local(args.report)
-    packet = _json_document(raw)["packet"]
-    doc = review.report(packet,policy)
-    check(raw==canonical(doc))
+        persist(args.report,collect_document(args,policy))
+    doc = replay_document(args.report,policy)
     if action=="sync":
-        if getattr(args,"sync_report",None) is not None:
-            # Compare the exact document we are about to send. Never reopen it
-            # between checking the caller's digest and submitting the packet.
-            check(_digest(doc)==pin(args.sync_report) and _digest(packet["request"])==pin(args.expected_plan))
-        _,_,scope,submit = session or live(args)
-        review.validate_request(packet["request"],policy,scope=scope)
-        summary = doc["summary"]
-        expected = dict(project_id=args.project_id,assessment_id=args.assessment_id,run_id=summary["run_id"],
-                        report_sha256=_digest(doc),evidence_sha256=summary["evidence_sha256"])
-        ack = Path(str(args.report)+".ack.json")
-        if ack.exists():
-            check(read_local(ack)==canonical(expected))
-        receipt = submit(packet)
-        check(canonical(receipt)==canonical(expected))
-        persist(ack,receipt)
-        return dict(acknowledged=True,receipt=receipt)
-    return {k:v for k,v in doc.items() if k!="packet"} | dict(report_sha256=_digest(doc),
-        policy_active_at_read=policy["not_before"]<=int(time.time())<policy["expires"])
+        return send_document(args,session,doc,policy)
+    return dict(describe(doc,policy),portal_state_checked=False)
 
 
 def main(argv=None):
@@ -345,6 +447,8 @@ def main(argv=None):
             cmd.add_argument("--expected-plan",help="Digest of the exact reviewed plan")
             cmd.add_argument("--confirm-review-only",action="store_true",help="Register and bind evidence only")
             cmd.add_argument("--sync-report",help="Send only this reviewed report digest to this draft")
+            cmd.add_argument("--recover-records",action="store_true",
+                             help="Reconcile already signed records after restart. No mapping, start or bind.")
         if name not in ("review","connect","requirements"):
             field("policy","policy-sha256")
         if name in ("review","connect","requirements","plan","start","bind","status","cancel","sync"):
@@ -425,6 +529,7 @@ def main(argv=None):
                 "status":"check-current-access-and-registration",
                 "bind":"verify-owner-lease-and-fresh-stores",
                 "binding":"verify-saved-binding-and-receipts",
+                "capture":"preserve-and-compare-independent-observations",
                 "collect":"check-signed-evidence-and-audit",
                 "report":"check-original-review-scope",
                 "show":"verify-report-and-policy",

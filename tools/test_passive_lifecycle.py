@@ -308,14 +308,17 @@ class ResumeChecks(BoundReview):
         if registration:
             self.write("registration",self.receipt)
 
-    def command(self,*options,rc=0):
+    def command(self,*options,rc=0,lose_ack=False):
         from contextlib import redirect_stdout,redirect_stderr
         from io import StringIO
         import json
         from supervoid import application_cli as cli
         def submit(value):
             self.submissions.append(value.get("action","submit"))
-            return self.post(value).json()["receipt"]
+            response = self.post(value).json()["receipt"]
+            if lose_ack and "examiner" in value:
+                raise TimeoutError
+            return response
         scope = {key:self.policy[key] for key in api.SCOPE}
         session = self.bridge.data,self.bridge.peer,scope,submit
         out,err = StringIO(),StringIO()
@@ -407,10 +410,10 @@ class ResumeChecks(BoundReview):
         result = self.command(*self.consent)
         self.assertEqual(result["state"],"registered")
         self.assertEqual(result["missing"],["owner.json","lease.json"])
-        self.assertEqual(self.submissions,["submit","status"])
+        self.assertEqual(self.submissions,["submit","inspect"])
         self.assertEqual((self.folder/"registration.json").read_bytes(),canonical(self.receipt))
         self.command(*self.consent)
-        self.assertEqual(self.submissions[-2:],["status","status"])
+        self.assertEqual(self.submissions[-2:],["inspect","inspect"])
 
     def test_bind_once_and_stop_at_missing_evidence(self):
         self.seed()
@@ -420,12 +423,12 @@ class ResumeChecks(BoundReview):
         self.assertEqual(first["state"],"observation-bound")
         self.assertEqual(first["missing"],["audit.json","examiner.json","isolation.json"])
         self.assertEqual(first,self.command(*self.consent))
-        self.assertEqual(self.submissions,["status","bind","status"])
+        self.assertEqual(self.submissions,["inspect","bind","inspect","inspect"])
         self.assertFalse((self.folder/"application-report.json").exists())
         self.post(dict(self.query,action="cancel"))
         self.assertEqual(self.command(*self.consent)["state"],"cancelled")
 
-    def test_collection_waits_for_explicit_report_digest_and_reconciles_retries(self):
+    def records(self):
         self.seed()
         packet = self.complete()
         for k in api.ISSUERS:
@@ -433,6 +436,10 @@ class ResumeChecks(BoundReview):
         self.write("audit",self.audit)
         self.write("lease",self.lease)
         self.write("binding",packet["examiner"]["statement"]["binding"])
+        return packet
+
+    def test_collection_waits_for_explicit_report_digest_and_reconciles_retries(self):
+        self.records()
         local = self.command(*self.consent)
         self.assertEqual(local["state"],"local-report")
         self.assertEqual(local,self.command(*self.consent))
@@ -446,6 +453,103 @@ class ResumeChecks(BoundReview):
         self.assertEqual(sent,self.command(*self.consent,"--sync-report",local["report_sha256"]))
         self.assertEqual(self.submissions.count("submit"),2)
         self.assertNotIn("bind",self.submissions)
+
+
+    def test_committed_sync_with_lost_ack_is_recovered_without_another_registration(self):
+        self.records()
+        local = self.command(*self.consent)
+        sync = [*self.consent,"--sync-report",local["report_sha256"]]
+        self.assertEqual(self.command(*sync,rc=2,lose_ack=True)["stage"],"sync")
+        ack = self.folder/"application-report.json.ack.json"
+        self.assertFalse(ack.exists())
+        self.assertEqual(self.command(*self.consent)["state"],"synchronized")
+        result = self.command(*sync)
+        self.assertEqual(result["receipt"]["report_sha256"],local["report_sha256"])
+        self.assertEqual(ack.read_bytes(),canonical(result["receipt"]))
+        with self.portal.db.connection() as db:
+            for table in ("signed_review","evidence_request","observation_lease"):
+                self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone(),(1,))
+
+    def test_cancelled_outbox_does_not_recommend_sync_or_present_a_control(self):
+        self.records()
+        local = self.command(*self.consent)
+        file = self.folder/"application-report.json"
+        raw = file.read_bytes()
+        self.post(dict(self.query,action="cancel"))
+        for options in ([],["--sync-report",local["report_sha256"]]):
+            cancelled = self.command(*self.consent,*options)
+            self.assertEqual(cancelled["state"],"cancelled")
+            self.assertNotIn("summary",cancelled)
+        self.assertEqual(file.read_bytes(),raw)
+        self.assertNotIn("submit",self.submissions)
+
+    def test_unconfirmed_or_missing_role_blocks_creation_until_both_close(self):
+        with patch("time.time",return_value=int(time.time())):
+            examined = self.records()["examiner"]["statement"]
+            path = self.folder/"application-report.json"
+            for role in api.ROLES:
+                start = dict(self.bind,action="open-capture",binding=examined["binding"],role=role,digest=None)
+                self.post(start)
+                wait = self.command(*self.consent)
+                self.assertEqual((wait["state"],wait["role"]),("closure-unconfirmed",role))
+                self.assertNotIn("summary",wait)
+                self.assertFalse(path.exists())
+                self.post(dict(start,action="close-capture",digest=api._digest(examined["observations"][role])))
+                if role=="reporter":
+                    partial = self.command(*self.consent)
+                    self.assertEqual((partial["state"],partial["role"]),("missing-observation","editor"))
+                    self.assertFalse(path.exists())
+            local = self.command(*self.consent)
+            self.assertEqual(local["state"],"local-report")
+            self.assertTrue(path.exists())
+            with self.portal.db.connection() as db:
+                db.execute("UPDATE observation_capture SET digest=? WHERE role='editor'",("a"*64,))
+            self.assertEqual(self.command(*self.consent,rc=2)["stage"],"capture")
+            self.assertNotIn("submit",self.submissions)
+
+    def test_recovery_uses_only_existing_signed_evidence_on_the_original_installation(self):
+        self.records()
+        self.bridge.args.python_source.unlink()
+        self.bridge.args.configuration_file.unlink()
+        self.bridge.peer = "new-transport-leaf"
+        self.command(*self.consent,rc=2)
+        self.command(*self.consent,"--recover-records","--review-resource","wrong",rc=2)
+        self.command(*self.pinned,"--recover-records",rc=2)
+        result = self.command(*self.consent,"--recover-records")
+        self.assertEqual(result["state"],"local-report")
+        self.assertEqual(self.submissions,["inspect"])
+        self.assertEqual(result,self.command(*self.consent))
+
+    def test_changed_portal_store_refuses_local_collection(self):
+        self.records()
+        with self.portal.db.connection() as db:
+            db.execute("UPDATE observation_instance SET store_hash=? WHERE role='reporter'",("a"*64,))
+        self.assertEqual(self.command(*self.consent,rc=2)["stage"],"binding")
+        self.assertEqual(self.command(*self.consent,"--recover-records",rc=2)["stage"],"capture")
+        self.assertFalse((self.folder/"application-report.json").exists())
+
+    def test_recovery_rejects_incomplete_records_and_mismatched_local_lease(self):
+        self.records()
+        path = self.folder/"isolation.json"
+        raw = path.read_bytes()
+        path.unlink()
+        self.command(*self.consent,"--recover-records",rc=2)
+        path.write_bytes(raw)
+        self.write("lease",dict(self.lease,signature="a"*128))
+        self.command(*self.consent,"--recover-records",rc=2)
+        self.assertFalse(self.submissions)
+        self.assertFalse((self.folder/"application-report.json").exists())
+
+    def test_recovery_cannot_cross_installations_or_principals(self):
+        from supervoid import application_cli as cli
+        self.records()
+        scope = {k:self.policy[k] for k in api.SCOPE}
+        for key in ("installation_sha256","principal_sha256","draft_sha256"):
+            with self.subTest(changed=key), patch.object(cli,"live",return_value=(
+                    self.bridge.data,self.bridge.peer,dict(scope,**{key:"f"*64}),self.fail)):
+                with patch("sys.stderr"):
+                    self.assertEqual(cli.main([*self.base,*self.consent,"--recover-records"]),2)
+        self.assertFalse((self.folder/"application-report.json").exists())
 
 
 class AlternateContract(BoundReview):

@@ -1,6 +1,6 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc9** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc10** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 Use **Connect your application** in a named draft to copy one resumable
 `supervoid assessment application review` command. It stops for the mapping,

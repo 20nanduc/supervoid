@@ -175,6 +175,7 @@ class Messages(live.CaptureFixture):
             super().setUp()
 
     def test_real_callbacks_from_typed_and_json_requests(self):
+        self.align_fixture_clock()
         for role in ("reporter","editor"):
             value = ({"messages":[HumanMessage(content="private",id="input-id")]} if role=="reporter"
                      else project_request(self.connection,"private"))

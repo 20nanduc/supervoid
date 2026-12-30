@@ -1,5 +1,6 @@
 """Installed SDK and scoped API regression tests. Disposable metadata and in-memory graphs."""
 import asyncio
+import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
@@ -38,6 +39,10 @@ class CaptureFixture(BoundReview):
         self.login = self.enterContext(patch.object(application_cli,"live",
             return_value=(self.bridge.data,self.bridge.peer,self.scope,self.submit)))
 
+    def align_fixture_clock(self):
+        # complete() represents both synthetic controls at a single instant.
+        self.enterContext(patch("time.time",return_value=int(time.time())))
+
     def submit(self,packet):
         self.submitted.append(packet)
         return self.post(packet).json()["receipt"]
@@ -54,6 +59,58 @@ class CaptureFixture(BoundReview):
 
 
 class CaptureAPI(CaptureFixture):
+    def test_inspect_is_read_only_and_rechecks_the_owner_and_nonce(self):
+        query = dict(self.query,action="inspect")
+        self.post(self.start)
+        status = self.post(query,scope="projects:read").json()["receipt"]
+        self.assertFalse(status["execution_authorized"])
+        self.assertIsNone(status["security_verdict"])
+        self.assertNotIn("reservation",self.post(self.query).json()["receipt"])
+        reservation = status["reservation"]
+        self.assertEqual(reservation["lease_sha256"],api._digest(self.lease))
+        self.assertIsNone(reservation["captures"]["reporter"]["closed"])
+        self.assertNotIn("editor",reservation["captures"])
+        self.post(query,404,path=self.path.replace(self.plan["assessment_id"],str(uuid4())))
+        self.post(dict(query,registration=dict(self.receipt,nonce="0"*64)),400)
+        self.post(self.start,409)
+        with self.portal.db.connection() as db:
+            db.execute("DELETE FROM project_member WHERE project_id=?",(self.portal.pid,))
+        self.post(query,404)
+
+    def test_disjoint_signed_execution_and_capture_windows_cannot_sync(self):
+        packet = self.complete()
+        timestamp = packet["examiner"]["statement"]["ended"]
+        credential = self.portal.h(scope="projects:read projects:write")
+        with patch.object(self.portal,"h",return_value=credential), patch("time.time",return_value=timestamp+10):
+            for role in api.ROLES:
+                self.post(dict(self.start,role=role))
+                item = packet["examiner"]["statement"]["observations"][role]
+                self.post(self.close(api._digest(item),role))
+            self.post(packet,409)
+            self.assertEqual(self.post(self.query).json()["receipt"]["state"],"pending")
+
+    def test_corrupt_or_reordered_status_never_qualifies(self):
+        self.post(self.start)
+        session = self.login.return_value
+        valid = self.post(dict(self.query,action="inspect")).json()["receipt"]
+        for invalid in ("extra","closed","foreign","skipped","lost","stale"):
+            bad = deepcopy(valid)
+            rows = bad["reservation"]["captures"]
+            if invalid=="extra":
+                rows["reporter"]["raw_input"] = "private"
+            elif invalid=="closed":
+                rows["reporter"]["closed"] = rows["reporter"]["opened"]
+            elif invalid=="foreign":
+                bad["request_sha256"] = "a"*64
+            elif invalid=="skipped":
+                rows["editor"] = rows.pop("reporter")
+            elif invalid=="lost":
+                del bad["reservation"]
+            else:
+                rows["reporter"]["opened"] = self.bound["bound_at"]-1
+            with self.subTest(invalid=invalid), self.assertRaises((ValueError,KeyError)):
+                application_cli.registration_status(self.plan,self.receipt,self.policy,(*session[:3],lambda q:bad))
+
     def test_exactly_one_open_under_contention(self):
         def attempt(_):
             return self.client.post(self.path,content=canonical(self.start),headers=self.portal.h(scope="projects:read projects:write")|
@@ -76,6 +133,7 @@ class CaptureAPI(CaptureFixture):
         self.assertEqual(self.post(self.query).json()["receipt"]["state"],"pending")
 
     def test_signed_report_matches_and_history_rechecks_both_observations(self):
+        self.align_fixture_clock()
         packet = self.complete()
         for role in api.ROLES:
             self.post(dict(self.start,role=role))
@@ -137,6 +195,19 @@ class Native(CaptureFixture):
                 self.fail("local replay")
         self.assertEqual([x["action"] for x in self.submitted],["open-capture","close-capture","close-capture"])
 
+    def test_retry_refuses_malformed_metadata_even_with_matching_digest(self):
+        path = self.folder/"reporter-observation.json"
+        record = self.projection("reporter")
+        self.post(self.start)
+        for changes in (dict(event_count=True),dict(matched_operations=999),
+                        dict(balanced=1),dict(raw="private"),dict(events_sha256="0"*64)):
+            invalid = dict(record,**changes)
+            path.write_bytes(canonical(invalid))
+            with self.assertRaises(ValueError):
+                retry_close(self.folder,"reporter",observation_sha256=api._digest(invalid),**self.opts)
+        self.login.assert_not_called()
+        self.assertFalse(self.submitted)
+
     def test_live_checks_installation_before_credential(self):
         from types import SimpleNamespace
         options = SimpleNamespace(portal_cert="unused",token_stdin=False)
@@ -147,6 +218,22 @@ class Native(CaptureFixture):
               self.assertRaises(ValueError)):
             original_login(options,expected_installation="2"*64)
         prompt.assert_not_called()
+
+    def test_pinned_review_rejects_foreign_draft_or_key_before_credential(self):
+        from types import SimpleNamespace
+        leaf = self.folder/"public"
+        leaf.write_bytes(b"public certificate")
+        options = SimpleNamespace(action="review",directory=self.folder,portal_cert=leaf,
+            policy_sha256=self.opts["policy_sha256"],project_id=self.plan["project_id"],
+            assessment_id=self.plan["assessment_id"],token_stdin=False)
+        with (patch.object(application_cli,"installation",return_value="1"*64),
+              patch.object(application_cli,"_credential") as prompt):
+            with self.assertRaises(ValueError):
+                original_login(options)
+            options.assessment_id = str(uuid4())
+            with self.assertRaises(ValueError):
+                original_login(options)
+            prompt.assert_not_called()
 
     def test_ambiguous_start_is_consumed(self):
         def lost(packet):
@@ -257,6 +344,7 @@ class Graph(CaptureFixture):
         self.assertEqual(self.stored("editor")["status"],"INCOMPLETE")
 
     def test_same_callback_records_are_replayed_by_the_signed_examiner(self):
+        self.align_fixture_clock()
         graph = self.graph()
         value = dict(message="private")
         for role in api.ROLES:

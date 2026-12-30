@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc9 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc10 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -65,7 +65,7 @@ paths stay relative to the terminal. Use a separate folder for each new plan.
 | When | Action |
 |---|---|
 | First preview | Check the exact request, operations and resource. Resolve any gaps. Repeat once with `--accept-proposal PROPOSAL_SHA256`. |
-| Mapping accepted | Share only requirements with your operator. See section 2. Keep the policy file and independently supplied digest separate. A portal restart invalidates the old connection. Refresh PORT and CERT and repeat the mapping in a fresh folder. |
+| Mapping accepted | Share only requirements with your operator. See section 2. Keep the policy file and independently supplied digest separate. A restart requires fresh PORT and CERT values. Repeat mapping in a fresh folder for new work. See below for existing signed records. |
 | Approved policy available | Keep application-policy.json in the review folder. Add `--policy-sha256 POLICY_SHA256`. Read the exact plan and expiry. |
 | Plan approved | Keep the policy pin and append `--expected-plan PLAN_SHA256 --confirm-review-only`. This registers the evidence review. It never starts the agent. |
 | Waiting for records | Repeat with the same approved plan and policy. The command lists missing files, checks owner.json and lease.json and obtains binding.json. The independent issuers supply audit.json, examiner.json and isolation.json as described below. |
@@ -78,6 +78,26 @@ private file contents. Preserve the folder on interruption. An expired review
 must never trigger another application action automatically. Use the existing
 status or cancel commands to investigate or withdraw a registration. The
 individual commands below remain available for manual integration and recovery.
+
+### Resolve an interruption
+
+After a restart of the **same workspace**, use the current port and certificate.
+With a pinned policy, the CLI checks the installation key and draft IDs before
+reading a token. A restored copy, different account or changed policy cannot
+resume the original review.
+
+- If the report already exists, repeat the pinned review command. A cancelled
+  registration returns **cancelled** and leaves the file intact. A synchronized
+  report must match the stored digest. If the acknowledgement file is missing,
+  repeat the original sync with the same report digest.
+- If all independent records arrived before the restart but the report has yet
+  to be written, append `--recover-records` to the approved review command with
+  the same policy digest, plan digest and `--confirm-review-only`. This verifies
+  the original connection, registration, binding, signed records and local audit.
+  It accepts no new proposal, registers nothing and leaves sync for a separate
+  command. It describes the original measured release only.
+- When records are incomplete, check **status** on the original registration.
+  Preserve the files. Never repeat a test to repair a missing reply.
 
 ### Generate the mapping separately
 
@@ -289,9 +309,22 @@ review add local files cumulatively to check progress.
 | Examiner | Keep the owner and add `--examiner "examiner.json" --audit-export "audit.json"` |
 | Isolation | Keep all prior files and add `--isolation "isolation.json"` |
 
-Status sends the plan and registration only. A valid signature covers a claim.
-Only collect evaluates the full packet for the saved report. After the window
-closes, use only existing timely records. No new action is authorized.
+Status sends the plan and registration only. For a lifecycle review the
+reservation includes the recorded opening time, closing time and digest for
+each consumed role. Use the matching rc10 CLI and portal. An older portal
+cannot supply this check. The legacy status request and stored report formats
+remain supported. After expiry, use only existing timely records.
+
+| Review state | What to do |
+|---|---|
+| closure-unconfirmed | The portal recorded an open but has no closing digest. Preserve the original observation. See the close recovery procedure below. |
+| missing-observation | The reporter closed and there is no editor capture. Locate the independent evidence. The CLI will not schedule a test. |
+| cancelled | Keep existing files for historical review. Sync is blocked. |
+| synchronized | Compare the exact report digest with the named assessment history. |
+
+These states do not grant permission to run an application. A status response
+is a snapshot. The portal checks the current registration again when accepting
+a report.
 
 To withdraw this registration, open **Cancel a pending registration** and verify
 the exact run before using the generated command with `--confirm-cancel`.
@@ -381,8 +414,12 @@ The portal checks membership, registration, binding, lease and policy during
 open and close. The first open consumes that role even if its reply is lost.
 Finish the reporter capture and independently verify cleanup before the editor.
 The SDK writes the compact role observation locally, then sends its digest.
-After a live open, sync requires both closed observations to match the examiner's
-signed records. No prompt, result, callback body or native config is submitted.
+After a live open, online review and sync require both closed observations to
+match the examiner's signed records. Each capture window must overlap the
+corresponding independently recorded interval from entry to exit. A later
+close retry cannot fix a disjoint interval. Use a common clock for both records.
+Already synchronized history retains its original timing rules. No prompt,
+result, callback body or native config is submitted.
 Observing a call cannot establish its authorization, count hidden calls, stop
 the native caller or prove that a committed change occurred.
 
@@ -638,7 +675,10 @@ registration, the approved plan and policy, and the examiner's canonical audit.j
 It verifies signatures, sequencing, role separation, resource bindings, commit
 history, budgets and cleanup. It will not overwrite a different report.
 
-Use **show** to replay application-report.json offline. The report preserves the
+Use **show** to replay application-report.json offline. Standalone **collect**
+and **show** return `portal_state_checked=false`. They verify the supplied packet
+offline and cannot establish a current registration or capture state. Use
+**review** to check that state before sending. The report preserves the
 signed evidence, accounting, coverage, recovery, evidence links and guidance.
 
 | Result | Meaning for the supplied review |

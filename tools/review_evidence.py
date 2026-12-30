@@ -50,7 +50,7 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
 
     def transact(request, project, assessment, *, packet=None, after=None):
         control = application and packet is not None and set(packet)=={"action","request","registration"}
-        writing = packet is not None and not (control and packet["action"]=="status")
+        writing = packet is not None and not (control and packet["action"] in ("status","inspect"))
         p = human.authenticate(request.headers.getlist("authorization"),
                                "projects:write" if writing else "projects:read")
         uuid4_text(project)
@@ -122,7 +122,26 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                 require(bound_at is None or bound_at==previous[2])
                 return previous[2]
 
-            def require_registration(document, registered):
+            def reservation(body, receipt):
+                run = body["run_id"]
+                row = db.execute("SELECT lease_hash,bound_at,lease_id FROM observation_lease WHERE run_id=?",
+                                 (run,)).fetchone()
+                instances = {r:[i,s,e] for r,i,s,e in db.execute(
+                    "SELECT role,instance,store_hash,execution FROM observation_instance WHERE run_id=?",(run,))}
+                captures = {}
+                if version>=5:
+                    captures = {r:dict(opened=o,closed=c,digest=d) for r,o,c,d in db.execute(
+                        "SELECT role,opened,closed,digest FROM observation_capture WHERE run_id=?",(run,))}
+                if row is None:
+                    require(not instances and not captures)
+                    return None
+                require(set(instances)==set(protocol.ROLES))
+                value = dict(lease_sha256=row[0],bound_at=row[1],
+                             instances_sha256=_digest([row[2],instances]),captures=captures)
+                protocol.lifecycle.inspect_reservation(body,receipt,value)
+                return value
+
+            def require_registration(document, registered, *, historical=True):
                 if application:
                     issued = document["registration"]
                     require(issued["registered_at"]==registered and issued["nonce"]==nonce(document["request"]["run_id"]))
@@ -130,14 +149,11 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                         examined = document["examiner"]["statement"]
                         reserve(document["request"],document["owner"],examined["lease"],
                                 bound_at=examined["binding"]["bound_at"])
-                        if version>=5:
-                            # Legacy imports have no live capture rows. Once a live
-                            # capture opens, neither role may be silently replaced.
-                            rows = db.execute("""SELECT role,digest FROM observation_capture
-                                WHERE run_id=?""",(document["request"]["run_id"],)).fetchall()
-                            if rows and dict(rows)!={role:_digest(item) for role,item in
-                                                     examined["observations"].items()}:
-                                raise Conflict("incomplete or changed capture")
+                        try:
+                            current = reservation(document["request"],issued)
+                            protocol.lifecycle.match_records(current,document,historical=historical)
+                        except ValueError:
+                            raise Conflict("incomplete or changed capture") from None
 
             if strict and version>=5 and writing and set(packet)=={
                     "action","request","registration","owner","lease","binding","role","digest"}:
@@ -201,7 +217,7 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
 
             if control:
                 action,body,receipt = packet["action"],packet["request"],packet["registration"]
-                require(action in ("status","cancel"))
+                require(action in ("status","cancel") or (strict and action=="inspect"))
                 validate(body,policy,scope=scope)
                 protocol.validate_receipt(body,receipt)
                 _,registered = registration(body)
@@ -239,7 +255,10 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                     state = "cancelled"
                 else:
                     state = "window-closed" if int(time.time())>=body["valid_until"] else "pending"
-                return protocol.review_status(body,receipt,state,report_hash)
+                result = protocol.review_status(body,receipt,state,report_hash)
+                if action=="inspect":
+                    result["reservation"] = reservation(body,receipt)
+                return result
 
             if writing and set(packet)=={"registration"}:
                 body = packet["registration"]
@@ -270,10 +289,10 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                 if registered is None:
                     raise Conflict("unregistered request")
                 require(packet["request"]["created"]<=registered<=packet["owner"]["statement"]["approved_at"])
-                require_registration(packet,registered)
+                previous = db.execute("SELECT * FROM signed_review WHERE run_id=?",(run,)).fetchone()
+                require_registration(packet,registered,historical=previous is not None)
                 ids = (summary["reporter"]["execution_id"],summary["editor"]["execution_id"])
                 values = (run,assessment,p.user_id,policy_id,summary["request_sha256"],*ids,digest,canonical(packet))
-                previous = db.execute("SELECT * FROM signed_review WHERE run_id=?",(run,)).fetchone()
                 if previous is None:
                     if version>=4 and db.execute("""SELECT 1 FROM observation_instance
                         WHERE execution IN (?,?) AND run_id<>?""",(*ids,run)).fetchone():

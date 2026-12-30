@@ -207,11 +207,8 @@ def retry_close(directory, role, *, policy_sha256, expected_plan, portal_port, p
     context = lifecycle._context(directory,role,policy_sha256,expected_plan)
     path = _destination(directory,role)
     record = application_cli.load(path)
-    check(_digest(record)==pin(observation_sha256) and application_cli.read_local(path)==canonical(record)
-          and record["role"]==role and record["execution_id"]==lifecycle._reference(context).execution_id
-          and record["binding_sha256"]==_digest(context["binding"])
-          and record["lease_sha256"]==_digest(context["lease"])
-          and record["instance_id"]==context["owner"]["statement"]["instances"][role]
-          and record["contract_sha256"]==_digest(context["request"]["contract"]))
+    check(_digest(record)==pin(observation_sha256) and application_cli.read_local(path)==canonical(record))
+    lifecycle.check_observation(context["request"],context["owner"]["statement"],context["lease"],
+                                context["binding"],role,record)
     submit = _session(context,portal_port,portal_cert,token_stdin)
     _transition(submit,context,"close-capture",observation_sha256)

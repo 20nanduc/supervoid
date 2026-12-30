@@ -117,6 +117,62 @@ def validate_binding(request, receipt, owner, lease, binding):
         raise ValueError("invalid lifecycle binding") from None
 
 
+def inspect_reservation(request, receipt, value):
+    """Validate an authenticated status snapshot, including consumed open attempts."""
+    if value is None:
+        return
+    exact(value,("lease_sha256","bound_at","instances_sha256","captures"))
+    for key in ("lease_sha256","instances_sha256"):
+        check(pin(value[key])!="0"*64)
+    prior = value["bound_at"]
+    now = int(time.time())
+    check(type(prior) is int and receipt["registered_at"]<=prior<=now and prior<request["valid_until"])
+    captures = value["captures"]
+    check(type(captures) is dict and set(captures)==set(ROLES[:len(captures)]))
+    for role in ROLES[:len(captures)]:
+        row = captures[role]
+        exact(row,("opened","closed","digest"))
+        opened,closed = row["opened"],row["closed"]
+        check(type(opened) is int and prior<=opened<=now and opened<request["valid_until"])
+        if closed is None:
+            check(row["digest"] is None and role==ROLES[len(captures)-1])
+        else:
+            check(type(closed) is int and opened<=closed<=now and closed<request["valid_until"])
+            check(pin(row["digest"])!="0"*64)
+            prior = closed
+
+
+def match_reservation(value, owner, lease, binding):
+    """Compare the current portal reservation with the signed local binding."""
+    approval = owner["statement"]
+    details = lease["statement"]
+    slots = {r:[approval["instances"][r],details["stores"][r],approval[r]["execution_id"]] for r in ROLES}
+    check(value is not None and value["lease_sha256"]==_digest(lease)
+          and value["bound_at"]==binding["bound_at"]
+          and value["instances_sha256"]==_digest([details["lease_id"],slots]))
+    for row in value["captures"].values():
+        check(row["opened"]<details["expires"] and
+              (row["closed"] is None or row["closed"]<details["expires"]))
+
+
+def match_records(value, packet, *, historical=False):
+    """Require the same two closed projections if live observation was used."""
+    examined = packet["examiner"]["statement"]
+    match_reservation(value,packet["owner"],examined["lease"],examined["binding"])
+    captures = value["captures"]
+    if not captures:
+        return  # Separate passive recorder. No live coverage can be inferred.
+    exact(captures,ROLES)
+    for role in ROLES:
+        window = captures[role]
+        check(window["digest"]==_digest(examined["observations"][role]))
+        if not historical:
+            # Entry/exit hooks may surround capture or lie inside it. Disjoint
+            # intervals cannot describe the same test. Close retries may be late.
+            state = packet["isolation"]["statement"]["lifecycle"][role]
+            check(window["opened"]<=state["ended"] and state["entered"]<=window["closed"])
+
+
 def _validate_input(connection, value):
     from supervoid_application.langgraph_input import KIND, message_snapshot
     if connection["input"]["kind"]==KIND:
