@@ -19,6 +19,10 @@ import type { PortalClient } from "./supervoid/connected-state"
 import { isLocalPortalOrigin } from "./supervoid/origin"
 import "./supervoid/supervoid.css"
 
+function installedWorkspace() {
+  return document.documentElement.dataset.supervoidCli==="workspace-v1"
+}
+
 const projectTabs = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "integration", label: "Agent integration", icon: Workflow },
@@ -307,7 +311,8 @@ function LabReport({item}:{item:LabEntry}) {
 }
 
 function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDraft;card:ObjectivePreview}) {
-  const commands=reviewCommands(projectId,draft,card)
+  const installed=installedWorkspace()
+  const commands=reviewCommands(projectId,draft,card,installed)
   if(!commands)return <p role="alert">Review unavailable. Check this draft and its objective revision.</p>
   const step=(label:string,command:string)=><li>{label}
     <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{command}</code></pre>
@@ -345,7 +350,8 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
     <details>
       <summary>Run the disposable review lab</summary>
       <p>Only the fixed synthetic lab can run. It uses its own connection and never loads your application.
-        Start in the Supervoid checkout. Choose a new private sibling folder for each attempt.</p>
+        {installed?"Use the installed Supervoid environment from a private folder. Choose a new output folder for each attempt.":
+          "Start in the Supervoid checkout. Choose a new private sibling folder for each attempt."}</p>
       <ol>
         {step("Inspect the lab connection for this draft.",commands.connect)}
         {step("Replace CONNECTION_SHA256 with the reviewed connection digest.",commands.plan)}
@@ -580,6 +586,7 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
 }
 
 function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: () => void}) {
+  const installed=installedWorkspace()
   const [session, setSession] = useState(startWorkspaceSession)
   const { view, sidebarCollapsed } = session
   const [projects, setProjects] = useState<readonly PreviewProject[]>(client ? [] : initialProjects)
@@ -809,8 +816,8 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
               <section className="dashboard-actions" aria-label="Project setup">
                 <h2>Get started</h2>
                 <div className="action-grid">
-                  <button type="button" className="panel action-card" onClick={() => setProjectPage("integration")}><span className="folder-mark"><Workflow size={20}/></span><strong>Agent integration</strong><span>Review SDK and enrollment requirements for your workflow.</span><span className="action-link">View integration<ArrowRight size={15}/></span></button>
-                  <button type="button" className="panel action-card" onClick={() => setProjectPage("assessments")}><span className="folder-mark"><ShieldCheck size={20}/></span><strong>Assessment workspace</strong><span>Explore assessment availability and execution requirements.</span><span className="action-link">View assessments<ArrowRight size={15}/></span></button>
+                  <button type="button" className="panel action-card" onClick={() => setProjectPage("integration")}><span className="folder-mark"><Workflow size={20}/></span><strong>Agent integration</strong><span>{installed?"Review the local inputs and capability mappings for your draft.":"Review SDK and enrollment requirements for your workflow."}</span><span className="action-link">View integration<ArrowRight size={15}/></span></button>
+                  <button type="button" className="panel action-card" onClick={() => setProjectPage("assessments")}><span className="folder-mark"><ShieldCheck size={20}/></span><strong>Assessment workspace</strong><span>{installed?"Choose the review-status objective, create a named assessment or open its history.":"Explore assessment availability and execution requirements."}</span><span className="action-link">View assessments<ArrowRight size={15}/></span></button>
                 </div>
               </section>
               <section className="panel detail-panel"><h2>Project details</h2><dl><div><dt>{client ? "Project ID" : "Preview ID"}</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>Not enrolled</dd></div><div><dt>Security coverage</dt><dd>Not assessed</dd></div><div><dt>Actual security verdict</dt><dd>Unavailable</dd></div></dl></section>
@@ -823,6 +830,11 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
               </section>}
             </> : projectPage==="reports" && client ? <>
               <div className="notice"><LockKeyhole size={16}/><span>Actual application findings remain unavailable. Verified fixture evidence and historical summary references are separate.</span></div>
+              {installed && <section className="panel detail-panel">
+                <h2>Named assessment history</h2>
+                <p>Open the original draft to compare your local report with its lab references or signed synthetic reviews.</p>
+                <Button variant="outline" onClick={()=>setProjectPage("assessments")}>Open assessments<ArrowRight size={15}/></Button>
+              </section>}
               <RunnerReferences key={"runner-"+current.id} client={client} id={current.id}/>
               <VerifiedReports key={current.id} client={client} id={current.id}/>
               <section className="panel detail-panel">
@@ -839,6 +851,19 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
               </section>
               <Button variant="outline" onClick={()=>{setGuide("reporting");go("docs")}}>Reporting guidance<ArrowRight size={15}/></Button>
             </> : projectPage==="integration" && client ? <section className="panel detail-panel">
+              {installed ? <>
+                <h2>Review a local connection</h2>
+                <p>Use the installed CLI from a private directory with non-secret synthetic files. Preflight reads declarations and source without running the application.</p>
+                <dl><div><dt>Portal project ID</dt><dd className="mono">{current.id}</dd></div></dl>
+                <ol>
+                  <li>Check the installation with <code>supervoid workspace doctor</code>. Keep the portal terminal open.</li>
+                  <li>Create or select a named review-status draft. Open <strong>Review local capability mappings</strong> inside that draft.</li>
+                  <li>Follow its commands to inspect the request, review change, readback and boundary evidence. Resolve conflicts before saving your choices.</li>
+                  <li>Check the saved connection again if the application or portal changes. A selection grants no execution authority.</li>
+                </ol>
+                <p>The disposable lab has its own workflow. Its results do not assess the application you described.</p>
+                <Button variant="outline" onClick={()=>setProjectPage("assessments")}>Open assessments<ArrowRight size={15}/></Button>
+              </> : <>
               <h2>Set up your agent</h2>
               <p>Follow these steps to prepare your local workspace. Native agent assessment is not available yet.</p>
               <dl><div><dt>Portal project ID</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>Not connected</dd></div></dl>
@@ -849,12 +874,17 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                 <li><strong>Review the result.</strong> Open Reports to see the example evidence. It does not establish the security of your agent.</li>
               </ol>
               <Button variant="outline" onClick={()=>{setGuide("integration");go("docs")}}>Open integration guide<ArrowRight size={15}/></Button>
+              </>}
             </section> : projectPage==="assessments" && client ? <AssessmentWorkspace key={current.id} client={client} projectId={current.id}
               onIntegration={()=>setProjectPage("integration")} onKnowledge={()=>go("knowledge")}/> : <section className="panel empty locked"><LockKeyhole size={24}/><h2>{projectPage === "integration" ? "Enrollment unavailable" : projectPage === "assessments" ? "Execution unavailable" : "No reports available"}</h2><p>{projectPage === "integration" ? "Official package delivery and machine enrollment are pending." : projectPage === "assessments" ? "No target execution is authorized in this preview." : "No actual assessment reports are available in this preview."}</p><Button variant="outline" onClick={() => { setGuide(projectPage === "reports" ? "reporting" : "integration"); go("docs") }}>Read documentation<ArrowRight size={15}/></Button></section>}
           </>}
           {page === "packages" && <>
             <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Packages</h1><p>Historical package inventory · not the current delivery.</p></div></div>
             <div className="notice"><LockKeyhole size={16}/><span>Registry not deployed. In-portal downloads are unavailable. Install from the verified private delivery using the guide.</span></div>
+            {installed && <section className="panel detail-panel">
+              <h2>Installed workspace</h2>
+              <p>Run <code>supervoid workspace doctor</code> in your CLI environment to check the current packages and reviewed objective. Keep the verified installation guide with your candidate.</p>
+            </section>}
             <div className="panel package-table"><table><thead><tr><th>Package</th><th>Version</th><th>Availability</th></tr></thead><tbody>{catalogue.packages.items.map(item => <tr key={item.name}><td><strong>{item.name}</strong><span className="file-name">{item.filename}</span></td><td className="mono">{item.version}</td><td><span className="pill">Not published</span></td></tr>)}</tbody></table></div>
             <Button variant="outline" onClick={() => {setGuide("installation"); go("docs")}}><BookOpen size={16}/>Installation guidance</Button>
           </>}
@@ -878,6 +908,11 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
           </>}
           {page === "docs" && <>
             <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Documentation</h1><p>Developer guides · local qualification candidate.</p></div><CircleHelp size={22} className="muted"/></div>
+            {installed && <section className="panel detail-panel">
+              <h2>Review workspace</h2>
+              <p>For this installation follow WORKSPACE_INSTALL.md. Enter <code>login</code> in the running portal terminal and open your project’s assessment workspace for the current commands.</p>
+              <p>The guides below cover earlier packages and historical examples.</p>
+            </section>}
             <div className="docs-layout"><nav className="docs-nav" aria-label="Documentation sections">{catalogue.guides.map(item => <button key={item.slug} aria-current={guide === item.slug ? "page" : undefined} onClick={() => setGuide(item.slug)}>{item.title}</button>)}</nav><article className="panel doc-article">{activeGuide && <><h2>{activeGuide.title}</h2><p className="muted">{activeGuide.summary}</p>{activeGuide.paragraphs.map((paragraph, index) => paragraph.startsWith("Command: ") ? <pre key={index} className="doc-command"><code>{paragraph.slice(9)}</code></pre> : <p key={index}>{paragraph}</p>)}</>}</article></div>
           </>}
       </main>
@@ -901,6 +936,7 @@ async function sessionRequest(action: "" | "/login" | "/logout", token?: string,
 }
 
 function AuthWorkspace() {
+  const installed=installedWorkspace()
   const [code,setCode] = useState("")
   const [error,setError] = useState("")
   const [busy,setBusy] = useState(false)
@@ -912,7 +948,7 @@ function AuthWorkspace() {
       const response=await fetch(path,init)
       if(response.status===401) {
         setConnection(null)
-        setError("Session ended. Run supervoid-dev login to request a new token.")
+        setError(installed?"Session ended. Enter login in the running portal terminal to request a new token.":"Session ended. Run supervoid-dev login to request a new token.")
       }
       return response
     },()=>null,true)
@@ -935,7 +971,7 @@ function AuthWorkspace() {
     try {
       if(await sessionRequest("/logout",undefined,abort.signal))throw new Error("Sign out refused")
       setConnection(null);setCode("")
-    } catch {setError("Sign out could not be confirmed. Retry or use supervoid-dev logout.")}
+    } catch {setError(installed?"Sign out could not be confirmed. Retry or enter stop in the running portal terminal.":"Sign out could not be confirmed. Retry or use supervoid-dev logout.")}
     finally {clearTimeout(timer);active.current=false;setBusy(false)}
   }
   async function connect(event:FormEvent<HTMLFormElement>) {
@@ -954,10 +990,11 @@ function AuthWorkspace() {
     finally {clearTimeout(timer);active.current=false;setBusy(false)}
   }
   if (connection) return <>{error && <p role="alert" className="error">{error}</p>}<Workspace client={connection} disconnect={disconnect}/></>
-  return <div className="dark atlas-shell workspace-shell"><header className="welcome-bar"><span className="brand"><span className="brand-mark"><Workflow size={20}/></span>Super<span className="brand-engine">void</span></span><span className="mode-label">Local workspace</span></header><main className="content creation-content"><div className="page-head"><div><h1>Sign in to Supervoid</h1><p>Request a login token in your terminal using <code>supervoid-dev login</code>.</p></div></div>{loading ? <p role="status">Checking your session…</p> : <form className="project-form" onSubmit={connect}><div className="field"><label htmlFor="local-code">Login token</label><Input id="local-code" type="password" autoComplete="off" maxLength={8192} required value={code} onChange={event=>setCode(event.target.value)}/></div><p className="muted draft-note">A login token expires after four minutes. After signing in, your browser session lasts up to eight hours or until sign-out, CLI revocation or portal restart.</p>{error && <p role="alert" className="error">{error}</p>}<Button type="submit" disabled={!code || busy}>{busy ? "Signing in…" : "Sign in"}</Button></form>}</main></div>
+  return <div className="dark atlas-shell workspace-shell"><header className="welcome-bar"><span className="brand"><span className="brand-mark"><Workflow size={20}/></span>Super<span className="brand-engine">void</span></span><span className="mode-label">Local workspace</span></header><main className="content creation-content"><div className="page-head"><div><h1>Sign in to Supervoid</h1>{installed?<p>Enter <code>login</code> in the running portal terminal. Paste the temporary synthetic token here.</p>:
+    <p>Request a login token in your terminal using <code>supervoid-dev login</code>.</p>}</div></div>{loading ? <p role="status">Checking your session…</p> : <form className="project-form" onSubmit={connect}><div className="field"><label htmlFor="local-code">Login token</label><Input id="local-code" type="password" autoComplete="off" maxLength={8192} required value={code} onChange={event=>setCode(event.target.value)}/></div><p className="muted draft-note">A login token expires after four minutes. {installed?"Sign out here or enter stop in the running portal terminal to end the session.":"After signing in, your browser session lasts up to eight hours or until sign-out, CLI revocation or portal restart."}</p>{error && <p role="alert" className="error">{error}</p>}<Button type="submit" disabled={!code || busy}>{busy ? "Signing in…" : "Sign in"}</Button></form>}</main></div>
 }
 function App() {
-  if (!isLocalPortalOrigin(window.location.origin)) return <main>Open the local portal using the address shown by supervoid-dev.</main>
+  if (!isLocalPortalOrigin(window.location.origin)) return <main>Open the local portal using the address shown in your terminal.</main>
   return <AuthWorkspace/>
 }
 export default App

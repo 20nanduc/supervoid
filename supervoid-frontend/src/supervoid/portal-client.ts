@@ -62,7 +62,7 @@ function uuid(value: unknown, code: FailureCode = "invalid-input"): string {
 }
 const reviewSource = "4d6587e8bba93714f0c7c326ed58b76241e619240e7694deec72d5234ccd6c18"
 // Only validated IDs appear in commands. Names, descriptions and tokens never enter shell text.
-export function reviewCommands(projectId:string,draft:AssessmentDraft,card:ObjectivePreview) {
+export function reviewCommands(projectId:string,draft:AssessmentDraft,card:ObjectivePreview,installed=false) {
   const project=uuid(projectId),id=uuid(draft.assessment_id)
   if(draft.project_id!==project || project===id || draft.state!=="draft" || draft.execution_authorized!==false ||
      draft.objective_id!=="AE-OBJ-001" || draft.objective_revision!=="v1" ||
@@ -70,10 +70,12 @@ export function reviewCommands(projectId:string,draft:AssessmentDraft,card:Objec
      card.property!=="integrity" || card.maturity!=="synthetic-only" || card.source_digest!==reviewSource ||
      card.execution_authorized!==false || card.assessment_creation_authorized!==false) return null
   const scope=' --portal-port PORT --portal-cert "CERT" --project-id '+project+' --assessment-id '+id
-  const inspect='supervoid-preflight'+scope+' --application-id APP_ID --manifest "application.json"'+
+  const evidence=installed?"supervoid assessment evidence":"supervoid-evidence"
+  const inspect=(installed?"supervoid assessment preflight":"supervoid-preflight")+scope+' --application-id APP_ID --manifest "application.json"'+
     ' --connect --environment isolated --configuration-file "settings.json" --python-source "workflow.py"'
   const reviewed=inspect+' --mapping-review "choices.json"'
-  const lab=(action:string)=>'python -I -B tools/named_review.py '+action+' --workspace "../review-01"'+
+  const lab=(action:string)=>(installed?"supervoid assessment lab ":"python -I -B tools/named_review.py ")+
+    action+(installed?' --workspace "review-01"':' --workspace "../review-01"')+
     (action==="show"?"":scope)
   return Object.freeze({
     preview:inspect,propose:inspect+' --propose-review "choices.json"',
@@ -83,10 +85,10 @@ export function reviewCommands(projectId:string,draft:AssessmentDraft,card:Objec
     run:lab("run")+" --expected-plan PLAN_SHA256 --confirm-synthetic-lab",
     show:lab("show"),sync:lab("sync"),
     prepareEvidence:reviewed+' --check-connection "connection.json" --evidence-policy "policy.json" --prepare-evidence "request.json"',
-    registerEvidence:'supervoid-evidence register --request "request.json" --policy "policy.json"'+scope,
-    ingestEvidence:'supervoid-evidence ingest --request "request.json" --packet "signed.json" --policy "policy.json" --report "evidence-report.json"',
-    showEvidence:'supervoid-evidence show --policy "policy.json" --report "evidence-report.json"',
-    syncEvidence:'supervoid-evidence sync --policy "policy.json" --report "evidence-report.json"'+scope
+    registerEvidence:evidence+' register --request "request.json" --policy "policy.json"'+scope,
+    ingestEvidence:evidence+' ingest --request "request.json" --packet "signed.json" --policy "policy.json" --report "evidence-report.json"',
+    showEvidence:evidence+' show --policy "policy.json" --report "evidence-report.json"',
+    syncEvidence:evidence+' sync --policy "policy.json" --report "evidence-report.json"'+scope
   })
 }
 

@@ -122,6 +122,24 @@ test('review commands bind a reviewed draft without interpolating names or issui
   assert.throws(()=>guide({...record,assessment_id:record.assessment_id+" &"}),PortalError)
 })
 
+test('installed guide uses only scoped workspace commands for the identical review',()=>{
+  const installed=(draft=record,card=fixture.objective)=>reviewCommands(record.project_id,draft,card,true)
+  const source=reviewCommands(record.project_id,record,fixture.objective)
+  const commands=installed({...record,name:"unsafe-shell-text"})
+  assert.equal(Object.keys(commands).length,14)
+  for(const [step,command] of Object.entries(source)){
+    assert.equal(commands[step],command.replace("supervoid-preflight","supervoid assessment preflight")
+      .replace("supervoid-evidence","supervoid assessment evidence")
+      .replace("python -I -B tools/named_review.py","supervoid assessment lab")
+      .replace("../review-01","review-01"))
+    assert.match(commands[step],/^supervoid assessment (preflight|lab|evidence) /)
+    assert.doesNotMatch(commands[step],/unsafe-shell-text|--token|tools\//)
+  }
+  assert.equal(installed({...record,project_id:record.assessment_id}),null)
+  assert.equal(installed({...record,objective_revision:"v2"}),null)
+  assert.equal(installed(record,{...fixture.objective,source_digest:"0".repeat(64)}),null)
+})
+
 test('signed reviews enforce the selected draft, control semantics and non-executable scope',async()=>{
   const reporter={execution_id:crypto.randomUUID(),decision:"denied",before:"DRAFT",after:"DRAFT",
     committed:false,transaction_count:0,complete:true,cleanup_verified:true,outcome:"PASS"}

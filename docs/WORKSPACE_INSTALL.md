@@ -1,0 +1,160 @@
+# Install the Supervoid review workspace
+
+**0.2.1rc3 · private development candidate · synthetic data only**
+
+Use a dedicated CPython 3.12 environment beside your application. This candidate
+contains a local portal, a synthetic identity, a private SQLite store, application
+preflight and a fixed review-status lab. It cannot authorize or run your own agent.
+A signed synthetic review is a separate evidence path. Neither result qualifies
+the security of an application.
+
+## What to obtain before starting
+
+Ask the approved supplier for the candidate directory, a separate directory of
+third-party wheels for your operating system and CPU, and three independently
+authenticated SHA-256 values for the installer, candidate manifest and dependency
+inventory. The candidate directory contains only install_workspace.py,
+candidate.json, WORKSPACE_INSTALL.md and wheelhouse. Keep the original files
+together. Stop if the supplier, digest or intended platform is uncertain.
+
+Use an ordinary account and a private local directory outside Git, shared storage,
+existing virtual environments and cloud sync. Check the parent directory ACL on
+Windows. Keep project data, keys and reports separate from the software. You need
+CPython 3.12 with venv and ensurepip, a browser and two private terminals.
+No Node, Docker, Git checkout, network package resolution, model or admin account
+is required at runtime. The Windows commands below still need platform qualification.
+
+## Install offline
+
+In a clean shell, set the three digest variables from the independent record.
+Use a new absolute environment path. The installer refuses existing paths and
+does not change your agent environment or global PATH.
+
+On Windows, start PowerShell in the directory containing the candidate and dependencies folders.
+
+```powershell
+$ErrorActionPreference = "Stop"
+$scriptPath = ".\candidate\install_workspace.py"
+if (!$InstallerSha256 -or (Get-FileHash $scriptPath -Algorithm SHA256).Hash -ne $InstallerSha256) { throw "Installer mismatch" }
+py -3.12 -I -B $scriptPath verify --sha256 $CandidateSha256
+if ($LASTEXITCODE) { throw "Candidate check failed" }
+$environmentPath = Join-Path $PWD "Supervoid CLI"
+py -3.12 -I -B $scriptPath install --sha256 $CandidateSha256 --dependencies .\dependencies --dependency-sha256 $DependencySha256 --environment $environmentPath
+if ($LASTEXITCODE) { throw "Preserve the output and inspect the failure" }
+$env:PATH = "$environmentPath\Scripts;$env:PATH"
+supervoid workspace doctor
+```
+
+On Linux use the same directory layout with lowercase hex digests.
+
+```sh
+set -e
+installer=./candidate/install_workspace.py
+test "$(sha256sum "$installer" | cut -d' ' -f1)" = "$InstallerSha256"
+python3.12 -I -B "$installer" verify --sha256 "$CandidateSha256"
+python3.12 -I -B "$installer" install --sha256 "$CandidateSha256" \
+  --dependencies ./dependencies --dependency-sha256 "$DependencySha256" \
+  --environment "$PWD/Supervoid CLI"
+export PATH="$PWD/Supervoid CLI/bin:$PATH"
+supervoid workspace doctor
+```
+
+Expect version 0.2.1rc3, objective AE-OBJ-001 v1, execution_authorized false,
+actual_target_qualified false and security_verdict null. The doctor checks installed
+package versions, internal payloads, bundled portal assets and the objective card.
+It detects drift in a trusted installation. It cannot certify a compromised host.
+Use the same session-only PATH in a second terminal or call the executable under
+Scripts or bin by absolute path. Never put a token in a command or project file.
+
+## Start, sign in and select a review
+
+1. In terminal one run `supervoid workspace init "review portal"`. Keep it running.
+   Enter `open` or navigate to the printed loopback browser URL. Enter `login`
+   for a short-lived synthetic token and sign in. Request fresh tokens when needed.
+2. Create or open a project. Open **Assessment workspace** and choose the integrity
+   property. Check the review-status question and select I01 / AE-OBJ-001 v1.
+   Name the assessment and open the resulting draft. Only this review has a lab.
+3. In terminal two use a private folder. Run the draft's commands individually.
+   Replace PORT and CERT with the CLI port and public certificate printed in
+   terminal one. Keep the draft's IDs and revision. Use the hidden token prompt.
+4. Under **Review local capability mappings**, use a non-secret synthetic manifest,
+   configuration and Python source. APP_ID must match the application ID. The manifest
+   must identify the application release, input schema, adapter and declarations.
+   Inspect the input, review operation, readback, boundary evidence and shared
+   resource before saving the choices. Stop on ambiguous or conflicting mappings.
+   A receipt records a selection. No application code runs during preflight.
+5. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
+   separate connection and plan before pasting their digests. Use a fresh review-01
+   output name for each attempt, consistently across the commands. Only the explicit
+   synthetic confirmation can run the lab. Read the local report with the displayed
+   show command. Sync and inspect history under this exact draft. Preserve the
+   report and journal. A denial with a committed change remains inconclusive.
+6. Use `stop` in terminal one. Reopen with `supervoid workspace resume "review portal"`.
+   Always use the current ports, certificate and login. Recheck preflight and start
+   a fresh plan after restart. Retry sync from the original completed workspace.
+   Never repeat a dispatched run to repair an acknowledgement.
+
+For a disposable portal use `supervoid workspace disposable`. Closing it destroys
+that portal's history. For signed evidence, obtain a separately reviewed synthetic
+issuer policy and access to the appropriate issuers before following the draft's
+evidence steps. Stop the persistent workspace first, then use the following commands
+once for upgrade and subsequently for each restart with the policy.
+
+```text
+supervoid workspace enable-evidence "review portal" --destination "before evidence"
+supervoid workspace resume "review portal" --evidence-policy "policy.json"
+```
+
+Save a new connection after restart. Register the request before collecting
+receipts. Review the signed packet locally before sync. A valid signature alone
+does not establish that the observations came from an independent source.
+
+## Recovery and compatibility
+
+For a stopped installation, keep snapshots and the private originals separate.
+
+```text
+supervoid workspace backup "review portal" --destination "review snapshot"
+supervoid workspace restore "review snapshot" --destination "restored portal"
+supervoid workspace resume "restored portal"
+```
+
+A restore receives a new identity. Old plans, credentials and outstanding sync
+requests cannot transfer. Use resume on the original directory for normal restart.
+For a refused installation check CPython, paths, wheel versions, independent digests
+and permissions. Preserve incomplete output and retry in a new directory. Do not
+merge environments. Retain the earlier installation and snapshot for rollback.
+
+The prior eight-wheel distribution and historical CLI remain separate. The new
+candidate uses seven unchanged engine wheels, the dev17 application wheel and
+the rc3 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+journey. The older `supervoid start` lifecycle serves a different profile.
+
+## Maintainer checks
+
+Build from a clean reviewed checkout using CPython 3.12, wheel 0.48.0 and the
+locked frontend dependencies provisioned with an approved npm ci in
+supervoid-frontend. The development checks used Node 24.24.0. Leave out .env
+files and VITE_ variables. Choose an unused destination outside the checkout.
+
+```sh
+python3.12 -I -B tools/test_workspace_candidate.py
+python3.12 -I -B tools/build_workspace_candidate.py --output ../candidate
+python3.12 -I -B ../candidate/install_workspace.py inventory --dependencies ../dependencies
+```
+
+Inventory reports the ordered file hashes and the aggregate dependency digest.
+Independently review origin, licenses, platform tags, exact versions and hashes
+of every supplied wheel. Compare two clean builds and authenticate all three
+digests through the approved distribution process. A locally computed digest
+alone establishes no trust. The builder includes frontend notices but supplies
+no third-party Python wheels. Never include local databases or credentials.
+
+After a fresh Linux install, run the following from the checkout using the
+installed interpreter. The harness needs a POSIX pseudo-terminal and Node for the
+TypeScript driver. It tests all 14 commands in unrelated private directories
+against temporary loopback data. It makes no claim about visual browser operation.
+
+```sh
+"../Supervoid CLI/bin/python" -I -B tools/test_installed_workspace.py
+```

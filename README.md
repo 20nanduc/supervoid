@@ -1,12 +1,19 @@
 # Supervoid
 
-**Working candidate 0.2.1rc2** · [Run the single-objective review lab](docs/I01.md). The [restartable workspace walkthrough](docs/I01.md#start-or-reopen-the-synthetic-workspace) covers login, named assessments, local reports, history and backup using synthetic data. The installation notes below describe the previous development release.
+**Current development candidate 0.2.1rc3** · [Install the local review workspace](docs/WORKSPACE_INSTALL.md).
+The new CLI starts the bundled portal, opens a named assessment and guides you through
+preflight, the fixed synthetic lab and report history. It requires a verified candidate
+build and separately supplied Python dependencies. Real application execution and
+release qualification remain open.
+
+For the previous checkout-based workflow see the [I01 walkthrough](docs/I01.md).
+The previous installation profile is documented below.
 
 Supervoid is a local, developer-first agent security assessment research
 candidate. Version 0.2.0 supports historical synthetic evidence review and an
 optional local portal. Independent native agent assessment is not qualified.
 
-## Start here
+## Earlier eight-wheel installation
 
 1. [Install from GitHub](docs/PRIVATE_GITHUB_INSTALL.md) using Python 3.12 and
    the eight bundled internal wheels.

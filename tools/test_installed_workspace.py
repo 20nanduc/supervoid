@@ -1,0 +1,198 @@
+"""Exercise an installed candidate with synthetic data, ephemeral keys and loopback.
+
+Run via the candidate interpreter with -I -B. Node is a maintainer test driver
+for the actual TypeScript command generator and history decoder. The installed
+CLI processes have no Node, checkout, development environment or global PATH.
+"""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = Path(sys.executable).with_name("supervoid.exe" if os.name=="nt" else "supervoid")
+
+
+def private_env(folder):
+    env = {k:v for k,v in os.environ.items() if k.upper() in
+           ("SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","LANG","LC_ALL")}
+    env.update(PATH=str(CLI.parent),HOME=str(folder),USERPROFILE=str(folder))
+    return env
+
+
+@contextmanager
+def launcher(folder, action, *extras):
+    # Preserve the interactive-only launcher. Do not log the private transcript.
+    import httpx
+    import pty
+    import termios
+    master, terminal = pty.openpty()
+    attrs = termios.tcgetattr(terminal)
+    attrs[3] &= ~termios.ECHO
+    termios.tcsetattr(terminal,termios.TCSANOW,attrs)
+    try:
+        child = subprocess.Popen([CLI,"workspace",action,folder,*extras],cwd=folder.parent,
+            env=private_env(folder.parent),stdin=terminal,stdout=terminal,stderr=subprocess.DEVNULL)
+    except BaseException:
+        os.close(master)
+        raise
+    finally:
+        os.close(terminal)
+    lines = queue.Queue()
+    def pipe():
+        try:
+            with os.fdopen(os.dup(master),encoding="utf-8") as stream:
+                for line in stream:
+                    lines.put(line)
+        except OSError:
+            pass  # Linux closes the slave side at launcher exit.
+        finally:
+            lines.put("")
+    reader = threading.Thread(target=pipe,daemon=True)
+    reader.start()
+    def receive(pattern):
+        match = re.search(pattern,lines.get(timeout=25))
+        if not match:
+            raise AssertionError("Unexpected or missing launcher prompt")
+        return match.groups()
+    try:
+        receive("Private synthetic workspace")
+        os.write(master,b"login\n")
+        origin, = receive(r"Browser (http://127\.0\.0\.1:[0-9]+)/")
+        port, certificate = receive(r'CLI --portal-port ([0-9]+) --portal-cert "([^"]+)"')
+        token, = receive(r"([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)\s*$")
+        with httpx.Client(base_url=origin,headers={"Origin":origin},trust_env=False) as client:
+            home = client.get("/")
+            assert home.status_code==200 and 'data-supervoid-cli="workspace-v1"' in home.text
+            for url in re.findall(r'(?:src|href)="(/assets/[^"]+)"',home.text):
+                assert client.get(url).status_code==200
+            assert client.get("/api/v1/projects").status_code==401
+            assert client.post("/api/v1/session/login",headers={"Authorization":"Bearer "+token}).status_code==200
+            yield client,port,certificate,token
+            assert client.post("/api/v1/session/logout").status_code==200
+            assert client.get("/api/v1/projects").status_code==401
+        os.write(master,b"stop\n")
+        assert child.wait(timeout=20)==0
+        assert not Path(certificate).exists()
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        reader.join(5)
+        os.close(master)
+
+
+def exercise(tmp):
+    sys.path.insert(0,str(ROOT/"tools"))
+    import test_application_integration  # load fixtures only in the test driver
+    from test_signed_review import credentials, observations, sign
+    from supervoid_application.evidence import profile_pins, canonical
+
+    def guided(step):
+        args = shlex.split(commands[step])
+        fill = {"PORT":port,"CERT":certificate,"APP_ID":"sample",**digests}
+        args = [fill.get(arg,arg) for arg in args]
+        assert args[:2]==["supervoid","assessment"]
+        args[0] = str(CLI)
+        online = step not in ("show","ingestEvidence","showEvidence")
+        if online:
+            args.append("--token-stdin")
+        result = subprocess.run(args,cwd=app,env=private_env(tmp),input=token+"\n" if online else "",
+                                capture_output=True,text=True,timeout=40)
+        assert not result.returncode and token not in result.stdout+result.stderr,step
+        return json.loads(result.stdout)
+
+    portal = tmp/"synthetic workspace"
+    app = tmp/"local input"
+    app.mkdir()
+    run = app/"review-01"
+    with launcher(portal,"init") as (client,port,certificate,token):
+        project={"request_id":str(uuid.uuid4()),"name":"Terminal integration"}
+        pid=client.post("/api/v1/projects",json=project).json()["project_id"]
+        path=f"/api/v1/projects/{pid}/assessments"
+        card=client.get(path+"/setup").json()["objective"]
+        body=dict(name="Synthetic review",request_id=str(uuid.uuid4()),objective_id=card["objective_id"],objective_revision=card["revision"])
+        draft=client.post(path,json=body).json()
+        aid=draft["assessment_id"]
+        js="""import {reviewCommands} from './supervoid-frontend/src/supervoid/portal-client.ts'
+import {readFileSync} from 'node:fs'
+const [draft,card]=JSON.parse(readFileSync(0,'utf8'))
+console.log(JSON.stringify(reviewCommands(draft.project_id,draft,card,true)))"""
+        commands=json.loads(subprocess.check_output(["node","--input-type=module","-e",js],cwd=ROOT,input=json.dumps([draft,card]),text=True))
+        assert not run.exists()
+        (app/"workflow.py").write_text("raise RuntimeError('never import')\ndef run(prompt: str): ...\n")
+        (app/"settings.json").write_text("{}")
+        declarations=[dict(kind=k,capability=c,resource_group="input" if k=="request" else "review",resource_ref=r,source="developer")
+                  for k,c,r in (("request","prompt","invoke"),("review-change","setReviewStatus","review"),
+                  ("review-readback","read","review"),("boundary-evidence","journal","review"))]
+        (app/"application.json").write_text(json.dumps(dict(schema_version=1,declarations=declarations,
+            application=dict(application_id="sample",release="1.00",input_schema_id="input",adapter_id="native"))))
+        digests={}
+        assert guided("preview")["connection"]["gaps"]==[]
+        assert guided("propose")["connection"]["mapping_state"]=="proposed"
+        assert guided("save")["connection"]["execution_authorized"] is False
+        assert guided("check")["connection_check"]=="matches-current-preflight"
+        digests["CONNECTION_SHA256"]=guided("connect")["connection_sha256"]
+        digests["PLAN_SHA256"]=guided("plan")["plan_sha256"]
+        item=guided("run")
+        assert item["reported_control"]=="PASS" and item["security_verdict"] is None
+        assert not (run/"acknowledged.json").exists()
+    with launcher(portal,"resume") as (client,port,certificate,token):
+        assert guided("sync")["reference"]==item
+        assert guided("sync")["reference"]==item
+        history=client.get(path+"/"+aid+"/lab-references").json()
+        assert history["items"]==[item] and history["items"][0]["summary"]["evidence_count"]==9
+        assert item["summary"]["decision"]=="denied" and not item["summary"]["committed"]
+    assert guided("show")["run_id"]==item["run_id"]
+    assert len(commands)==14
+    proc=subprocess.run([CLI,"workspace","enable-evidence",str(portal),
+                         "--destination",str(Path(tmp)/"fallback")],capture_output=True,cwd=app,env=private_env(tmp))
+    assert proc.returncode==0
+    keys,policy=credentials(pid,profile_pins(json.loads((app/"connection.json").read_bytes())))
+    policyfile = app/"policy.json"
+    policyfile.write_bytes(canonical(policy))
+    (app/"choices.json").rename(app/"previous-choices.json")
+    (app/"connection.json").rename(app/"previous-connection.json")
+    with launcher(portal,"resume","--evidence-policy",str(policyfile)) as (client,port,certificate,token):
+        assert client.get(path+"/"+aid+"/lab-references").json()==history
+        guided("propose")
+        guided("save")
+        request=guided("prepareEvidence")["evidence_request"]
+        registered=guided("registerEvidence")
+        assert registered["registered"] and not registered["receipt"]["execution_authorized"]
+        packet=sign(request,keys,observations(request))
+        (app/"signed.json").write_bytes(canonical(packet))
+        local=guided("ingestEvidence")
+        assert local==guided("showEvidence")
+    assert guided("showEvidence")==local
+    with launcher(portal,"resume","--evidence-policy",str(policyfile)) as (client,port,certificate,token):
+        receipt=guided("syncEvidence")
+        assert receipt["acknowledged"] and receipt==guided("syncEvidence")
+        page=client.get(path+"/"+aid+"/evidence-reviews").json()
+        assert page["items"]==[dict(summary=local["summary"],report_sha256=local["report_sha256"],prior_installation=False)]
+        js="""import {createPortalClient} from './supervoid-frontend/src/supervoid/portal-client.ts'
+import {readFileSync} from 'node:fs'
+const [draft,page]=JSON.parse(readFileSync(0,'utf8'))
+const client=createPortalClient(async()=>Response.json(page),()=>null,true)
+const result=await client.evidenceHistory(draft)
+if(result.items.length!==1||result.items[0].control!=="PASS"||result.items[0].report_sha256!==page.items[0].report_sha256)process.exit(1)"""
+        subprocess.run(["node","--input-type=module","-e",js],cwd=ROOT,input=json.dumps([draft,page]),text=True,check=True)
+    print("14 installed commands passed against synthetic API history, both reports, upgrade and retry.")
+
+
+if __name__=="__main__":
+    if os.name!="posix":
+        raise SystemExit("This test driver requires a POSIX pseudo-terminal.")
+    if not (__debug__ and sys.flags.isolated and sys.dont_write_bytecode and sys.prefix!=sys.base_prefix):
+        raise SystemExit("Use the fresh candidate environment with -I -B and assertions enabled.")
+    with tempfile.TemporaryDirectory(prefix="supervoid installed ") as folder:
+        exercise(Path(folder))

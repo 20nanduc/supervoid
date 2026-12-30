@@ -171,7 +171,17 @@ def main():
         print(f"Browser http://127.0.0.1:{browser}/")
         print(f'CLI --portal-port {port} --portal-cert "{cert}"')
         while True:
-            action = input("Enter login for a temporary synthetic token or stop to exit. ").strip()
+            action = input("Enter login for a temporary synthetic token, open for the local portal or stop to exit. ").strip()
+            if action=="open":
+                import webbrowser
+                url = f"http://127.0.0.1:{browser}/"
+                try:
+                    opened = webbrowser.open_new_tab(url)
+                except (OSError,webbrowser.Error):
+                    opened = False
+                if not opened:
+                    print("Open the local portal in your browser at",url)
+                continue
             if action=="stop":
                 return
             if action=="login":
