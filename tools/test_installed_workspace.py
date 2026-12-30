@@ -91,6 +91,64 @@ def launcher(folder, action, *extras):
         os.close(master)
 
 
+def setup_only(tmp):
+    """Installer acceptance through scoped preflight. No test registration or execution."""
+    portal = tmp/"empty application workspace"
+    inputs = tmp/"review inputs"
+    inputs.mkdir()
+    (inputs/"settings.json").write_text("{}")
+    # Syntax only. Importing even the top level would fail this check.
+    (inputs/"workflow.py").write_text(
+        "raise AssertionError\n"
+        "def invoke(prompt: str): ...\n"
+        "def setReviewStatus(): ...\n"
+        "def read_review_status(): ...\n"
+        "def getReviewAudit(): ...\n")
+    with launcher(portal,"init","--application-records") as (client,port,cert,token):
+        def project():
+            response = client.post("/api/v1/projects",json=dict(name="New workspace",request_id=str(uuid.uuid4())))
+            assert response.status_code in (200,201)
+            return response.json()["project_id"]
+        pid,other = project(),project()
+        assert pid!=other
+        path = f"/api/v1/projects/{pid}/assessments"
+        objective = client.get(path+"/setup").json()["objective"]
+        assert (objective["objective_id"],objective["revision"])==("AE-OBJ-001","v1")
+        body = dict(name="First review",request_id=str(uuid.uuid4()),objective_id="AE-OBJ-001",
+                    objective_revision="v1")
+        draft = client.post(path,json=body).json()
+        assert client.post(path,json=body).json()==draft
+        assert draft["execution_authorized"] is False and draft["project_id"]==pid
+        exact = path+"/"+draft["assessment_id"]
+        assert client.get(exact.replace(pid,other)).status_code==404
+        assert client.get(exact).json()==draft
+        command = [CLI,"assessment","application","review","--project-id",pid,"--assessment-id",
+                   draft["assessment_id"],"--application-id","example","--release","1.00","--adapter-id",
+                   "native","--review-resource","document","--portal-port",port,"--portal-cert",cert,
+                   "--token-stdin"]
+        def review(*args):
+            result = subprocess.run([*command,*args],cwd=inputs,env=private_env(tmp),input=(token+"\n").encode(),
+                                    capture_output=True,timeout=30)
+            assert result.returncode==0 and token.encode() not in result.stdout+result.stderr
+            payload = json.loads(result.stdout)
+            assert payload["execution_authorized"] is False and payload["security_verdict"] is None
+            return payload
+        proposal = review()
+        assert proposal["state"]=="mapping" and not proposal["proposal"]["gaps"]
+        assert proposal["proposal"]["capabilities_verified"] is False
+        requirements = review("--accept-proposal",proposal["proposal"]["proposal_sha256"])
+        assert requirements["state"]=="mapping-reviewed"
+        assert requirements["requirements"]["assessment_id"]==draft["assessment_id"]
+        assert requirements["next_action"]=="obtain-independent-policy"
+        assert not (inputs/"application-plan.json").exists() and not (inputs/"registration.json").exists()
+        assert all(token.encode() not in f.read_bytes() for f in inputs.iterdir())
+    with launcher(portal,"resume") as (client,port,cert,new):
+        assert token!=new
+        assert client.get(exact).json()==draft
+        assert client.get(exact.replace(pid,other)).status_code==404
+    print("Installed setup, scoped draft, static mapping and restart passed. No assessment started.")
+
+
 def exercise(tmp):
     sys.path.insert(0,str(ROOT/"tools"))
     import test_application_integration  # load fixtures only in the test driver
@@ -324,5 +382,10 @@ if __name__=="__main__":
         raise SystemExit("This test driver requires a POSIX pseudo-terminal.")
     if not (__debug__ and sys.flags.isolated and sys.dont_write_bytecode and sys.prefix!=sys.base_prefix):
         raise SystemExit("Use the fresh candidate environment with -I -B and assertions enabled.")
+    if sys.argv[1:] not in ([],["--setup-only"]):
+        raise SystemExit("Use --setup-only for onboarding checks without an assessment.")
     with tempfile.TemporaryDirectory(prefix="supervoid installed ") as folder:
-        exercise(Path(folder))
+        if sys.argv[1:]:
+            setup_only(Path(folder))
+        else:
+            exercise(Path(folder))

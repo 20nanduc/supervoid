@@ -102,6 +102,106 @@ class SupplyTests(unittest.TestCase):
         next(self.deps.glob("httpx-*")).rename(self.deps/"httpx-1-py3-none-any.whl")
         self.refused("incompatible-httpx")
 
+    def graph_options(self):
+        graph = self.folder/"graph wheels"
+        graph.mkdir()
+        for name in installer.LANGGRAPH:
+            version = installer.REQUIRED.get(name,"1")
+            (graph/f"{name}-{version}-py3-none-any.whl").write_bytes(name.encode())
+        return dict(graph_dependencies=graph,graph_pin=installer.supply_pin(
+            installer.inventory(graph,installer.LANGGRAPH)))
+
+    def application(self):
+        app = self.folder/"existing application"
+        site = app/("Lib/site-packages" if os.name=="nt" else "lib/python3.12/site-packages")
+        site.mkdir(parents=True)
+        (app/"pyvenv.cfg").write_text("version = 3.12.16\ninclude-system-site-packages = false\n")
+        (site/"do_not_import.py").write_text("raise AssertionError")
+        return app,site
+
+    def dist(self,site,name,version):
+        dist = site/(name+"-"+version+".dist-info")
+        dist.mkdir()
+        (dist/"METADATA").write_text(f"Name: {name.replace('_','-')}\nVersion: {version}\n")
+        return dist
+
+    def check(self,**kw):
+        return installer.prepare(self.root,self.pin,self.deps,self.supply,**kw)
+
+    def test_read_only_check_with_separate_adapter_and_private_app(self):
+        graph = self.graph_options()
+        app,site = self.application()
+        for name in ("langgraph","langchain_core","fastapi"):
+            self.dist(site,name,installer.REQUIRED[name])
+        self.dist(site,"private_project","0.1")
+        def snapshot():
+            return {p:p.read_bytes() for p in app.rglob("*") if p.is_file()}
+        before = snapshot()
+        with patch.object(installer.subprocess,"run",side_effect=AssertionError):
+            sets,result = self.check(application_environment=app,**graph)
+        self.assertEqual(len(sets),3)
+        self.assertEqual(result["application_metadata"],dict(shared_versions_checked=3,
+            outside_inventory=1,application_imported=False,application_compatibility_verified=False))
+        self.assertNotIn("private_project",json.dumps(result))
+        self.assertFalse(result["execution_authorized"])
+        self.assertIsNone(result["security_verdict"])
+        self.assertEqual(before,snapshot())
+        self.assertFalse(self.env.exists())
+
+    def test_adapter_inventory_is_separate_and_requires_both_pins(self):
+        graph = self.graph_options()
+        for k,v in graph.items():
+            with self.assertRaisesRegex(installer.Refused,"directory-and-pin"):
+                self.check(**{k:v})
+        with self.assertRaisesRegex(installer.Refused,"langgraph-digest-mismatch"):
+            self.check(**dict(graph,graph_pin=self.supply))
+        extra = graph["graph_dependencies"]/"langgraph-1.3.0-py3-none-any.whl"
+        extra.rename(extra.with_name("langgraph-1.4.0-py3-none-any.whl"))
+        with self.assertRaisesRegex(installer.Refused,"incompatible-langgraph"):
+            self.check(**graph)
+
+    def test_graph_conflict_aborts_before_creating_environment(self):
+        graph = self.graph_options()
+        app,site = self.application()
+        self.dist(site,"langgraph","1.3.0")
+        with self.assertRaisesRegex(installer.Refused,"application-missing-langchain_core"):
+            self.check(application_environment=app,**graph)
+        self.dist(site,"langchain_core","1.1.1")
+        with self.assertRaisesRegex(installer.Refused,"application-conflict-langchain_core"):
+            installer.install(self.root,self.pin,self.deps,self.supply,self.env,
+                              application_environment=app,**graph)
+        self.assertFalse(self.env.exists())
+
+    def test_application_wrong_python_shared_sites_and_redirects(self):
+        app,site = self.application()
+        for cfg in ("version = 3.11.9\ninclude-system-site-packages = false\n",
+                    "version = 3.12.0\ninclude-system-site-packages = true\n",
+                    "version = 3.12.0\nversion = 3.12.1\ninclude-system-site-packages = false\n"):
+            (app/"pyvenv.cfg").write_text(cfg)
+            with self.assertRaises(installer.Refused):
+                self.check(application_environment=app)
+        (app/"pyvenv.cfg").write_text("version = 3.12.0\ninclude-system-site-packages = false\n")
+        (site/"external.pth").write_text("import do_not_import\n")
+        with self.assertRaisesRegex(installer.Refused,"unsupported-application-layout"):
+            self.check(application_environment=app)
+
+    def test_ambiguous_application_packages(self):
+        app,site = self.application()
+        self.dist(site,"unrelated","1")
+        self.dist(site,"unrelated","2")
+        with self.assertRaisesRegex(installer.Refused,"duplicate-application-distribution"):
+            self.check(application_environment=app)
+
+    def test_missing_or_changed_graph_artifact(self):
+        graph = self.graph_options()
+        wheel = next(graph["graph_dependencies"].glob("langgraph_sdk-*"))
+        wheel.write_bytes(b"drift")
+        with self.assertRaisesRegex(installer.Refused,"langgraph-digest-mismatch"):
+            self.check(**graph)
+        wheel.unlink()
+        with self.assertRaisesRegex(installer.Refused,"missing-langgraph_sdk"):
+            self.check(**graph)
+
     def test_invalid_supply_digest(self):
         self.supply = "0"*64
         self.refused("dependency-digest-mismatch")
@@ -183,6 +283,11 @@ class InstalledChecks(unittest.TestCase):
         self.file.unlink()
         with self.assertRaisesRegex(cli.Refusal,"inventory"):
             cli.doctor()
+
+    def test_graph_doctor_requires_optional_dependencies(self):
+        self.assertFalse(cli.doctor()["langgraph_import_checked"])
+        with self.assertRaisesRegex(cli.Refusal,"missing-or-mixed-langgraph"):
+            cli.doctor(langgraph=True)
 
     def test_payload_drift(self):
         self.file.write_bytes(b"changed")

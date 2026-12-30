@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parent
 STACK = ROOT / "runtime"
 HELP = """Supervoid local workspace · I01 development candidate
 
-  supervoid workspace doctor
-  supervoid workspace init DIRECTORY
+  supervoid workspace doctor [--langgraph]
+  supervoid workspace init DIRECTORY [--application-records]
   supervoid workspace resume DIRECTORY [--evidence-policy POLICY]
   supervoid workspace backup DIRECTORY --destination SNAPSHOT
   supervoid workspace restore SNAPSHOT --destination DIRECTORY
@@ -49,13 +49,15 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def doctor():
+def doctor(*, langgraph=False):
     """Detect mixed installations before importing the workspace or application."""
     require(sys.version_info[:2]==(3,12) and sys.prefix!=sys.base_prefix, "dedicated-python-312-venv-required")
     inventory = ROOT/"workspace-lock.json"
     require(not inventory.is_symlink() and inventory.stat().st_nlink==1, "invalid-lock")
     lock = json.loads(inventory.read_bytes())
-    expected = lock["packages"]
+    expected = dict(lock["packages"])
+    if langgraph:
+        expected.update({"langgraph":"1.3.0","langchain-core":"1.9.5"})
     found = {name:[] for name in expected}
     for dist in distributions():
         name = re.sub("[-_.]+","-",dist.name.lower())
@@ -85,7 +87,18 @@ def doctor():
     require(actual==set(payload), "package-inventory-mismatch")
     for name, pin in payload.items():
         require(digest(base/name)==pin, "package-digest-mismatch")
+    if langgraph:
+        # Check imports from this fresh SDK environment only. No graph or
+        # application object is created and no observation is started.
+        from langchain_core.callbacks import BaseCallbackHandler
+        from langchain_core.messages import HumanMessage
+        from langgraph.graph import StateGraph
+        from supervoid_engine.integrations.langgraph import RuntimeObserver
+        from .capture import capture
+        require(issubclass(RuntimeObserver,BaseCallbackHandler) and callable(capture)
+                and isinstance(HumanMessage,type) and isinstance(StateGraph,type),"langgraph-adapter-unavailable")
     return dict(schema_version=1,version=expected["supervoid"],profile="local-review-workspace",
+                langgraph_import_checked=langgraph,
                 packages=expected,verified_files=len(payload),objective="AE-OBJ-001",revision="v1",
                 application_review="independent-receipts-only",
                 execution_authorized=False,actual_target_qualified=False,security_verdict=None)
@@ -96,8 +109,8 @@ def installed(args):
         print(HELP)
         return 0
     if args[:2]==["workspace","doctor"]:
-        require(len(args)==2,"unexpected-arguments")
-        state = doctor()
+        require(args[2:] in ([],["--langgraph"]),"unexpected-arguments")
+        state = doctor(langgraph=bool(args[2:]))
         # Verify native modules and the packaged portal assets without starting
         # a listener, creating a directory or invoking any workflow.
         import fastapi, uvicorn, jwt, httpx, cryptography

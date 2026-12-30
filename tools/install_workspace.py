@@ -3,6 +3,7 @@
 No network resolution, activation, in-place upgrade or deletion of user paths.
 """
 import argparse
+from email.parser import BytesHeaderParser
 from hashlib import sha256
 import json
 import os
@@ -14,16 +15,23 @@ from tempfile import TemporaryDirectory
 import venv
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.2.1rc10"
+VERSION = "0.2.1rc11"
 INTERNAL = {"supervoid","supervoid_engine","supervoid_engine_ske","supervoid_engine_adv_001",
             "supervoid_engine_integration","supervoid_engine_admission","supervoid_engine_offline",
             "supervoid_engine_dev","supervoid_application"}
 EXTERNAL = set(("annotated_doc annotated_types anyio certifi cffi cryptography fastapi h11 httpcore "
                 "httpx idna pycparser pydantic pydantic_core pyjwt starlette typing_inspection "
                 "typing_extensions uvicorn click").split())
+# Optional, separate offline supply for the passive reference adapter.
+# Never include the developer's own application or environment in this inventory.
+LANGGRAPH = set(("charset_normalizer distro httpcore2 httpx2 jsonpatch jsonpointer langchain_core "
+                 "langchain_protocol langgraph langgraph_checkpoint langgraph_prebuilt langgraph_sdk "
+                 "langsmith meteorjson ormsgpack packaging pyyaml requests requests_toolbelt sniffio "
+                 "tenacity truststore urllib3 uuid_utils websockets xxhash zstandard").split())
 if os.name=="nt":
     EXTERNAL.add("colorama")
-REQUIRED = {"supervoid":VERSION,"supervoid_application":"0.1.0.dev18","supervoid_engine":"1.0.0",
+REQUIRED = {"langgraph":"1.3.0","langchain_core":"1.9.5",
+            "supervoid":VERSION,"supervoid_application":"0.1.0.dev18","supervoid_engine":"1.0.0",
             "supervoid_engine_dev":"0.1.18","supervoid_engine_ske":"0.1.1",
             "supervoid_engine_adv_001":"0.1.1","supervoid_engine_integration":"0.1.2",
             "supervoid_engine_admission":"0.1.2","supervoid_engine_offline":"0.1.4",
@@ -92,23 +100,97 @@ def verify(root, expected):
     return internal
 
 
-def install(root, expected, dependencies, dependency_pin, output):
+def compare_application(folder, supplies, *, graph):
+    """Read metadata only. Never run the application's interpreter or import its packages."""
+    folder = folder.absolute()
+    require(plain(folder) and folder.is_dir(),"missing-application-environment")
+    cfg = {}
+    for line in read(folder/"pyvenv.cfg").decode("utf-8").splitlines():
+        key,sep,value = line.partition("=")
+        key = key.strip().lower()
+        if key in ("version","include-system-site-packages","implementation"):
+            require(sep and key not in cfg,"ambiguous-application-config")
+            cfg[key] = value.strip().lower()
+    require(re.fullmatch(r"3\.12\.\d+",cfg.get("version",""))
+            and cfg.get("implementation","cpython")=="cpython","application-python-312-required")
+    require(cfg.get("include-system-site-packages")=="false","shared-application-packages")
+    site = folder/("Lib/site-packages" if os.name=="nt" else "lib/python3.12/site-packages")
+    require(plain(site) and site.is_dir(),"missing-application-site")
+    pins = {}
+    for _,files in supplies:
+        for filename in files:
+            name,version = filename.split("-")[:2]
+            pins[name.lower()] = version
+    observed = set()
+    for path in site.iterdir():
+        # Reject unsupported import redirection rather than pretending the
+        # visible dist-info files are an inventory of the active environment.
+        lower = path.name.lower()
+        require(not lower.endswith((".pth",".egg-link",".egg-info",".egg")),"unsupported-application-layout")
+        if not lower.endswith(".dist-info"):
+            continue
+        metadata = BytesHeaderParser().parsebytes(read(path/"METADATA"))
+        require(len(metadata.get_all("Name",[]))==len(metadata.get_all("Version",[]))==1,
+                "ambiguous-application-metadata")
+        require(type(metadata["Name"]) is str and type(metadata["Version"]) is str,
+                "invalid-application-metadata")
+        name = re.sub(r"[-_.]+","_",metadata["Name"].lower())
+        version = metadata["Version"]
+        require(re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*",name) and
+                lower==f"{name}-{version.lower()}.dist-info","invalid-application-metadata")
+        require(name not in observed,"duplicate-application-distribution")
+        observed.add(name)
+        if name in pins:
+            require(version==pins[name],"application-conflict-"+name)
+    if graph:
+        for name in ("langgraph","langchain_core"):
+            require(name in observed,"application-missing-"+name)
+    return dict(shared_versions_checked=len(observed.intersection(pins)),
+                outside_inventory=len(observed.difference(pins)),application_imported=False,
+                application_compatibility_verified=False)
+
+
+def prepare(root, expected, dependencies, dependency_pin, *, graph_dependencies=None, graph_pin=None,
+            application_environment=None):
     require(sys.version_info[:2]==(3,12) and sys.implementation.name=="cpython","cpython-312-required")
     require(sys.flags.isolated and sys.dont_write_bytecode,"use-python-I-B")
+    require((graph_dependencies is None)==(graph_pin is None),"langgraph-directory-and-pin-required")
+    internal = verify(root,expected)
+    dependencies = dependencies.absolute()
+    external = inventory(dependencies,EXTERNAL)
+    require(supply_pin(external)==dependency_pin,"dependency-digest-mismatch")
+    supplies = [(root/"wheelhouse",internal),(dependencies,external)]
+    state = dict(version=VERSION,dependency_sha256=dependency_pin,langgraph_sha256=graph_pin,
+                 candidate_sha256=expected,execution_authorized=False,security_verdict=None,
+                 application_metadata=None)
+    if graph_dependencies is not None:
+        graph_dependencies = graph_dependencies.absolute()
+        graph = inventory(graph_dependencies,LANGGRAPH)
+        require(supply_pin(graph)==graph_pin,"langgraph-digest-mismatch")
+        supplies.append((graph_dependencies,graph))
+    if application_environment is not None:
+        state["application_metadata"] = compare_application(application_environment,supplies,
+                                                           graph=graph_dependencies is not None)
+    return supplies,state
+
+
+def install(root, expected, dependencies, dependency_pin, output, *, graph_dependencies=None, graph_pin=None,
+            application_environment=None):
     output = output.absolute()
     dependencies = dependencies.absolute()
     require(plain(output) and not output.exists() and output.parent.is_dir()
             and ".." not in output.parts and os.pathsep not in str(output)
             and not any((p/"pyvenv.cfg").exists() or (p/".git").exists() for p in output.parents)
             and not output.resolve().is_relative_to(root.resolve())
-            and not output.resolve().is_relative_to(dependencies.resolve()),"choose-new-environment")
-    internal = verify(root,expected)
-    external = inventory(dependencies,EXTERNAL)
-    require(supply_pin(external)==dependency_pin,"dependency-digest-mismatch")
+            and not output.resolve().is_relative_to(dependencies.resolve())
+            and all(p is None or not output.resolve().is_relative_to(p.resolve())
+                    for p in (graph_dependencies,application_environment)),"choose-new-environment")
+    supplies,receipt = prepare(root,expected,dependencies,dependency_pin,graph_dependencies=graph_dependencies,
+                               graph_pin=graph_pin,application_environment=application_environment)
     with TemporaryDirectory(prefix="supervoid-verified-") as temporary:
         stage = Path(temporary)
         lines = []
-        for folder,files in ((root/"wheelhouse",internal),(dependencies,external)):
+        for folder,files in supplies:
             for name,pin in files.items():
                 raw = read(folder/name)
                 require(digest(raw)==pin,"wheel-changed")
@@ -129,33 +211,55 @@ def install(root, expected, dependencies, dependency_pin, output):
             "--no-index","--no-deps","--no-compile","--only-binary=:all:","--require-hashes",
             "-r","requirements.txt")
         run("-m","pip","--isolated","--disable-pip-version-check","check")
-        status = json.loads(run("-m","supervoid.workspace","workspace","doctor"))
-        require(status["version"]==VERSION and status["execution_authorized"] is False,"doctor-refused")
-        return status
+        extra = ["--langgraph"] if graph_dependencies is not None else []
+        status = json.loads(run("-m","supervoid.workspace","workspace","doctor",*extra))
+        require(status["version"]==VERSION and status["execution_authorized"] is False
+                and status["actual_target_qualified"] is False and status["security_verdict"] is None
+                and status["langgraph_import_checked"]==bool(extra),"doctor-refused")
+        return dict(status,installation=receipt)
 
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False,description=__doc__)
     sub = parser.add_subparsers(dest="action",required=True)
+    sub.add_parser("requirements",allow_abbrev=False,
+                   help="List the base and optional offline wheel inventories for this platform")
     scan = sub.add_parser("inventory",allow_abbrev=False,help="Inspect a separately approved dependency set")
     scan.add_argument("--dependencies",required=True,type=Path)
+    scan.add_argument("--langgraph",action="store_true",help="Inventory the separate LangGraph wheel set")
     check = sub.add_parser("verify",allow_abbrev=False)
     check.add_argument("--sha256",required=True)
-    create = sub.add_parser("install",allow_abbrev=False)
-    create.add_argument("--sha256",required=True)
-    create.add_argument("--dependencies",required=True,type=Path)
-    create.add_argument("--dependency-sha256",required=True)
-    create.add_argument("--environment",required=True,type=Path)
+    for action in ("check","install"):
+        cmd = sub.add_parser(action,allow_abbrev=False)
+        cmd.add_argument("--sha256",required=True)
+        cmd.add_argument("--dependencies",required=True,type=Path)
+        cmd.add_argument("--dependency-sha256",required=True)
+        cmd.add_argument("--langgraph-dependencies",type=Path)
+        cmd.add_argument("--langgraph-sha256")
+        cmd.add_argument("--application-environment",type=Path,help="Read-only CPython 3.12 venv metadata")
+        if action=="install":
+            cmd.add_argument("--environment",required=True,type=Path)
     args = parser.parse_args()
     try:
-        if args.action=="inventory":
-            files = inventory(args.dependencies.absolute(),EXTERNAL)
+        if args.action=="requirements":
+            def requested(names):
+                return [name+("=="+REQUIRED[name] if name in REQUIRED else "") for name in sorted(names)]
+            print(json.dumps(dict(candidate=VERSION,python="CPython 3.12",platform=sys.platform,
+                                  base=requested(EXTERNAL),langgraph=requested(LANGGRAPH)),indent=2))
+        elif args.action=="inventory":
+            files = inventory(args.dependencies.absolute(),LANGGRAPH if args.langgraph else EXTERNAL)
             print(json.dumps(dict(files=files,sha256=supply_pin(files)),indent=2))
         elif args.action=="verify":
             verify(ROOT,args.sha256)
             print("Candidate files match the supplied digest.")
         else:
-            state = install(ROOT,args.sha256,args.dependencies,args.dependency_sha256,args.environment)
+            pins = (ROOT,args.sha256,args.dependencies,args.dependency_sha256)
+            options = dict(graph_dependencies=args.langgraph_dependencies,graph_pin=args.langgraph_sha256,
+                           application_environment=args.application_environment)
+            if args.action=="check":
+                _,state = prepare(*pins,**options)
+            else:
+                state = install(*pins,args.environment,**options)
             print(json.dumps(state,sort_keys=True))
         return 0
     except Refused as exc:

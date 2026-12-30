@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc10 · private development candidate · external testing pending approval**
+**0.2.1rc11 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -60,7 +60,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc10, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc11, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -70,9 +70,66 @@ to reconcile existing signed records on the original installation.
 Use the same session-only PATH in a second terminal or call the executable under
 Scripts or bin by absolute path. Never put a token in a command or project file.
 
+## Check a separate LangGraph test environment
+
+Skip this section for portal access or the disposable lab. For the optional
+reference SDK, obtain the separate **langgraph-dependencies** wheel directory
+and its independent SHA-256 inventory digest. The base installer deliberately
+refuses extra packages in the base folder. Use a new SDK path outside the
+application and outside Git. Both environments use the same Supervoid build.
+The SDK installation includes the reference adapter and its dependencies.
+It does not copy your application, its code, settings or other libraries.
+
+The optional `--application-environment` value is an existing standard CPython
+3.12 venv **directory** on the same OS. The check reads pyvenv.cfg and
+distribution metadata. It never launches that interpreter. It refuses
+shared site packages, .pth redirections, duplicate distributions, mismatched
+shared versions and missing or incompatible LangGraph and langchain-core.
+Use a conventional isolated environment when metadata is ambiguous. A passing
+check cannot prove application compatibility. Packages outside the inventory
+still need a separate dependency review and application regression test.
+
+In PowerShell, after verifying the installer as above, set $LangGraphSha256
+from the independent record and $ApplicationVenv to the approved environment
+path. Use lowercase hex digests. Keep both new shell paths separate.
+
+```powershell
+if (!$ApplicationVenv -or !$LangGraphSha256) { throw "Missing environment or adapter inventory digest" }
+$bindings = @("--sha256", $CandidateSha256, "--dependencies", ".\dependencies", "--dependency-sha256", $DependencySha256, "--langgraph-dependencies", ".\langgraph-dependencies", "--langgraph-sha256", $LangGraphSha256, "--application-environment", $ApplicationVenv)
+py -3.12 -I -B $scriptPath check @bindings
+if ($LASTEXITCODE) { throw "Review the environment and supply mismatch" }
+$sdkPath = Join-Path $PWD "Supervoid SDK"
+py -3.12 -I -B $scriptPath install @bindings --environment $sdkPath
+if ($LASTEXITCODE) { throw "SDK installation failed" }
+& "$sdkPath\Scripts\supervoid.exe" workspace doctor --langgraph
+if ($LASTEXITCODE) { throw "Adapter check failed" }
+```
+
+On Linux, from the same verified layout, set the same two variables. In Bash use
+
+```bash
+set -eu
+bindings=(--sha256 "$CandidateSha256" --dependencies ./dependencies --dependency-sha256 "$DependencySha256"
+          --langgraph-dependencies ./langgraph-dependencies --langgraph-sha256 "$LangGraphSha256"
+          --application-environment "$ApplicationVenv")
+python3.12 -I -B "$installer" check "${bindings[@]}"
+python3.12 -I -B "$installer" install "${bindings[@]}" --environment "$PWD/Supervoid SDK"
+"$PWD/Supervoid SDK/bin/supervoid" workspace doctor --langgraph
+```
+
+For a fresh adapter-only check without an existing test venv, omit the
+application directory option and its value. In that case application_metadata
+is null. The check verifies the candidate and wheel inventories without creating
+an environment. The install step repeats those checks, verifies each staged
+wheel, installs offline, checks dependencies and tests the adapter imports.
+Expect langgraph_import_checked true on the SDK doctor. A successful import
+cannot grant execution rights. Stop before any native test until approval.
+
 ## Start, sign in and select a review
 
-1. In terminal one run `supervoid workspace init "review portal"`. Keep it running.
+1. In terminal one create a fresh workspace with application record storage
+   using `supervoid workspace init "review portal" --application-records` and leave it running.
+   This creates the version 5 tables. It grants no approval and loads no policy.
    Enter `open` or navigate to the printed loopback browser URL. Enter `login`
    for a short-lived synthetic token and sign in. Request fresh tokens when needed.
 2. Create or open a project. Open **Assessment workspace** and choose the integrity
@@ -90,8 +147,8 @@ Scripts or bin by absolute path. Never put a token in a command or project file.
 5. For your own application, follow APPLICATION_REVIEW.md and use the application
    panel in this draft. Copy the review command and repeat it at each decision
    or when independent records arrive. Automatic connections require the v2 passive lifecycle
-   policy. Live capture requires a version 5 workspace. Upgrade versions 1–4 once with
-   enable-application and retain the private backup. The CLI binds evidence only.
+   policy. Live capture requires a version 5 workspace. For older versions 1–4 only,
+   use enable-application once and retain the private backup. The CLI binds evidence only.
    No lab result can substitute for your own records.
 6. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
    separate connection and plan before pasting their digests. Use a fresh review-01
@@ -114,7 +171,8 @@ For a disposable portal use `supervoid workspace disposable`. Closing it destroy
 that portal's history. For signed evidence, obtain a separately reviewed synthetic
 issuer policy and access to the appropriate issuers before following the draft's
 evidence steps. Stop the persistent workspace first, then use the following commands
-once for upgrade and subsequently for each restart with the policy.
+for a version 1 upgrade and subsequently for each restart with the policy.
+Skip enable-evidence on versions 2–5, including new --application-records workspaces.
 
 ```text
 supervoid workspace enable-evidence "review portal" --destination "before evidence"
@@ -143,7 +201,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev18 application wheel and
-the rc10 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc11 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks
@@ -156,17 +214,31 @@ files and VITE_ variables. Choose an unused destination outside the checkout.
 ```sh
 python3.12 -I -B tools/test_workspace_candidate.py
 python3.12 -I -B tools/build_workspace_candidate.py --output ../candidate
+python3.12 -I -B ../candidate/install_workspace.py requirements
 python3.12 -I -B ../candidate/install_workspace.py inventory --dependencies ../dependencies
+python3.12 -I -B ../candidate/install_workspace.py inventory --langgraph --dependencies ../langgraph-dependencies
 ```
 
-Inventory reports the ordered file hashes and the aggregate dependency digest.
+The requirements command lists expected wheel names and fixed versions for the
+current host. Independently select and approve every remaining version. Supply
+the optional adapter inventory only for the SDK profile. Inventory reports
+the ordered file hashes and the aggregate dependency digest for each directory.
 Independently review origin, licenses, platform tags, exact versions and hashes
 of every supplied wheel. Compare two clean builds and authenticate all three
 digests through the approved distribution process. A locally computed digest
 alone establishes no trust. The builder includes frontend notices but supplies
 no third-party Python wheels. Never include local databases or credentials.
 
-After a fresh Linux install, run the following from the checkout using the
+After a fresh Linux install, the setup-only check starts a private loopback
+instance, signs in, creates and retrieves a named draft, confirms static
+mapping and verifies restart. It stops at the independent policy boundary.
+It uses a POSIX terminal and temporary data. No test workflow runs.
+
+```sh
+"../Supervoid CLI/bin/python" -I -B tools/test_installed_workspace.py --setup-only
+```
+
+For the separate full synthetic harness, run the following from the checkout using the
 installed interpreter. The harness needs a POSIX pseudo-terminal and Node for the
 TypeScript driver. It tests 14 existing commands and six scoped application commands in unrelated private directories
 against temporary loopback data. It makes no claim about visual browser operation.

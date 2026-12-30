@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc10 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc11 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -40,7 +40,7 @@ A PASS in the disposable lab cannot become an application result.
 
 ## 1. Select a draft and map a local contract
 
-Start the portal with `supervoid workspace init "review portal"` under a private
+Start the portal with `supervoid workspace init "review portal" --application-records` under a private
 directory. Use `resume` for an existing workspace. Enter `open` and `login` at the
 launcher. Create or choose a project. Open **Assessment workspace**, review the
 integrity objective AE-OBJ-001 v1, select its revision, name the draft and save it.
@@ -260,7 +260,9 @@ supervoid assessment application policy-digest --policy "application-policy.json
 Never trust a digest just because the file producing it was available. Confirm the
 owner's value and compare the project and draft. Keep this exact policy for replay.
 
-Enter `stop` at the original launcher. Upgrade versions 1 through 4 once for live
+Enter `stop` at the original launcher. New workspaces initialized with
+--application-records already have version 5. Skip enable-application and
+run only the resume command below. Upgrade versions 1 through 4 once for live
 capture. Choose a new private backup destination. Version 5 adds the per-role
 capture table in the same transaction, preserving the installation key, existing
 bindings and signed history. A version 4 workspace remains usable for the prior
@@ -311,7 +313,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc10 CLI and portal. An older portal
+each consumed role. Use the matching rc11 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 
@@ -382,9 +384,10 @@ supervoid assessment application issuer --issuer lease --claims lease-claims.jso
 For an already permitted integration test, use the installed SDK in the test
 environment. Keep the portal environment separate. The optional reference
 adapter was exercised with LangGraph 1.3.0 and langchain-core 1.9.5. Supply
-the reviewed offline wheels and their dependencies separately in a fresh
-CPython 3.12 test environment with the same verified Supervoid build. Check
-dependency compatibility and package integrity before use. The base workspace
+the reviewed offline wheels and use the [separate SDK installation](WORKSPACE_INSTALL.md#check-a-separate-langgraph-test-environment).
+Check the existing test environment metadata before setup. Verify the fresh
+SDK imports with the LangGraph doctor and independently approve any remaining
+application dependencies before use. The base workspace
 does not install LangGraph. No external model or tracing provider is required.
 
 Use the actual argument that matches the approved input contract. Supply the

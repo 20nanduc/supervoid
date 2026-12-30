@@ -185,8 +185,9 @@ def _digest(path):
         return file_digest(stream,"sha256").hexdigest()
 
 
-def initialize(path, *, snapshot=None):
+def initialize(path, *, snapshot=None, application_records=False):
     """Never overwrite, adopt, or automatically reset existing data."""
+    check(type(application_records) is bool and (not application_records or snapshot is None))
     if snapshot is not None:
         check(not Path(path).resolve().is_relative_to(Path(snapshot).resolve()))
         source = _folder(snapshot,create=False)
@@ -203,7 +204,8 @@ def initialize(path, *, snapshot=None):
         _create(folder/DB)
         with closing(_connect(folder/DB)) as db:
             if snapshot is None:
-                db.executescript(SCHEMA)
+                additions = EVIDENCE+APPLICATION+LIFECYCLE+CAPTURE if application_records else ""
+                db.executescript(SCHEMA+additions)
                 db.execute("INSERT INTO fixture_objective VALUES ('AE-OBJ-001','v1',1)")
                 organization,user = str(uuid4()),str(uuid4())
             else:

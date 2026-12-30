@@ -146,6 +146,8 @@ def main():
     mode.add_argument("--enable-evidence",type=Path,help="Back up and upgrade a stopped synthetic workspace")
     parser.add_argument("--evidence-policy",type=Path,help="Enable signed synthetic reviews on a version 2 workspace")
     mode.add_argument("--enable-application",type=Path,help="Back up and enable application review history")
+    parser.add_argument("--application-records",action="store_true",
+                        help="Create empty application history for a new workspace. No policy or execution.")
     parser.add_argument("--application-policy",type=Path)
     parser.add_argument("--policy-sha256")
     parser.add_argument("--destination",type=Path)
@@ -154,6 +156,8 @@ def main():
         sys.exit("Use -I -B with this development command.")
     if bool(args.backup or args.restore or args.enable_evidence or args.enable_application) != bool(args.destination):
         parser.error("backup, restore and evidence upgrade require a new destination")
+    if args.application_records and not args.init:
+        parser.error("--application-records requires --init and an unused private directory")
     if args.evidence_policy and not args.resume:
         parser.error("an evidence policy requires --resume")
     if ((args.application_policy is None)!=(args.policy_sha256 is None)
@@ -178,7 +182,8 @@ def main():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("Use a private interactive terminal. Redirection is disabled.")
     assets,_ = load_assets(ROOT/"supervoid-frontend/dist")
-    workspace = review_store.initialize(args.init) if args.init else args.resume
+    workspace = (review_store.initialize(args.init,application_records=args.application_records)
+                 if args.init else args.resume)
     with serve(assets,workspace=workspace,evidence_policy=args.evidence_policy,
                application_policy=args.application_policy,policy_sha256=args.policy_sha256) as (browser,port,cert,identity):
         if workspace is None:

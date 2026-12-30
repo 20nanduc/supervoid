@@ -33,6 +33,28 @@ class StoreTests(unittest.TestCase):
         self.refused(self.home)
         self.assertFalse((self.home/store.DB).exists())
 
+    def test_fresh_application_workspace_matches_upgraded_schema_and_starts_empty(self):
+        direct = store.initialize(self.parent/"direct history",application_records=True)
+        store.backup(self.home,self.parent/"prior",enable_application=True)
+        schemas = []
+        for folder in (direct,self.home):
+            with store.open_store(folder), closing(sqlite3.connect(folder/store.DB)) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(5,))
+                schemas.append(store._schema(db))
+                for table in ("application_registration","observation_capture","signed_review"):
+                    self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone(),(0,))
+        self.assertEqual(*schemas)
+        with self.assertRaises(FileExistsError):
+            store.initialize(direct,application_records=True)
+
+    def test_fresh_schema_cannot_be_combined_with_restore(self):
+        snapshot = self.parent/"snapshot"
+        store.backup(self.home,snapshot)
+        dest = self.parent/"no"
+        with self.assertRaises(ValueError):
+            store.initialize(dest,snapshot=snapshot,application_records=True)
+        self.assertFalse(dest.exists())
+
     def test_wrong_key_or_copied_installation(self):
         copied = shutil.copytree(self.home,self.parent/"copy")
         self.refused(copied)
