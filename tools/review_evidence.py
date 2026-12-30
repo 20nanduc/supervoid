@@ -47,7 +47,8 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
         require(db.execute("SELECT 1 FROM project WHERE project_id=?",(policy["project_id"],)).fetchone()==(1,))
 
     def transact(request, project, assessment, *, packet=None, after=None):
-        writing = packet is not None
+        control = application and packet is not None and set(packet)=={"action","request","registration"}
+        writing = packet is not None and not (control and packet["action"]=="status")
         p = human.authenticate(request.headers.getlist("authorization"),
                                "projects:write" if writing else "projects:read")
         uuid4_text(project)
@@ -92,6 +93,47 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                     issued = document["registration"]
                     require(issued["registered_at"]==registered and issued["nonce"]==nonce(document["request"]["run_id"]))
 
+            if control:
+                action,body,receipt = packet["action"],packet["request"],packet["registration"]
+                require(action in ("status","cancel"))
+                validate(body,policy,scope=scope)
+                protocol.validate_receipt(body,receipt)
+                _,registered = registration(body)
+                require(registered is not None and registered==receipt["registered_at"])
+                run = body["run_id"]
+                saved = nonce(run)
+                # A cancelled registration retains its unique run and request.
+                # The v3 nonce column is 64 characters. An exclamation mark is
+                # outside the hex alphabet of every admissible receipt.
+                retired = "!"+_digest(["cancelled-v1",receipt])[:63]
+                require(saved in (retired,receipt["nonce"]))
+                existing = db.execute("""SELECT report_hash,packet,reporter_execution,editor_execution,
+                         assessment_id,owner,policy,request_hash
+                    FROM signed_review WHERE run_id=?""",(run,)).fetchone()
+                report_hash = None
+                if existing is not None:
+                    if action=="cancel":
+                        raise Conflict("completed review")
+                    report_hash,raw,reporter,editor = existing[:4]
+                    require(existing[4:]==(assessment,p.user_id,policy_id,_digest(body)))
+                    document = _json_document(raw)
+                    require(saved!=retired and canonical(document)==raw and document["request"]==body
+                            and document["registration"]==receipt)
+                    result = evaluate(document,policy,scope=scope)
+                    summary = result["summary"]
+                    require(_digest(result)==report_hash and summary["reporter"]["execution_id"]==reporter
+                            and summary["editor"]["execution_id"]==editor)
+                    state = "synchronized"
+                elif saved==retired:
+                    state = "cancelled"
+                elif action=="cancel":
+                    require(db.execute("""UPDATE application_registration SET nonce=?
+                        WHERE run_id=? AND nonce=?""",(retired,run,saved)).rowcount==1)
+                    state = "cancelled"
+                else:
+                    state = "window-closed" if int(time.time())>=body["valid_until"] else "pending"
+                return protocol.review_status(body,receipt,state,report_hash)
+
             if writing and set(packet)=={"registration"}:
                 body = packet["registration"]
                 validate(body,policy,scope=scope)
@@ -107,7 +149,10 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                                    (body["run_id"],secrets.token_hex(32)))
                 require(body["created"]<=registered<=now)
                 if application:
-                    return protocol.issue_registration(body,registered,nonce(body["run_id"]),registration_key)
+                    saved = nonce(body["run_id"])
+                    if saved.startswith("!"):
+                        raise Conflict("cancelled registration")
+                    return protocol.issue_registration(body,registered,saved,registration_key)
                 return dict(project_id=project,assessment_id=assessment,run_id=body["run_id"],
                             request_sha256=details[3],registered_at=registered,execution_authorized=False)
             if writing:

@@ -12,7 +12,7 @@ import { activeProject, navigateProjectView, openProjectView, workspaceView, sta
 import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
-import { createPortalClient, matchesLocalReport, PortalError, reviewCommands, applicationCommands } from "./supervoid/portal-client"
+import { createPortalClient, matchesLocalReport, PortalError, reviewCommands, applicationCommands, connectionCommands } from "./supervoid/portal-client"
 import type { AssessmentDraft, AssessmentPage, EvidencePage, EvidenceReview, LabEntry, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
@@ -314,6 +314,7 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
   const installed=installedWorkspace()
   const commands=reviewCommands(projectId,draft,card,installed)
   const app=installed?applicationCommands(projectId,draft,card):null
+  const mapping=installed?connectionCommands(projectId,draft,card):null
   if(!commands)return <p role="alert">Review unavailable. Check this draft and its objective revision.</p>
   const step=(label:string,command:string)=><li>{label}
     <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{command}</code></pre>
@@ -322,6 +323,18 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
     <h3>Continue in your terminal</h3>
     <p>Replace PORT and CERT with the CLI port and public certificate path from your local portal.
       Enter your token only at the prompt. Run each command separately.</p>
+    {mapping && <details open>
+      <summary>Connect your application</summary>
+      <p>Use a fresh private folder with non-secret settings and the workflow file. Replace APP_ID, RELEASE and
+        RESOURCE with your stable application ID, version and logical review resource. Change native to
+        langgraph-v1 for the LangGraph adapter. No application code runs during mapping.</p>
+      <ol>
+        {step("Check the proposed request, update, readback and audit operations. Resolve every gap.",mapping.discover)}
+        {step("Only if the matches are correct, replace PROPOSAL_SHA256 to save the three connection files.",mapping.accept)}
+      </ol>
+      <p>For exported tools, custom labels or JSON input, see APPLICATION_REVIEW.md. Repeat the same file
+        options for requirements, plan and start. These choices remain unverified. Continue to your own test records below.</p>
+    </details>}
     <details>
       <summary>Review local capability mappings</summary>
       <p>Use your APP_ID, a declaration manifest, non-secret configuration and a Python workflow file in a
@@ -342,11 +355,17 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
         {step("Verify your connection and export the identifiers the policy owner needs.",app.requirements)}
         {step("After enabling the policy, refresh the connection and inspect the scoped plan.",app.plan)}
         {step("Review the conditions. Replace PLAN_SHA256 with the exact plan digest to register the review.",app.start)}
+        {mapping && step("Check the registration and missing records. Provide your local receipt files as they arrive.",mapping.status)}
         {step("Obtain the independent owner, examiner and isolation receipts and the normalized audit export.",app.collect)}
         {step("Verify the canonical application report offline.",app.show)}
         {step("Send the signed projection to this draft. Check application history below.",app.sync)}
       </ol>
       <p>Sync includes pseudonymous identifiers, review states, transaction history and fingerprints. Keep keys and raw logs private.</p>
+      {mapping && <details>
+        <summary>Cancel a pending registration</summary>
+        <p>This permanently closes intake for this run. It cannot stop an independently operated application or undo a completed review.</p>
+        <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{mapping.cancel}</code></pre>
+      </details>}
     </details>}
     <details>
       <summary>Review signed synthetic evidence</summary>

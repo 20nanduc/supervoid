@@ -33,20 +33,27 @@ def live(args):
     return data,peer,scope,submit
 
 
-def current(args,data,peer):
+def read_inputs(args):
     source = read_local(args.python_source) if args.python_source else None
     schema = read_local(args.input_schema) if args.input_schema else None
     workflow = source if source else read_local(args.workflow_file)
     def optional(path):
         return read_local(path) if path else None
-    result = _preview_retrieved(read_manifest(read_local(args.manifest)),data,peer,
-        expected_application=args.application_id,expected_project=args.project_id,
+    return dict(expected_application=args.application_id,expected_project=args.project_id,
         expected_assessment=args.assessment_id,input_schema=schema,input_rules=optional(args.input_rules),
         python_source=source,python_symbol=args.python_symbol,
         python_kind=args.python_kind or ("discover" if source and not args.python_symbol else None),
-        mapping_review=read_local(args.mapping_review),baseline=optional(args.baseline),
+        baseline=optional(args.baseline),
         baseline_context=optional(args.baseline_context),
         measurements=measure(workflow,read_local(args.configuration_file),args.environment))
+
+
+def current(args,data,peer):
+    from .auto_connect import metadata, recheck
+    options = read_inputs(args)
+    manifest = read_manifest(read_local(args.manifest))
+    recheck(manifest, data, peer, options, *metadata(args))
+    result = _preview_retrieved(manifest,data,peer,mapping_review=read_local(args.mapping_review),**options)
     connection = require_reviewed(result["connection"])
     check(canonical(connection)==canonical(load(args.connection)))
     return connection
@@ -68,10 +75,42 @@ def execute(args):
         return dict(policy_sha256=_digest(policy),project_id=policy["project_id"],
                     assessment_id=policy["assessment_id"],expires=policy["expires"],
                     execution_authorized=False)
+    if action=="connect":
+        from .auto_connect import connect
+        data,peer,_,_ = live(args)
+        return connect(args,data,peer,read_inputs(args),persist)
     if action=="requirements":
         data,peer,scope,_ = live(args)
         return review.requirements(current(args,data,peer),scope)
     policy = review.trusted(load(args.policy),args.policy_sha256,active=action!="show")
+    if action in ("status","cancel"):
+        _,_,scope,submit = live(args)
+        plan,receipt = load(args.plan),load(args.registration)
+        check(_digest(plan)==pin(args.expected_plan))
+        review.validate_request(plan,policy,scope=scope)
+        review.validate_receipt(plan,receipt)
+        response = submit(dict(action=action,request=plan,registration=receipt))
+        expected = review.review_status(plan,receipt,response["state"],response["report_sha256"])
+        check(canonical(response)==canonical(expected) and (action!="cancel" or expected["state"]=="cancelled"))
+        if action=="status":
+            from .application_issuer import progress
+            artifacts = {k:load(getattr(args,k)) for k in ISSUERS if getattr(args,k)}
+            audit = read_local(args.audit_export) if args.audit_export else None
+            return dict(expected,review=progress(plan,receipt,policy,expected["state"],artifacts,audit))
+        return expected
+    if action=="normalize":
+        from .application_issuer import normalize
+        plan,receipt = load(args.plan),load(args.registration)
+        check(_digest(plan)==pin(args.expected_plan))
+        audit,index = normalize(plan,receipt,policy,load(args.owner),
+            dict(reporter=read_local(args.reporter_record),editor=read_local(args.editor_record)))
+        out = Path(args.out)
+        provenance = Path(str(args.out)+".sources.json")
+        if out.exists():
+            check(read_local(out)==canonical(audit))
+        persist(provenance,index)
+        persist(out,audit)
+        return index
     if action=="issuer":
         from .application_issuer import assemble
         plan,registration = load(args.plan),load(args.registration)
@@ -140,19 +179,31 @@ def main(argv=None):
                                      allow_abbrev=False)
     sub = parser.add_subparsers(dest="action",required=True)
     sub.add_parser("policy-digest",allow_abbrev=False).add_argument("--policy",required=True)
-    for name in ("requirements","plan","start","issuer","collect","show","sync"):
+    for name in ("connect","requirements","plan","start","status","cancel","normalize","issuer","collect","show","sync"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         def field(*names):
             for item in names:
                 cmd.add_argument("--"+item,required=True)
-        if name!="requirements":
+        if name not in ("connect","requirements"):
             field("policy","policy-sha256")
-        if name in ("requirements","plan","start","sync"):
+        if name in ("connect","requirements","plan","start","status","cancel","sync"):
             field("portal-cert","project-id","assessment-id")
             cmd.add_argument("--portal-port",type=int,required=True)
             cmd.add_argument("--token-stdin",action="store_true")
-        if name in ("requirements","plan","start"):
-            field("connection","manifest","configuration-file","application-id","mapping-review")
+        if name in ("connect","requirements","plan","start"):
+            field("configuration-file","application-id")
+            cmd.add_argument("--tools",help="Local JSON tool catalog")
+            cmd.add_argument("--vocabulary",help="Local JSON role aliases")
+            if name=="connect":
+                field("release")
+                cmd.add_argument("--adapter-id",choices=("native","langgraph-v1"),required=True)
+                cmd.add_argument("--review-resource",help="Logical review resource for unscoped operations")
+                cmd.add_argument("--accept-proposal",help="Digest of the exact reviewed proposal")
+                cmd.add_argument("--connection",default="connection.json")
+                cmd.add_argument("--manifest",default="application.json")
+                cmd.add_argument("--mapping-review",default="choices.json")
+            else:
+                field("connection","manifest","mapping-review")
             cmd.add_argument("--environment",choices=("isolated",),required=True)
             source = cmd.add_mutually_exclusive_group(required=True)
             source.add_argument("--python-source")
@@ -163,12 +214,19 @@ def main(argv=None):
             cmd.add_argument("--input-rules")
             cmd.add_argument("--baseline")
             cmd.add_argument("--baseline-context")
-        if name in ("plan","start","issuer","collect"):
+        if name in ("plan","start","status","cancel","normalize","issuer","collect"):
             field("plan")
-        if name in ("start","issuer","collect"):
+        if name in ("start","status","cancel","normalize","issuer","collect"):
             field("registration","expected-plan")
+        if name=="status":
+            for opt in (*ISSUERS,"audit-export"):
+                cmd.add_argument("--"+opt)
+        if name=="cancel":
+            cmd.add_argument("--confirm-cancel",required=True,action="store_true")
         if name=="start":
             cmd.add_argument("--confirm-review-only",required=True,action="store_true")
+        if name=="normalize":
+            field("reporter-record","editor-record","owner","out")
         if name=="issuer":
             field("claims","out")
             cmd.add_argument("--issuer",choices=ISSUERS,required=True)

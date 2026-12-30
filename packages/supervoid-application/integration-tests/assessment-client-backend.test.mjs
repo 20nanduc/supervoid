@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {createPortalClient,PortalError,matchesLocalReport,reviewCommands,applicationCommands} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
+import {createPortalClient,PortalError,matchesLocalReport,reviewCommands,applicationCommands,connectionCommands} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
 
 const fixture=JSON.parse(readFileSync(process.env.SUPERVOID_ASSESSMENT_FIXTURE,'utf8'))
 assert.equal(fixture.fixture_only,true)
@@ -138,6 +138,23 @@ test('installed guide uses only scoped workspace commands for the identical revi
   assert.equal(installed({...record,project_id:record.assessment_id}),null)
   assert.equal(installed({...record,objective_revision:"v2"}),null)
   assert.equal(installed(record,{...fixture.objective,source_digest:"0".repeat(64)}),null)
+})
+
+test('automatic connection and review controls are bound to this draft',()=>{
+  const guide=(draft=record,card=fixture.objective)=>connectionCommands(record.project_id,draft,card)
+  const steps=guide({...record,name:"unsafe-user-string"})
+  assert.deepEqual(Object.keys(steps),["discover","accept","status","cancel"])
+  assert.equal(steps.accept,steps.discover+" --accept-proposal PROPOSAL_SHA256")
+  for(const [name,command] of Object.entries(steps)){
+    assert.ok(command.startsWith("supervoid assessment application "))
+    assert.ok(command.includes("--project-id "+record.project_id+" --assessment-id "+record.assessment_id))
+    assert.doesNotMatch(command,/unsafe-user-string|--token|synthetic|assessment lab|tools\//)
+    assert.equal(command.includes("--confirm-cancel"),name==="cancel")
+    assert.equal(command.includes("--expected-plan"),["status","cancel"].includes(name))
+  }
+  assert.equal(guide({...record,execution_authorized:true}),null)
+  assert.equal(guide({...record,project_id:record.assessment_id}),null)
+  assert.equal(guide(record,{...fixture.objective,source_digest:"b".repeat(64)}),null)
 })
 
 test('application guide cannot switch profiles, interpolate text or offer an agent run',()=>{

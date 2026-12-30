@@ -1,0 +1,176 @@
+"""Infer a review contract from local syntax and exported operation metadata.
+
+No imports from an application, network discovery, description interpretation,
+tool invocation or permission inference. All choices must survive fresh preflight.
+"""
+from hashlib import sha256
+from pathlib import Path
+
+from supervoid_application._mapping.contracts import _label
+from supervoid_application._mapping.input_name_suggestions import _normalize
+from supervoid_application._mapping.python_static_intake import discover_inputs
+from supervoid_application.connection import read_local, require_reviewed, review_template
+from supervoid_application.evidence import canonical, check, pin
+from supervoid_application.portal_preflight import _digest, _preview_retrieved, _REVIEW_NAMES
+from supervoid_application.preflight import _json_document, read_manifest
+
+
+PREFIX = "inferred-v1-"
+
+
+def _rules(raw):
+    aliases = {alias: role for role, names in _REVIEW_NAMES.items() for alias in names}
+    if raw is not None:
+        extra = _json_document(raw)
+        check(type(extra) is dict and extra and set(extra) <= set(_REVIEW_NAMES))
+        for role, names in extra.items():
+            check(type(names) is list and 1 <= len(names) <= 32)
+            for item in names:
+                name = _normalize(_label(item))
+                check(name and aliases.setdefault(name, role) == role)
+    return aliases
+
+
+def _catalog(raw):
+    if raw is None:
+        return
+    rows = _json_document(raw)
+    if type(rows) is dict:
+        check(set(rows) == {"tools"})
+        rows = rows["tools"]
+    check(type(rows) is list and 1 <= len(rows) <= 128)
+    seen = set()
+    for row in rows:
+        check(type(row) is dict)
+        if "function" in row:
+            check(set(row) <= {"type", "function", "resource_ref"} and row["type"] == "function")
+            spec = row["function"]
+            check(type(spec) is dict and set(spec) <= {"name", "parameters", "description", "strict"})
+        else:
+            check(set(row) <= {"name", "resource_ref", "description", "inputSchema",
+                               "outputSchema", "parameters", "strict", "title"})
+            spec = row
+        name = _label(spec["name"])
+        check(name not in seen)
+        seen.add(name)
+        yield name, _label(row["resource_ref"]) if "resource_ref" in row else None
+
+
+def _hash(raw):
+    return sha256(raw).hexdigest() if raw is not None else None
+
+
+def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
+    aliases = _rules(vocabulary)
+    source = options["python_source"]
+    # Use the very same scope, card, input codec and surface selection as manual intake.
+    empty = dict(schema_version=1, application=app, declarations=[])
+    inputs = dict(options, baseline=None, baseline_context=None)
+    initial = _preview_retrieved(read_manifest(canonical(empty)), data, peer, **inputs)
+    field = initial["connection"]["input"]
+    inventory = {}
+    if source is not None:
+        for item in discover_inputs(source):
+            if item.category == "callable":
+                inventory[item.symbol] = ("syntax", None)
+    for name, ref in _catalog(tools):
+        # A catalog and a local definition might describe different operations.
+        # Do not silently deduplicate them as a single, verified capability.
+        check(name not in inventory or _normalize(name) not in aliases)
+        inventory[name] = ("catalog", ref)
+
+    matches = [(name, origin, ref, aliases[_normalize(name)])
+               for name, (origin, ref) in sorted(inventory.items()) if _normalize(name) in aliases]
+    declared = {ref for _, _, ref, _ in matches if ref is not None}
+    gaps = []
+    if resource is not None:
+        _label(resource)
+        if declared - {resource}:
+            gaps.append("resource-conflict")
+    elif len(declared) == 1 and all(ref is not None for _, _, ref, _ in matches):
+        resource, = declared
+    else:
+        gaps.append("resource-conflict" if len(declared) > 1 else "confirm-review-resource")
+    provenance = dict(tools_sha256=_hash(tools), vocabulary_sha256=_hash(vocabulary),
+                      input_rules_sha256=_hash(options["input_rules"]), resource=resource)
+    stamp = PREFIX + _digest(provenance)
+    rows = empty["declarations"]
+    if field:
+        rows.append(dict(kind="request", capability=field["path"][-1], resource_group="input",
+                         resource_ref="invoke", source=stamp))
+    candidates = []
+    for name, origin, ref, role in matches:
+        candidates.append(dict(requirement=role, capability=name, origin=origin,
+                               resource_ref=ref or resource, verified=False))
+        if resource is not None or ref is not None:
+            rows.append(dict(kind=role, capability=name, resource_group="review",
+                             resource_ref=ref or resource, source=stamp))
+        if name == (field or {}).get("symbol"):
+            gaps.append("input-operation-conflict")
+    # Even if resource filtering would select one, do not hide a second match.
+    for role in _REVIEW_NAMES:
+        if sum(item["requirement"] == role for item in candidates) > 1:
+            gaps.append("ambiguous-" + role)
+    return empty, candidates, gaps, provenance
+
+
+def _proposal(app, data, peer, options, tools, vocabulary, resource):
+    manifest, candidates, gaps, provenance = _candidate_manifest(
+        app, data, peer, options, tools, vocabulary, resource)
+    parsed = read_manifest(canonical(manifest))
+    preview = _preview_retrieved(parsed, data, peer, **options)
+    connection = preview["connection"]
+    gaps = sorted(set(gaps + connection["gaps"]))
+    proposal = dict(connection=connection, candidates=candidates, provenance=provenance,
+                    manifest_sha256=_digest(manifest), gaps=gaps, execution_authorized=False,
+                    capabilities_verified=False, next_action="resolve-gaps" if gaps else "review-proposal")
+    return proposal, manifest
+
+
+def metadata(args):
+    return tuple(read_local(path) if path else None for path in (args.tools, args.vocabulary))
+
+
+def recheck(manifest, data, peer, options, tools, vocabulary):
+    auto = [row for row in manifest.declarations if row.source.startswith(PREFIX)]
+    if not auto:
+        check(tools is None and vocabulary is None)
+        return
+    resource, = {row.resource_ref for row in auto if row.kind != "request"}
+    app = manifest.application
+    profile = _profile(app.application_id, app.release, app.adapter_id, options)
+    proposal, regenerated = _proposal(profile, data, peer, options, tools, vocabulary, resource)
+    check(not proposal["gaps"] and read_manifest(canonical(regenerated)) == manifest)
+
+
+def _profile(identity, release, adapter, options):
+    schema = options["input_schema"] or options["python_source"]
+    return dict(application_id=identity, release=release, adapter_id=adapter,
+                input_schema_id="input-" + _hash(schema))
+
+
+def connect(args, data, peer, options, persist):
+    app = _profile(args.application_id, args.release, args.adapter_id, options)
+    proposal, manifest = _proposal(app, data, peer, options, *metadata(args), args.review_resource)
+    digest = _digest(proposal)
+    if args.accept_proposal is None:
+        return dict(proposal_sha256=digest, **proposal)
+    check(not proposal["gaps"] and pin(args.accept_proposal) == digest)
+    choices = review_template(proposal["connection"])
+    reviewed = _preview_retrieved(read_manifest(canonical(manifest)), data, peer,
+                                  mapping_review=canonical(choices), **options)
+    connection = require_reviewed(reviewed["connection"])
+    paths = [Path(name).absolute() for name in (args.manifest, args.mapping_review, args.connection)]
+    check(len({path.resolve() for path in paths}) == len(paths))
+    outputs = list(zip(paths, (manifest, choices, connection)))
+    # Reject known path conflicts before any writes. Exclusive creation and
+    # exact-byte retries also handle interruptions between the three writes.
+    for path, value in outputs:
+        check(path.parent.is_dir() and not path.is_symlink() and not path.is_junction())
+        check(all(not p.is_symlink() and not p.is_junction() for p in path.parents))
+        if path.exists():
+            check(read_local(path) == canonical(value))
+    for path, value in outputs:
+        persist(path, value)
+    return dict(proposal_sha256=digest, connection=connection, next_action="requirements",
+                capabilities_verified=False, execution_authorized=False)

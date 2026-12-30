@@ -1,8 +1,9 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc4** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc5** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
-The named I01 journey checks application, release, policy, measured inputs and signed
+The installed CLI proposes mappings from selected Python or JSON contracts and
+checks the named draft, application, release, policy, measured inputs and signed
 review-status records from a developer's native test system. The CLI starts a
 read-only review. The application owner operates the native runner independently.
 The separate disposable lab remains available. This candidate still requires

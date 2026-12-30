@@ -92,6 +92,21 @@ export function reviewCommands(projectId:string,draft:AssessmentDraft,card:Objec
   })
 }
 
+export function connectionCommands(projectId:string,draft:AssessmentDraft,card:ObjectivePreview){
+  if(!reviewCommands(projectId,draft,card,true))return null
+  const scope=' --portal-port PORT --portal-cert "CERT" --project-id '+projectId+' --assessment-id '+draft.assessment_id
+  const command="supervoid assessment application "
+  const connect=command+"connect"+scope+' --application-id APP_ID --release RELEASE --adapter-id native'+
+    ' --environment isolated --configuration-file "settings.json" --python-source "workflow.py" --review-resource RESOURCE'
+  const review=scope+' --policy "application-policy.json" --policy-sha256 POLICY_SHA256'+
+    ' --plan "application-plan.json" --expected-plan PLAN_SHA256 --registration "registration.json"'
+  return Object.freeze({
+    discover:connect,accept:connect+" --accept-proposal PROPOSAL_SHA256",
+    status:command+"status"+review,
+    cancel:command+"cancel"+review+" --confirm-cancel"
+  })
+}
+
 export function applicationCommands(projectId:string,draft:AssessmentDraft,card:ObjectivePreview){
   if(!reviewCommands(projectId,draft,card,true))return null
   const command="supervoid assessment application "

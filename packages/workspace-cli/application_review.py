@@ -63,6 +63,19 @@ def template(policy, connection, run, created):
                 required_issuers=list(ISSUERS),execution_authorized=False)
 
 
+def review_status(request, receipt, state, report_sha256):
+    """Only the online portal knows if this registration remains open."""
+    check(state in ("pending","window-closed","cancelled","synchronized"))
+    if state=="synchronized":
+        pin(report_sha256)
+    else:
+        check(report_sha256 is None)
+    return dict(project_id=request["project_id"],assessment_id=request["assessment_id"],
+                run_id=request["run_id"],request_sha256=_digest(request),registration_sha256=_digest(receipt),
+                state=state,report_sha256=report_sha256,valid_until=request["valid_until"],
+                execution_authorized=False,security_verdict=None)
+
+
 def plan(connection, scope, policy):
     validate_policy(policy)
     check(all(policy[k]==v for k,v in requirements(connection,scope).items()))
@@ -96,7 +109,7 @@ def _registration_message(data):
 
 def issue_registration(request, registered_at, nonce, key):
     """Called only after authorization and durable allocation in the local portal."""
-    check(isinstance(key,rsa.RSAPrivateKey) and key.key_size==2048)
+    check(isinstance(key,rsa.RSAPrivateKey) and key.key_size==2048 and pin(nonce)!="0"*64)
     public = key.public_key().public_bytes(serialization.Encoding.DER,
                                          serialization.PublicFormat.SubjectPublicKeyInfo)
     check(sha256(public).hexdigest()==request["installation_sha256"])

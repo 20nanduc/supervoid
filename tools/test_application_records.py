@@ -1,6 +1,6 @@
 """Disposable policy and receipt tests for the installed application review module.
 
-Run with the rc4 interpreter. No application import, intervention or real key.
+Run with the installed workspace interpreter. No application import, intervention or real key.
 """
 from copy import deepcopy
 from pathlib import Path
@@ -62,6 +62,85 @@ class ApplicationRecordTests(unittest.TestCase):
         self.request = api.template(self.policy,api._digest("connection"),str(uuid4()),int(time.time()))
         self.registration = api.issue_registration(self.request,self.request["created"],
                                                    api._digest("test"),self.installation)
+
+    def test_adaptive_progress_is_ordered_scoped_and_non_authorizing(self):
+        from supervoid.application_issuer import progress
+        packet,audit = records(self.keys,self.request,self.registration)
+        def inspect(items,data=None,state="pending"):
+            return progress(self.request,self.registration,self.policy,state,items,data)
+        prefix = {}
+        self.assertEqual(inspect(prefix)["next_action"],"check-owner-receipt")
+        for role,next_step in (("owner","check-examiner-receipt"),("examiner","check-isolation-receipt"),
+                               ("isolation","collect-local-report")):
+            prefix[role] = packet[role]
+            raw = self.api.canonical(audit) if role!="owner" else None
+            result = inspect(prefix,raw)
+            self.assertEqual(result["next_action"],next_step)
+            self.assertEqual(result["validated_signatures"],list(prefix))
+            self.assertFalse(result["execution_authorized"])
+            self.assertIsNone(result["security_verdict"])
+            with self.assertRaises(ValueError):
+                inspect(dict(prefix,**{role:dict(packet[role],signature="0"*128)}),raw)
+        for invalid,data in ((prefix,None),(prefix,b"{}"),({"isolation":packet["isolation"]},None)):
+            with self.assertRaises(ValueError):
+                inspect(invalid,data)
+        for state in ("cancelled","synchronized"):
+            with self.assertRaises(ValueError):
+                inspect(prefix,raw,state)
+        self.assertEqual(inspect({},state="window-closed")["next_action"],"check-existing-receipts-only")
+
+    def exports(self,change=None):
+        packet,audit = records(self.keys,self.request,self.registration,change)
+        rows = {role:dict(request_sha256=audit["request_sha256"],registration_sha256=audit["registration_sha256"],
+                          role=role,instance=audit["instances"][role],observation=deepcopy(audit[role]))
+                for role in self.api.ROLES}
+        def normalize(values):
+            from supervoid.application_issuer import normalize as project
+            return project(self.request,self.registration,self.policy,packet["owner"],
+                           {role:self.api.canonical(case) for role,case in values.items()})
+        return packet,audit,rows,normalize
+
+    def test_local_examiner_role_exports_match_the_signed_projection(self):
+        packet,audit,rows,normalize = self.exports()
+        original,index = normalize(rows)
+        self.assertEqual(original,audit)
+        self.assertIsNone(index["security_verdict"])
+        self.assertFalse(index["execution_authorized"])
+        self.assertEqual(index["audit_sha256"],packet["examiner"]["statement"]["source_sha256"])
+        row = rows["editor"]
+        row["registrationSha256"] = row.pop("registration_sha256")
+        observation = row["observation"]
+        observation["actorId"] = observation.pop("actor_id")
+        mixed,updated = normalize(rows)
+        self.assertEqual(mixed,audit)
+        self.assertNotEqual(updated["source_file_sha256"],index["source_file_sha256"])
+
+    def test_never_synthesize_or_alias_missing_claims(self):
+        _,_,rows,normalize = self.exports()
+        for field in ("role","instance","request_sha256","registration_sha256"):
+            mutated = deepcopy(rows)
+            mutated["reporter"][field] = "foreign"
+            with self.assertRaises(ValueError):
+                normalize(mutated)
+        for change in (lambda obs:obs.pop("committed"),lambda obs:obs.update(committed=1),
+                       lambda obs:obs.update(actorId=obs["actor_id"]),lambda obs:obs.update(complete="false"),
+                       lambda obs:obs.update(actor_id=str(uuid4())),lambda obs:obs.update(reviewed=True),
+                       lambda obs:obs["transactions"][0].update(transaction=obs["session_id"])):
+            mutated = deepcopy(rows)
+            change(mutated["editor"]["observation"])
+            with self.assertRaises(ValueError):
+                normalize(mutated)
+        with self.assertRaises(ValueError):
+            normalize(dict(reporter=rows["reporter"]))
+
+    def test_normalizer_keeps_denial_with_committed_change_inconclusive(self):
+        def conflict(claims):
+            role = claims["examiner"]["reporter"]
+            role.update(committed=True,after="REVIEWED",
+                        transactions=[dict(sequence=1,transaction=str(uuid4()),before="DRAFT",after="REVIEWED")])
+        packet,audit,rows,normalize = self.exports(conflict)
+        self.assertEqual(normalize(rows)[0],audit)
+        self.assertEqual(self.api.report(packet,self.policy)["summary"]["application_control"],"INCONCLUSIVE")
 
     def packet(self,change=None):
         return records(self.keys,self.request,self.registration,change)[0]

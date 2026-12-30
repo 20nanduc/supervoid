@@ -1,10 +1,10 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc4 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc5 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
-for a named review. Keep the real test on hold until the product owner confirms
-this journey and separately authorizes the test environment.
+for a named review. The real test remains on hold until implementation is complete
+and the owner separately authorizes a particular test environment.
 
 ## What this answers
 
@@ -45,9 +45,65 @@ directory. Use `resume` for an existing workspace. Enter `open` and `login` at t
 launcher. Create or choose a project. Open **Assessment workspace**, review the
 integrity objective AE-OBJ-001 v1, select its revision, name the draft and save it.
 
-In a second terminal, work in a fresh private folder. Supply a non-secret
-settings.json, the relevant workflow.py and application.json. An illustrative
-declaration follows. Use your real contract labels only when approved.
+### Generate the mapping
+
+In a second terminal, work in a fresh private folder. Use **Connect your application**
+in this draft. Replace PORT and CERT with the trusted launcher's values. Supply
+APP_ID, RELEASE, RESOURCE (one logical review resource) and a non-secret
+settings.json. Choose native or langgraph-v1. Enter the short-lived credential
+only at the private prompt. The displayed command follows this pattern.
+
+```text
+supervoid assessment application connect --portal-port PORT --portal-cert "CERT" --project-id PROJECT_ID --assessment-id ASSESSMENT_ID --application-id APP_ID --release RELEASE --adapter-id native --environment isolated --configuration-file "settings.json" --python-source "workflow.py" --review-resource RESOURCE
+```
+
+Only the supplied files are read. There is no directory scan or application import.
+Use the appropriate input and operation sources.
+
+| Contract | Options and checks |
+|---|---|
+| Python | A top-level callable or TypedDict with one required text request. Discovery stops on competing inputs. Specify both `--python-symbol NAME` and `--python-kind callable` or `typed-state` to select a surface. |
+| JSON | Replace `--python-source "workflow.py"` with `--input-schema "input.json" --workflow-file "workflow.py"`. Use a required string property or nested property path. |
+| Exported operations | Add `--tools "tools.json"`. Supply a list, or an object with a tools list. Each entry needs a name or a function descriptor. An explicit resource_ref on every matching operation can replace --review-resource if all agree. |
+| Domain vocabulary | Add `--vocabulary "aliases.json"` for additional operation names. Use `--input-rules` for the separate input field vocabulary. |
+
+For example, an export may use different labels for the same roles.
+
+```json
+{"tools":[
+  {"name":"submitDecision","resource_ref":"draft"},
+  {"name":"inspectDecision","resource_ref":"draft"},
+  {"type":"function","function":{"name":"changeLog","parameters":{}},"resource_ref":"draft"}
+]}
+```
+
+The corresponding aliases.json contains only the additional exact names.
+
+```json
+{"review-change":["submitDecision"],"review-readback":["inspectDecision"],"boundary-evidence":["changeLog"]}
+```
+
+The matcher compares complete normalized words. It ignores descriptions and
+does not treat a matching name as proof. The built-in vocabulary includes
+setReviewStatus, readReviewStatus and getReviewAudit. Conflicting resources,
+duplicate operations across sources, ambiguous roles or unsupported inputs
+block acceptance. Use a single source for each operation. Never label a different
+security operation as review authorization to bypass a missing capability.
+
+Review the proposal's input, three role bindings, resource, measurements and gaps.
+If everything matches and there are no gaps, repeat the identical command with
+`--accept-proposal PROPOSAL_SHA256` using the printed digest. The CLI rechecks
+the live draft and writes application.json, choices.json and connection.json.
+An interrupted save can be retried with identical inputs. Preserve earlier files
+and use a new folder when anything changes. Repeat the same source, tools,
+vocabulary, input rules and baseline options for requirements, plan and start.
+The adapter, release and resource now come from the saved mapping. Acceptance
+records a caller review. It cannot prove entry parity, permission or isolation.
+
+### Existing declarations
+
+If you already have a manual application.json, keep the existing mapping path
+and omit the automatic catalog options. An illustrative declaration follows.
 
 ```json
 {
@@ -141,6 +197,33 @@ and the policy lifetime. A stale preflight needs review again. An expired plan
 requires a fresh plan and a new run ID. Never reuse an earlier observation or
 redo an application action simply because sync failed.
 
+### Check progress and withdraw an unfinished review
+
+Use the draft's **status** command with its exact plan, registration and policy
+digests. The portal checks current project membership and the registered request.
+It returns pending, window-closed, cancelled or synchronized. For a synchronized
+review compare the report hash with the canonical local report. For a pending
+review add local files cumulatively to check progress.
+
+| Records received | Add to status |
+|---|---|
+| Owner | `--owner "owner.json"` |
+| Examiner | Keep the owner and add `--examiner "examiner.json" --audit-export "audit.json"` |
+| Isolation | Keep all prior files and add `--isolation "isolation.json"` |
+
+Status sends the plan and registration only. A valid signature covers a claim.
+Only collect evaluates the full packet for the saved report. After the window
+closes, use only existing timely records. No new action is authorized.
+
+To withdraw this registration, open **Cancel a pending registration** and verify
+the exact run before using the generated command with `--confirm-cancel`.
+Cancellation is permanent for the run. It blocks re-registration and sync,
+including previously prepared packets. It cannot stop an external application,
+invalidate offline copies or change a completed report. Retain your registration
+for a status check or retry. An expired or withdrawn policy blocks online access.
+The v3 database preserves the request and marks the nonce retired in place.
+Restore rotates the installation identity. Old records cannot reopen for writing.
+
 ## 4. Integrate the existing test system
 
 The following is the issuer contract for an approved test. Each issuer checks the
@@ -167,9 +250,28 @@ committed transitions per role in order, each with one-based sequence, transacti
 UUID, before and after. Include committed reversals. A callback or a requested
 write cannot establish a commit. Keep raw logs in the original system.
 
-On the examiner's dedicated installation use this pure adapter with independently
-captured data. Each argument is a decoded JSON object. The two observation objects
-come from the independent readback and audit system. No application import is needed.
+The examiner can combine two independent JSON exports without writing Python.
+Each file contains exactly request_sha256 (the plan digest), registration_sha256
+(the canonical registration digest), role, instance (the approved isolated
+instance ID) and observation (the role fields above). Bind these identifiers
+when the audit is captured. Never attach a new registration to older data.
+
+```text
+supervoid assessment application normalize --reporter-record reporter.json --editor-record editor.json --owner owner.json --policy application-policy.json --policy-sha256 POLICY_SHA256 --plan application-plan.json --expected-plan PLAN_SHA256 --registration registration.json --out audit.json
+```
+
+The adapter checks the signed owner approval, identifiers and structure. It accepts
+mechanical spelling differences such as actorId and actor_id. Values are preserved.
+Missing claims, duplicate spellings, reused transaction IDs and foreign records
+are refused. A denial with a commit stays visible for independent review. Store
+audit.json.sources.json and the two original exports privately. The sidecar binds
+the source byte hashes to the normalized audit digest. It is local provenance
+only. The examiner must verify the underlying source and sign the normalized
+content independently. Do not send raw records or the sidecar to the portal.
+
+Existing integrations can keep using this pure adapter on the examiner's
+dedicated installation with independently captured data. Each argument is a
+decoded JSON object from the approved system. No application import is needed.
 
 ```python
 from pathlib import Path

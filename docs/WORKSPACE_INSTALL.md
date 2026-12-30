@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc4 · private development candidate · external testing pending approval**
+**0.2.1rc5 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -60,7 +60,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc4, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc5, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -78,9 +78,9 @@ Scripts or bin by absolute path. Never put a token in a command or project file.
 3. In terminal two use a private folder. Run the draft's commands individually.
    Replace PORT and CERT with the CLI port and public certificate printed in
    terminal one. Keep the draft's IDs and revision. Use the hidden token prompt.
-4. Under **Review local capability mappings**, use a non-secret test manifest,
-   configuration and Python source. APP_ID must match the application ID. The manifest
-   must identify the application release, input schema, adapter and declarations.
+4. Under **Connect your application**, give the CLI the stable application ID,
+   release, adapter, logical resource and non-secret contract files. For an existing
+   hand-written manifest, use **Review local capability mappings** instead.
    Inspect the input, review operation, readback, boundary evidence and shared
    resource before saving the choices. Stop on ambiguous or conflicting mappings.
    A receipt records a selection. No application code runs during preflight.
@@ -130,7 +130,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev17 application wheel and
-the rc4 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc5 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks
@@ -160,5 +160,7 @@ against temporary loopback data. It makes no claim about visual browser operatio
 
 ```sh
 "../Supervoid CLI/bin/python" -I -B tools/test_application_records.py
+"../Supervoid CLI/bin/python" -I -B tools/test_auto_connect.py
+"../Supervoid CLI/bin/python" -I -B tools/test_application_status.py
 "../Supervoid CLI/bin/python" -I -B tools/test_installed_workspace.py
 ```
