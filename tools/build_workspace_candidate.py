@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.1rc7"
+VERSION = "0.2.1rc8"
 APP = "supervoid_application-0.1.0.dev17-py3-none-any.whl"
 APP_PIN = "1aee50994c10820da17ceb48b7c7d88ed9821f6cea7d8043f4089dcecace35b0"
 INVENTORY = "7ad579d969f7452f145f214462d569b89a8a6acd71f1cf255bca149ebca8e920"
@@ -111,7 +111,7 @@ def wrapper(wheels, assets):
     files = dict(assets)
     for name in ("cli.py","__init__.py"):
         files["supervoid/"+name] = read(ROOT/"packages/supervoid/src/supervoid"/name)
-    for name in ("workspace.py","application_review.py","application_cli.py","application_issuer.py","auto_connect.py","lifecycle.py"):
+    for name in ("workspace.py","application_review.py","application_cli.py","application_issuer.py","auto_connect.py","lifecycle.py","capture.py"):
         files["supervoid/"+name] = read(ROOT/"packages/workspace-cli"/name)
     for folder,names in FILES.items():
         for name in names.split():

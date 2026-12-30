@@ -42,6 +42,7 @@ def check_connection(connection,scope,policy):
 
 
 def validate_policy(policy):
+    check(type(policy) is dict and "profile" in policy)
     strict = policy["profile"]==lifecycle.PROFILE
     extra = ("contract",) if strict else ()
     exact(policy, ("profile","mode","objective_sha256",*SCOPE,*PINS,"keys","not_before","expires",*extra))

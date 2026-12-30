@@ -177,8 +177,12 @@ def _context(directory, role, policy_sha256, expected_plan):
 
 def observation_ref(directory, role, *, policy_sha256, expected_plan):
     """Return scope for the existing passive adapter. No test or execution permission."""
+    return _reference(_context(directory,role,policy_sha256,expected_plan))
+
+
+def _reference(context):
     from supervoid_engine.contracts import Identity, ExecutionRef
-    context = _context(directory,role,policy_sha256,expected_plan)
+    role = context["role"]
     connection = context["connection"]
     app = connection["application"]
     check(connection["measurements"]["environment"]=="isolated")

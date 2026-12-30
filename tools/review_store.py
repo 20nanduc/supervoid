@@ -69,6 +69,19 @@ CREATE TABLE observation_instance (
     UNIQUE(run_id,role));
 PRAGMA user_version=4;
 """
+CAPTURE = """
+CREATE TABLE observation_capture (
+    run_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    opened INTEGER NOT NULL,
+    closed INTEGER,
+    digest TEXT CHECK(length(digest)=64),
+    CHECK((closed IS NULL AND digest IS NULL) OR
+          (closed IS NOT NULL AND digest IS NOT NULL AND closed>=opened)),
+    PRIMARY KEY(run_id,role),
+    FOREIGN KEY(run_id,role) REFERENCES observation_instance(run_id,role));
+PRAGMA user_version=5;
+"""
 DB = "review.sqlite"
 KEY = "transport.pem"
 LOCK = "instance.lock"
@@ -149,10 +162,10 @@ def _schema(db):
 
 def _validate(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    check(version in (1,2,3,4))
+    check(version in (1,2,3,4,5))
     with closing(sqlite3.connect(":memory:")) as expected:
         expected.executescript(SCHEMA + (EVIDENCE if version>=2 else "") + (APPLICATION if version>=3 else "")
-                               + (LIFECYCLE if version==4 else ""))
+                               + (LIFECYCLE if version>=4 else "") + (CAPTURE if version>=5 else ""))
         check(_schema(db)==_schema(expected))
     check(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)])
     check(not db.execute("PRAGMA foreign_key_check").fetchall())
@@ -242,7 +255,7 @@ def backup(path, destination, *, enable_evidence=False, enable_application=False
         if enable_evidence or enable_application:
             with projects.connection() as src:
                 version, = src.execute("PRAGMA user_version").fetchone()
-                check(version==1 or (version in (2,3) and enable_application))
+                check(version==1 or (version in (2,3,4) and enable_application))
         check(not Path(destination).resolve().is_relative_to(projects.path.parent))
         target = _folder(destination,create=True)
         _create(target/DB)
@@ -255,7 +268,8 @@ def backup(path, destination, *, enable_evidence=False, enable_application=False
             with projects.connection() as db:
                 changes = ((EVIDENCE if version==1 else "")
                            + (APPLICATION if enable_application and version<3 else "")
-                           + (LIFECYCLE if enable_application else ""))
+                           + (LIFECYCLE if enable_application and version<4 else "")
+                           + (CAPTURE if enable_application else ""))
                 db.executescript("BEGIN IMMEDIATE;"+changes)
                 _validate(db)
                 db.commit()

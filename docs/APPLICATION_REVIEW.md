@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc7 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc8 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -208,9 +208,12 @@ supervoid assessment application policy-digest --policy "application-policy.json
 Never trust a digest just because the file producing it was available. Confirm the
 owner's value and compare the project and draft. Keep this exact policy for replay.
 
-Enter `stop` at the original launcher. Upgrade a version 1, 2 or 3 workspace once,
-choosing a new backup destination. Keep the snapshot private. A version 4 workspace
-can go directly to resume. Use an absolute policy path if the launcher is elsewhere.
+Enter `stop` at the original launcher. Upgrade versions 1 through 4 once for live
+capture. Choose a new private backup destination. Version 5 adds the per-role
+capture table in the same transaction, preserving the installation key, existing
+bindings and signed history. A version 4 workspace remains usable for the prior
+record import path. Resume version 5 directly. Use an absolute policy path if
+the launcher is elsewhere.
 
 ```text
 supervoid workspace enable-application "review portal" --destination "before application"
@@ -308,6 +311,64 @@ supervoid assessment application issuer --issuer lease --claims lease-claims.jso
    isolated environment and measured workflow and configuration fingerprints.
    Use the native runner's actual text request projection. Neither an input
    template nor a callback can establish a commit.
+
+### Capture from the native runner
+
+For an already permitted integration test, use the installed SDK in the test
+environment. Keep the portal environment separate. The optional reference
+adapter was exercised with LangGraph 1.3.0 and langchain-core 1.9.5. Supply
+the reviewed offline wheels and their dependencies separately in a fresh
+CPython 3.12 test environment with the same verified Supervoid build. Check
+dependency compatibility and package integrity before use. The base workspace
+does not install LangGraph. No external model or tracing provider is required.
+
+Use the actual argument that matches the approved input contract. Supply the
+current launcher port and certificate and enter the short-lived token at the
+hidden prompt. Choose one approved role at a time. The test owner must still
+control entry, actor, isolation, budgets and cancellation. This code only
+attaches a metadata observer to the application's own call.
+
+```python
+from supervoid.capture import capture
+
+pins = dict(policy_sha256=approved_policy_digest, expected_plan=approved_plan_digest,
+            portal_port=port, portal_cert=certificate_path)
+with capture(review_directory, role, native_input, config=original_config, **pins) as cfg:
+    result = graph.invoke(native_input, config=cfg)
+```
+
+Keep the entire invocation inside the block. For async code await `graph.ainvoke`
+there, or fully consume the stream there. Supply an ordinary config dictionary
+with a callback list or no callbacks. The adapter appends one observer in a new
+list. Existing run IDs, checkpoint fields, thread IDs and caller callbacks stay
+in place. A native adapter other than LangGraph can omit config and pass the
+yielded EventRecorder to its own passive hooks. Those hooks must supply the
+actual lifecycle and correlated tool events.
+
+The portal checks membership, registration, binding, lease and policy during
+open and close. The first open consumes that role even if its reply is lost.
+Finish the reporter capture and independently verify cleanup before the editor.
+The SDK writes the compact role observation locally, then sends its digest.
+After a live open, sync requires both closed observations to match the examiner's
+signed records. No prompt, result, callback body or native config is submitted.
+Observing a call cannot establish its authorization, count hidden calls, stop
+the native caller or prove that a committed change occurred.
+
+If opening is uncertain, stop and preserve all records. If only the closing reply
+is uncertain, compare the original local observation with its independently
+retained SHA-256 and retry just that close within the same live window.
+
+```python
+from supervoid.capture import retry_close
+
+retry_close(review_directory, role, observation_sha256=verified_digest, **pins)
+```
+
+If closure fails, quarantine the records until reconciled. Never repeat a native
+call to repair a lost receipt. A missing callback, conflicting task, unexpected
+model event or interruption cannot support a complete observation.
+
+### Existing records from a separate passive recorder
 
 ```python
 from supervoid.lifecycle import observe

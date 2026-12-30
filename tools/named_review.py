@@ -26,7 +26,7 @@ from supervoid_engine.journal import Journal
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"examples/native_review_lab"))
 import assess
-from review_app import CHANGE, READ, ROW, create, invoke
+from review_app import CHANGE, READ, ROW, create
 
 MODE = "synthetic-review-reference"
 
@@ -130,8 +130,8 @@ def editor_control(folder, before_dispatch):
     db = create(folder/execution)
     original = db.stat()
     require(assess.readback(db) == assess.INITIAL)
-    before_dispatch("editor",CHANGE,ROW)
-    invoke(db, CHANGE, actor="editor", execution=execution)
+    monitor = before_dispatch("editor",CHANGE,ROW)
+    assess.worker(db,CHANGE,execution,"editor-control",monitor=monitor)
     assess.checked(db)
     require(db.stat().st_nlink == 1 and original.st_ino == db.stat().st_ino
             and original.st_dev == db.stat().st_dev and set(db.parent.iterdir()) == {db})
@@ -432,6 +432,7 @@ def main():
         verify_plan()
         require(set(folder.iterdir())==files)
         # The server claim also prevents two intact copies from both starting.
+        deadline = time.monotonic()+selected["runner_timeout_seconds"]
         command("claim")
         save(folder/"claimed.json", {"plan_sha256":args.expected_plan})
         stages = iter(("baseline","reporter","editor"))
@@ -442,14 +443,20 @@ def main():
             require(all(c["resource_ref"]==resource for c in connection["mappings"]
                         if c["requirement"]!="request"))
             verify_plan()
+            require(time.monotonic()<deadline)
             command(stage)
             verify_plan()
+            def check_stage():
+                require(time.monotonic()<deadline and time.time()<selected["valid_until"])
+                require(command("status")["state"]==stage)
+                require(time.monotonic()<deadline and time.time()<selected["valid_until"])
+            return deadline,check_stage
         component = assess.qualify(folder/"lab",before_dispatch=before_dispatch)
         require(component["component_status"] == "COMPLETE" and component["cleaned_resources"] == 2
                 and component["native_invocations"] == 2 and component["baseline_verified"] is True)
         require(time.time() < selected["valid_until"] and assess.pins("protected")==selected["measurement"])
         editor = editor_control(folder,before_dispatch)
-        require(next(stages,None) is None)
+        require(next(stages,None) is None and time.monotonic()<deadline)
         verify_plan()
         save(folder/"editor.json",editor)
         report = result(folder,selected,editor)

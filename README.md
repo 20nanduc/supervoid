@@ -1,6 +1,6 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc7** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc8** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 Use **Connect your application** in a named draft to copy one resumable
 `supervoid assessment application review` command. It stops for the mapping,
@@ -11,7 +11,10 @@ review-status records from a developer's native test system. The CLI starts a
 read-only review. The application owner operates the native runner independently.
 For automatic connections the portal reserves separate observation resources
 and verifies the signed native metadata, invocation counts and restoration
-evidence. The separate disposable lab remains available. This candidate still requires
+evidence. The [installed capture SDK](docs/APPLICATION_REVIEW.md#capture-from-the-native-runner)
+can attach to an existing LangGraph call without changing the workflow or
+replacing the caller's thread, checkpoint or callbacks. The separate disposable
+lab monitors cancellation and stops its own worker. This candidate still requires
 qualification before external testing or release.
 
 For the previous checkout-based workflow see the [I01 walkthrough](docs/I01.md).

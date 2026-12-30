@@ -16,8 +16,10 @@ from supervoid_application.preflight import _json_document, read_manifest
 from . import application_review as review
 
 
-def live(args):
+def live(args, *, expected_installation=None):
     cert = read_local(args.portal_cert)
+    if expected_installation is not None:
+        check(installation(cert)==expected_installation)
     token = _credential(args.token_stdin)
     data,peer = fetch_review(port=args.portal_port,certificate=cert,credential=token,
                              project=args.project_id,assessment=args.assessment_id)

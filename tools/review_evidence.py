@@ -43,8 +43,8 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
     policy_id = _digest(policy)
     with projects.connection() as db:
         version, = db.execute("PRAGMA user_version").fetchone()
-        require(version in (3,4) if application else version in (2,3,4))
-        require(not strict or version==4)
+        require(version in (3,4,5) if application else version in (2,3,4,5))
+        require(not strict or version>=4)
         require(db.execute("SELECT transport FROM synthetic_installation").fetchone()==(instance,))
         require(db.execute("SELECT 1 FROM project WHERE project_id=?",(policy["project_id"],)).fetchone()==(1,))
 
@@ -130,6 +130,61 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                         examined = document["examiner"]["statement"]
                         reserve(document["request"],document["owner"],examined["lease"],
                                 bound_at=examined["binding"]["bound_at"])
+                        if version>=5:
+                            # Legacy imports have no live capture rows. Once a live
+                            # capture opens, neither role may be silently replaced.
+                            rows = db.execute("""SELECT role,digest FROM observation_capture
+                                WHERE run_id=?""",(document["request"]["run_id"],)).fetchall()
+                            if rows and dict(rows)!={role:_digest(item) for role,item in
+                                                     examined["observations"].items()}:
+                                raise Conflict("incomplete or changed capture")
+
+            if strict and version>=5 and writing and set(packet)=={
+                    "action","request","registration","owner","lease","binding","role","digest"}:
+                action,role,digest = packet["action"],packet["role"],packet["digest"]
+                require(role in protocol.ROLES and action in ("open-capture","close-capture"))
+                body,receipt,owner,lease,bound = (packet[k] for k in
+                    ("request","registration","owner","lease","binding"))
+                validate(body,policy,scope=scope)
+                _,registered = registration(body)
+                run = body["run_id"]
+                require(registered is not None and registered==receipt["registered_at"]
+                        and receipt["nonce"]==nonce(run))
+                details = protocol.lifecycle.verify_lease(body,receipt,policy,owner,lease,live=True)
+                protocol.lifecycle.validate_binding(body,receipt,owner,lease,bound)
+                reserve(body,owner,lease,bound_at=bound["bound_at"])
+                now = int(time.time())
+                require(bound["bound_at"]<=now<details["expires"])
+                if db.execute("SELECT 1 FROM signed_review WHERE run_id=?",(run,)).fetchone():
+                    raise Conflict("completed review")
+                rows = {r:(opened,closed,saved) for r,opened,closed,saved in db.execute(
+                    "SELECT role,opened,closed,digest FROM observation_capture WHERE run_id=?",(run,))}
+                if action=="open-capture":
+                    # BEGIN IMMEDIATE serializes this with cancellation and sync.
+                    # An ambiguous start is consumed. Never infer permission to repeat it.
+                    require(digest is None)
+                    if role in rows or (role=="reporter" and rows):
+                        raise Conflict("capture already claimed")
+                    if role=="editor":
+                        prior = rows.get("reporter")
+                        if not prior or prior[1] is None or prior[1]>now:
+                            raise Conflict("missing reporter capture")
+                    db.execute("INSERT INTO observation_capture(run_id,role,opened) VALUES (?,?,?)",
+                               (run,role,now))
+                else:
+                    require(protocol.pin(digest)!="0"*64)
+                    if role not in rows:
+                        raise Conflict("missing capture")
+                    opened,closed,saved = rows[role]
+                    require(opened<=now)
+                    if closed is None:
+                        require(db.execute("""UPDATE observation_capture SET closed=?,digest=?
+                            WHERE run_id=? AND role=? AND closed IS NULL""",
+                            (now,digest,run,role)).rowcount==1)
+                    elif saved!=digest:
+                        raise Conflict("capture mismatch")
+                return dict(action=action,role=role,run_id=run,binding_sha256=_digest(bound),
+                            digest=digest,execution_authorized=False,security_verdict=None)
 
             if strict and writing and set(packet)=={"action","request","registration","owner","lease"}:
                 body,receipt,owner,lease = (packet[k] for k in ("request","registration","owner","lease"))
@@ -220,7 +275,7 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                 values = (run,assessment,p.user_id,policy_id,summary["request_sha256"],*ids,digest,canonical(packet))
                 previous = db.execute("SELECT * FROM signed_review WHERE run_id=?",(run,)).fetchone()
                 if previous is None:
-                    if version==4 and db.execute("""SELECT 1 FROM observation_instance
+                    if version>=4 and db.execute("""SELECT 1 FROM observation_instance
                         WHERE execution IN (?,?) AND run_id<>?""",(*ids,run)).fetchone():
                         raise Conflict("execution already reserved")
                     if db.execute("""SELECT 1 FROM signed_review WHERE reporter_execution IN (?,?)

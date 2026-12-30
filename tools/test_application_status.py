@@ -43,7 +43,7 @@ class RegistrationFixture(unittest.TestCase):
         public = setup.scope["installation_sha256"]
         with portal.db.connection() as db:
             db.executescript(review_store.SCHEMA[review_store.SCHEMA.index("CREATE TABLE synthetic_installation"):]
-                             +review_store.EVIDENCE+review_store.APPLICATION+(review_store.LIFECYCLE if self.strict else ""))
+                             +review_store.EVIDENCE+review_store.APPLICATION+(review_store.LIFECYCLE + review_store.CAPTURE if self.strict else ""))
             db.execute("INSERT INTO synthetic_installation VALUES (1,?,?,?,?)",
                        (who.organization_id,who.user_id,public,"test"))
             db.execute("INSERT INTO fixture_objective VALUES (?,?,1)",(draft.objective_id,draft.objective_revision))

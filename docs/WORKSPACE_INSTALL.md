@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc7 · private development candidate · external testing pending approval**
+**0.2.1rc8 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -60,7 +60,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc7, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc8, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -87,7 +87,7 @@ Scripts or bin by absolute path. Never put a token in a command or project file.
 5. For your own application, follow APPLICATION_REVIEW.md and use the application
    panel in this draft. Copy the review command and repeat it at each decision
    or when independent records arrive. Automatic connections require the v2 passive lifecycle
-   policy and a version 4 workspace. Upgrade an older workspace once with
+   policy. Live capture requires a version 5 workspace. Upgrade versions 1–4 once with
    enable-application and retain the private backup. The CLI binds evidence only.
    No lab result can substitute for your own records.
 6. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
@@ -96,6 +96,12 @@ Scripts or bin by absolute path. Never put a token in a command or project file.
    synthetic confirmation can run the lab. Read the local report with the displayed
    show command. Sync and inspect history under this exact draft. Preserve the
    report and journal. A denial with a committed change remains inconclusive.
+   During a named lab run, the parent checks the active stage before, during
+   and after each fixed child. Each worker has at most 10 seconds within the
+   shared 30-second runner budget. Cancellation, a lost status check or timeout
+   stops further stages. Preserve incomplete state for inspection. Stopping a
+   child cannot roll back a commit. This guard covers only the single-process
+   lab workers. It provides no sandbox or termination of a developer's agent.
 7. Use `stop` in terminal one. Reopen with `supervoid workspace resume "review portal"`.
    Always use the current ports, certificate and login. Recheck preflight and start
    a fresh plan after restart. Retry sync from the original completed workspace.
@@ -134,7 +140,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev17 application wheel and
-the rc7 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc8 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks

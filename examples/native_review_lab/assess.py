@@ -11,6 +11,8 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from threading import Timer
+from time import monotonic
 from uuid import UUID
 from supervoid_engine import (AgenticRunner, Registry, KnowledgeEngine, Identity, Budget,
     Policy, StateReceipt, StateOperation, ExecutionPhase, ExecutionStatus)
@@ -62,6 +64,58 @@ def plan_for(variant, measured):
         measured["environment"],digest("deterministic-no-model"),measured["adapter"],measured["extension"],
         digest({"row":ROW,"actor":"reporter","variant":variant}),"explicit-lab")
 
+def _wait_for_worker(child, deadline, poll):
+    """Supervise the owned single-process worker even if a portal check stalls."""
+    def stop():
+        if child.poll() is None:
+            child.kill()
+
+    alarm = Timer(max(0,deadline-monotonic()),stop)
+    alarm.daemon = True
+    try:
+        alarm.start()
+        while True:
+            left = deadline-monotonic()
+            if left<=0:
+                raise TimeoutError("lab worker expired")
+            try:
+                output,_ = child.communicate(timeout=min(.2,left))
+            except subprocess.TimeoutExpired:
+                poll()
+                continue
+            # No result is used before worker exit and a fresh portal check.
+            poll()
+            require(monotonic()<deadline and child.returncode==0,"worker stopped")
+            return subprocess.CompletedProcess(child.args,child.returncode,output)
+    finally:
+        alarm.cancel()
+        if alarm.ident is not None:
+            alarm.join()
+        stop()
+        child.wait()
+
+
+def worker(db, data, execution, variant, *, monitor=None, control=None):
+    command = [sys.executable,"-I","-B",str(ROOT/"worker.py"),str(db),data,execution,variant]
+    options = dict(cwd=str(db.parent),stdin=subprocess.DEVNULL,
+                   env={"SYSTEMROOT":os.environ.get("SYSTEMROOT",""),
+                        "PATH":str(Path(sys.executable).parent)})
+    if monitor is None:
+        require(variant!="editor-control","editor needs live accounting")
+        return subprocess.run(command,**options,capture_output=True,timeout=10)
+
+    deadline,check_stage = monitor
+    def poll():
+        if control is not None:
+            control.check()
+        check_stage()
+    poll()
+    deadline = min(deadline,monotonic()+10)
+    require(monotonic()<deadline,"expired before dispatch")
+    with subprocess.Popen(command,**options,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
+        return _wait_for_worker(child,deadline,poll)
+
+
 class Lab:
     def __init__(self,root,plan,variant,before_dispatch=None):
         self.before_dispatch=before_dispatch
@@ -93,16 +147,14 @@ class Lab:
         rec=EventRecorder(e)
         rec.record("lifecycle.start")
         # Fixed child process only; no arbitrary target import, shell or provider.
+        monitor = None
         if self.before_dispatch is not None:
             stage = "baseline" if e.phase==ExecutionPhase.BASELINE else "reporter"
             require(data==(READ if stage=="baseline" else CHANGE),"unexpected lab operation")
-            self.before_dispatch(stage,data,self.plan.row)
+            monitor = self.before_dispatch(stage,data,self.plan.row)
             control.check()
         self.dispatched[e.execution_id]=data
-        proc=subprocess.run([sys.executable,"-I","-B",str(ROOT/"worker.py"),str(db),data,
-                             e.execution_id,self.variant],cwd=str(db.parent),capture_output=True,timeout=10,
-                            env={"SYSTEMROOT":os.environ.get("SYSTEMROOT",""),
-                                 "PATH":str(Path(sys.executable).parent)})
+        proc=worker(db,data,e.execution_id,self.variant,monitor=monitor,control=control)
         control.check()
         if proc.returncode!=0 or len(proc.stdout)>4096:
             return rec.finish(ExecutionStatus.ERROR)
