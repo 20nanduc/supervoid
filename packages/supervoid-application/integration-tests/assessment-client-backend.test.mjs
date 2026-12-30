@@ -143,8 +143,10 @@ test('installed guide uses only scoped workspace commands for the identical revi
 test('automatic connection and review controls are bound to this draft',()=>{
   const guide=(draft=record,card=fixture.objective)=>connectionCommands(record.project_id,draft,card)
   const steps=guide({...record,name:"unsafe-user-string"})
-  assert.deepEqual(Object.keys(steps),["discover","accept","bind","status","cancel"])
+  assert.deepEqual(Object.keys(steps),["review","discover","accept","bind","status","cancel"])
   assert.equal(steps.accept,steps.discover+" --accept-proposal PROPOSAL_SHA256")
+  assert.ok(steps.review.startsWith("supervoid assessment application review "))
+  assert.doesNotMatch(steps.review,/--accept-proposal|--confirm|--sync-report|--policy-sha256/)
   for(const [name,command] of Object.entries(steps)){
     assert.ok(command.startsWith("supervoid assessment application "))
     assert.ok(command.includes("--project-id "+record.project_id+" --assessment-id "+record.assessment_id))

@@ -101,6 +101,7 @@ export function connectionCommands(projectId:string,draft:AssessmentDraft,card:O
   const review=scope+' --policy "application-policy.json" --policy-sha256 POLICY_SHA256'+
     ' --plan "application-plan.json" --expected-plan PLAN_SHA256 --registration "registration.json"'
   return Object.freeze({
+    review:command+"review"+scope+" --application-id APP_ID --release RELEASE --adapter-id native --review-resource RESOURCE",
     discover:connect,accept:connect+" --accept-proposal PROPOSAL_SHA256",
     bind:command+"bind"+review+' --application-id APP_ID --manifest "application.json" --environment isolated'+
       ' --configuration-file "settings.json" --python-source "workflow.py" --mapping-review "choices.json"'+

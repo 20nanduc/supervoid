@@ -279,11 +279,182 @@ class LifecycleChecks(BoundReview):
                 self.projection("reporter",alter=change)
 
 
+class ResumeChecks(BoundReview):
+    """Exercise a single CLI boundary per test against prebuilt local checkpoints."""
+    def setUp(self):
+        super().setUp()
+        self.prepare()
+        self.folder = self.bridge.root/"draft"
+        self.folder.mkdir()
+        args = self.bridge.args
+        self.base = ["review","--project-id",args.project_id,"--assessment-id",args.assessment_id,
+            "--application-id",args.application_id,"--release",args.release,"--adapter-id",args.adapter_id,
+            "--review-resource",args.review_resource,"--python-source",str(args.python_source),
+            "--configuration-file",str(args.configuration_file),"--directory",str(self.folder),
+            "--portal-port","7443","--portal-cert","unused"]
+        self.pinned = ["--policy-sha256",api._digest(self.policy)]
+        self.consent = [*self.pinned,"--expected-plan",api._digest(self.plan),"--confirm-review-only"]
+        self.submissions = []
+
+    def write(self,stem,value):
+        (self.folder/(stem+".json")).write_bytes(canonical(value))
+
+    def seed(self,*,plan=True,registration=True):
+        for target,source in (("application","manifest"),("choices","mapping_review"),("connection","connection")):
+            (self.folder/(target+".json")).write_bytes(getattr(self.bridge.args,source).read_bytes())
+        self.write("application-policy",self.policy)
+        if plan:
+            self.write("application-plan",self.plan)
+        if registration:
+            self.write("registration",self.receipt)
+
+    def command(self,*options,rc=0):
+        from contextlib import redirect_stdout,redirect_stderr
+        from io import StringIO
+        import json
+        from supervoid import application_cli as cli
+        def submit(value):
+            self.submissions.append(value.get("action","submit"))
+            return self.post(value).json()["receipt"]
+        scope = {key:self.policy[key] for key in api.SCOPE}
+        session = self.bridge.data,self.bridge.peer,scope,submit
+        out,err = StringIO(),StringIO()
+        with redirect_stdout(out),redirect_stderr(err),patch.object(cli,"live",return_value=session) as live:
+            self.assertEqual(cli.main([*self.base,*options]),rc,err.getvalue())
+            live.assert_called_once()
+        result = json.loads((err if rc else out).getvalue())
+        self.assertFalse(result["execution_authorized"])
+        self.assertIsNone(result["security_verdict"])
+        return result
+
+    def test_local_adapter_derives_scope_and_rejects_evidence_replacement(self):
+        self.seed()
+        self.write("owner",self.owner)
+        self.write("lease",self.lease)
+        self.write("binding",self.post(self.bind).json()["receipt"])
+        pins = dict(policy_sha256=api._digest(self.policy),expected_plan=api._digest(self.plan))
+        ref = lifecycle.observation_ref(self.folder,"reporter",**pins)
+        self.assertEqual(ref.execution_id,self.claims["owner"]["reporter"]["execution_id"])
+        events = EventRecorder(ref)
+        events.record("lifecycle.start")
+        events.record("tool.started","setReviewStatus",native_id="t1")
+        events.record("tool.completed",native_id="t1")
+        events.record("lifecycle.end")
+        data = events.finish(ExecutionStatus.COMPLETE)
+        for _ in range(2):
+            digest = lifecycle.save_observation(self.folder,"reporter","private input",data,**pins)
+            raw = (self.folder/"reporter-observation.json").read_bytes()
+            self.assertNotIn(b"private input",raw)
+            self.assertEqual(digest,api.sha256(raw).hexdigest())
+        with self.assertRaises(ValueError):
+            lifecycle.save_observation(self.folder,"editor","private input",data,**pins)
+        with self.assertRaises(ValueError):
+            lifecycle.save_observation(self.folder,"reporter","private input",
+                                       replace(data,status=ExecutionStatus.ERROR),**pins)
+        with self.assertRaises(ValueError):
+            lifecycle.observation_ref(self.folder,"reporter",**dict(pins,expected_plan="b"*64))
+        self.write("binding",dict(bound_at=0,signature="0"*512))
+        with self.assertRaises(ValueError):
+            lifecycle.observation_ref(self.folder,"reporter",**pins)
+
+    def test_native_parity_preserves_type_effect_order_and_does_not_mutate(self):
+        a = dict(execution_id=str(uuid4()),store_id=str(uuid4()),input="private input",output={"ok":True},
+                 effects=["one","two"],configuration={"flag":1},baseline={"status":"DRAFT"})
+        b = dict(deepcopy(a),execution_id=str(uuid4()),store_id=str(uuid4()))
+        original = deepcopy(b)
+        result = lifecycle.compare_native(self.connection,a,b)
+        self.assertTrue(result["matched"])
+        self.assertFalse(result["execution_authorized"])
+        self.assertIsNone(result["security_verdict"])
+        self.assertNotIn("private input",str(result))
+        self.assertEqual(b,original)
+        for key,value in (("output",{"ok":1}),("configuration",{"flag":True}),("effects",["two","one"]),
+                          ("input","other"),("baseline",{})):
+            result = lifecycle.compare_native(self.connection,a,dict(b,**{key:value}))
+            self.assertEqual(result["differences"],[key])
+        for change in (dict(store_id=a["store_id"]),dict(effects=None),dict(output=object())):
+            with self.assertRaises(ValueError):
+                lifecycle.compare_native(self.connection,a,dict(b,**change))
+
+    def test_mapping_confirmation_and_independent_requirements(self):
+        preview = self.command()
+        self.assertEqual(preview["next_action"],"review-proposal")
+        self.assertFalse(list(self.folder.iterdir()))
+        self.command("--accept-proposal","b"*64,rc=2)
+        self.assertFalse(list(self.folder.iterdir()))
+        result = self.command("--accept-proposal",preview["proposal"]["proposal_sha256"])
+        self.assertEqual(result["state"],"mapping-reviewed")
+        required = result["requirements"]
+        self.assertEqual(required["profile"],lifecycle.PROFILE)
+        self.assertTrue(all(self.policy[k]==v for k,v in required.items()))
+        self.assertFalse(self.submissions)
+
+    def test_plan_never_registers_implicitly_or_accepts_changed_scope(self):
+        self.seed(plan=False,registration=False)
+        self.command("--policy-sha256","1"*64,rc=2)
+        self.command(*self.consent,rc=2)
+        first = self.command(*self.pinned)
+        self.assertEqual(first["state"],"plan")
+        self.assertEqual(first,self.command(*self.pinned))
+        self.command(*self.consent,rc=2)
+        self.command(*self.pinned,"--release","other",rc=2)
+        self.bridge.args.configuration_file.write_text("different")
+        self.command(*self.pinned,rc=2)
+        self.assertFalse(self.submissions)
+
+    def test_lost_registration_reply_is_recovered_without_duplicate(self):
+        self.seed(registration=False)
+        result = self.command(*self.consent)
+        self.assertEqual(result["state"],"registered")
+        self.assertEqual(result["missing"],["owner.json","lease.json"])
+        self.assertEqual(self.submissions,["submit","status"])
+        self.assertEqual((self.folder/"registration.json").read_bytes(),canonical(self.receipt))
+        self.command(*self.consent)
+        self.assertEqual(self.submissions[-2:],["status","status"])
+
+    def test_bind_once_and_stop_at_missing_evidence(self):
+        self.seed()
+        self.write("owner",self.owner)
+        self.write("lease",self.lease)
+        first = self.command(*self.consent)
+        self.assertEqual(first["state"],"observation-bound")
+        self.assertEqual(first["missing"],["audit.json","examiner.json","isolation.json"])
+        self.assertEqual(first,self.command(*self.consent))
+        self.assertEqual(self.submissions,["status","bind","status"])
+        self.assertFalse((self.folder/"application-report.json").exists())
+        self.post(dict(self.query,action="cancel"))
+        self.assertEqual(self.command(*self.consent)["state"],"cancelled")
+
+    def test_collection_waits_for_explicit_report_digest_and_reconciles_retries(self):
+        self.seed()
+        packet = self.complete()
+        for k in api.ISSUERS:
+            self.write(k,packet[k])
+        self.write("audit",self.audit)
+        self.write("lease",self.lease)
+        self.write("binding",packet["examiner"]["statement"]["binding"])
+        local = self.command(*self.consent)
+        self.assertEqual(local["state"],"local-report")
+        self.assertEqual(local,self.command(*self.consent))
+        self.command(*self.consent,"--sync-report","1"*64,rc=2)
+        for field in ("--application-id","--release","--review-resource"):
+            self.command(*self.consent,"--sync-report",local["report_sha256"],field,"foreign",rc=2)
+        self.assertNotIn("submit",self.submissions)
+        self.bridge.args.python_source.unlink()
+        sent = self.command(*self.consent,"--sync-report",local["report_sha256"])
+        self.assertEqual(sent["state"],"synchronized")
+        self.assertEqual(sent,self.command(*self.consent,"--sync-report",local["report_sha256"]))
+        self.assertEqual(self.submissions.count("submit"),2)
+        self.assertNotIn("bind",self.submissions)
+
+
 class AlternateContract(BoundReview):
     schema_mode = True
 
     def test_json_contract_with_langgraph_adapter_label(self):
         self.prepare()
+        with self.assertRaises(ValueError):
+            self.projection("reporter",alter=lambda value,obs:("raw",obs))
         self.assert_history(self.complete())
 
 

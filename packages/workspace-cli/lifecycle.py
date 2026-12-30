@@ -5,6 +5,7 @@ records. An observation lease binds a collection window, never target rights.
 No entry point is imported, invoked, modified or retried here.
 """
 from dataclasses import asdict
+from pathlib import Path
 import time
 
 from supervoid_engine.contracts import ExecutionPhase, ExecutionStatus, Profile, StructuredExecution
@@ -118,11 +119,81 @@ def validate_binding(request, receipt, owner, lease, binding):
 
 def _validate_input(connection, value):
     # Walk only exact JSON containers. Do not inspect application objects or coerce input.
+    if type(value) is str:
+        # A one-argument callable can receive the text directly. Typed state
+        # and JSON contracts still require the reviewed object shape.
+        field = connection["input"]
+        check(field["category"]=="callable" and len(field["path"])==1)
+        project_request(connection,value)
+        return
     current = value
     for field in connection["input"]["path"]:
         check(type(current) is dict and len(current)==1 and field in current)
         current = current[field]
     check(type(current) is str and project_request(connection,current)==value)
+
+
+def compare_native(connection, ordinary, observed):
+    """Check parity between existing independent test snapshots, entirely in memory.
+
+    The original records and the assertion of provenance stay with the owner.
+    Matching data cannot verify the application, privileges or isolation.
+    """
+    from supervoid_engine.intervention import input_snapshot
+    profile_pins(connection)
+    fields = ("configuration","baseline","input","output","effects")
+    snapshots = []
+    for sample in (ordinary,observed):
+        exact(sample,("execution_id","store_id",*fields))
+        _validate_input(connection,sample["input"])
+        check(all(sample[k] is not None for k in fields))
+        check(type(sample["effects"]) in (dict,list,tuple))
+        snapshots.append({k:input_snapshot(sample[k])[1] for k in fields})
+    check(len({_uuid4(sample[k]) for sample in (ordinary,observed)
+               for k in ("execution_id","store_id")})==4)
+    differences = [key for key in fields if snapshots[0][key]!=snapshots[1][key]]
+    return dict(differences=differences,matched=not differences,
+                execution_authorized=False,security_verdict=None)
+
+
+def _context(directory, role, policy_sha256, expected_plan):
+    from . import application_review as review
+    from supervoid_application.evidence_cli import load
+    check(role in ROLES)
+    root = Path(directory)
+    policy = review.trusted(load(root/"application-policy.json"),policy_sha256,active=True)
+    request = load(root/"application-plan.json")
+    check(_digest(request)==pin(expected_plan))
+    receipt,owner,lease,binding = (load(root/(name+".json")) for name in
+                                  ("registration","owner","lease","binding"))
+    verify_lease(request,receipt,policy,owner,lease,live=True)
+    validate_binding(request,receipt,owner,lease,binding)
+    connection = load(root/"connection.json")
+    check(connection["connection_sha256"]==request["connection_sha256"])
+    review.check_connection(connection,{k:policy[k] for k in review.SCOPE},policy)
+    return dict(connection=connection,request=request,receipt=receipt,policy=policy,
+                owner=owner,lease=lease,binding=binding,role=role)
+
+
+def observation_ref(directory, role, *, policy_sha256, expected_plan):
+    """Return scope for the existing passive adapter. No test or execution permission."""
+    from supervoid_engine.contracts import Identity, ExecutionRef
+    context = _context(directory,role,policy_sha256,expected_plan)
+    connection = context["connection"]
+    app = connection["application"]
+    check(connection["measurements"]["environment"]=="isolated")
+    identity = Identity(app["application_id"],app["release"],**connection["measurements"])
+    return ExecutionRef(identity,context["request"]["run_id"],
+                        context["owner"]["statement"][role]["execution_id"],ExecutionPhase.BASELINE)
+
+
+def save_observation(directory, role, native_input, observation, *, policy_sha256, expected_plan):
+    """Revalidate local scope and save just the compact role projection, with exact retries."""
+    from .application_cli import persist
+    context = _context(directory,role,policy_sha256,expected_plan)
+    record = observe(**context,native_input=native_input,observation=observation)
+    persist(Path(directory)/(role+"-observation.json"),record)
+    return _digest(record)
 
 
 def observe(connection, request, receipt, policy, owner, lease, binding, role, native_input, observation):

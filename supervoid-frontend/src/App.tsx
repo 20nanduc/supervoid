@@ -325,15 +325,29 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
       Enter your token only at the prompt. Run each command separately.</p>
     {mapping && <details open>
       <summary>Connect your application</summary>
-      <p>Use a fresh private folder with non-secret settings and the workflow file. Replace APP_ID, RELEASE and
-        RESOURCE with your stable application ID, version and logical review resource. Change native to
-        langgraph-v1 for the LangGraph adapter. No application code runs during mapping.</p>
+      <p>In a fresh private folder with workflow.py and non-secret settings.json, replace APP_ID, RELEASE and
+        RESOURCE with your application ID, version and review resource. Use langgraph-v1 for the LangGraph adapter.</p>
+      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{mapping.review}</code></pre>
+      <p>Repeat this command as records arrive. It reviews evidence and never starts your agent.
+        Check <code>next_action</code> after each step.</p>
       <ol>
-        {step("Check the proposed request, update, readback and audit operations. Resolve every gap.",mapping.discover)}
-        {step("Only if the matches are correct, replace PROPOSAL_SHA256 to save the three connection files.",mapping.accept)}
+        <li>Check the request, operation, readback and audit mappings. Accept the exact proposal once with
+          <code> --accept-proposal PROPOSAL_SHA256</code>.</li>
+        <li>Give the requirements to the operator. After portal setup, refresh the scoped connection in a fresh folder.
+          Supply <code>--policy-sha256 POLICY_SHA256</code> from the operator to see the plan.</li>
+        <li>Keep the policy pin. Only after reviewing the plan, add
+          <code> --expected-plan PLAN_SHA256 --confirm-review-only</code>. The CLI checks the independent
+          records, lists missing files and saves the report locally.</li>
+        <li>After reviewing the saved report, add <code>--sync-report REPORT_SHA256</code> to send that report to this draft.</li>
       </ol>
-      <p>For exported tools, custom labels or JSON input, see APPLICATION_REVIEW.md. Repeat the same file
-        options for requirements, plan, start and bind. These choices remain unverified. Continue to your own test records below.</p>
+      <p>See APPLICATION_REVIEW.md for the operator setup, exported tools, JSON input and issuer files.</p>
+      <details>
+        <summary>Run mapping steps separately</summary>
+        <ol>
+          {step("Inspect the proposal.",mapping.discover)}
+          {step("Save only the exact proposal you approved.",mapping.accept)}
+        </ol>
+      </details>
     </details>}
     <details>
       <summary>Review local capability mappings</summary>

@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc6 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc7 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -45,7 +45,41 @@ directory. Use `resume` for an existing workspace. Enter `open` and `login` at t
 launcher. Create or choose a project. Open **Assessment workspace**, review the
 integrity objective AE-OBJ-001 v1, select its revision, name the draft and save it.
 
-### Generate the mapping
+### Shortest path for a developer
+
+Copy the **Connect your application** command from the selected draft. Run it
+in a private folder containing non-secret settings.json and workflow.py. The
+portal fills in the project and assessment IDs. Replace the remaining labels,
+including the launcher's current port and public certificate. The default reads
+Python source as syntax. The JSON and tool options below also work with review.
+
+```text
+supervoid assessment application review --portal-port PORT --portal-cert "CERT" --project-id PROJECT_ID --assessment-id ASSESSMENT_ID --application-id APP_ID --release RELEASE --adapter-id native --review-resource RESOURCE
+```
+
+Repeat the same command as the files arrive. Read state and next_action in the
+JSON response. The CLI never saves your credential. Use --directory to select a
+different existing private folder for this review. Source and configuration
+paths stay relative to the terminal. Use a separate folder for each new plan.
+
+| When | Action |
+|---|---|
+| First preview | Check the exact request, operations and resource. Resolve any gaps. Repeat once with `--accept-proposal PROPOSAL_SHA256`. |
+| Mapping accepted | Share only requirements with your operator. See section 2. Keep the policy file and independently supplied digest separate. A portal restart invalidates the old connection. Refresh PORT and CERT and repeat the mapping in a fresh folder. |
+| Approved policy available | Keep application-policy.json in the review folder. Add `--policy-sha256 POLICY_SHA256`. Read the exact plan and expiry. |
+| Plan approved | Keep the policy pin and append `--expected-plan PLAN_SHA256 --confirm-review-only`. This registers the evidence review. It never starts the agent. |
+| Waiting for records | Repeat with the same approved plan and policy. The command lists missing files, checks owner.json and lease.json and obtains binding.json. The independent issuers supply audit.json, examiner.json and isolation.json as described below. |
+| Local report available | Check application-report.json, its control outcome, coverage, recovery and digest. The CLI stops here until you request sync. |
+| Send to this draft | Append `--sync-report REPORT_SHA256`. A retry checks the exact report, plan, saved connection and current membership without reloading the application source. Compare the digest in this draft's history. |
+
+Exit code 0 includes waiting states. Check the returned state. A refusal
+exits with code 2. The diagnostic names the failed stage without printing
+private file contents. Preserve the folder on interruption. An expired review
+must never trigger another application action automatically. Use the existing
+status or cancel commands to investigate or withdraw a registration. The
+individual commands below remain available for manual integration and recovery.
+
+### Generate the mapping separately
 
 In a second terminal, work in a fresh private folder. Use **Connect your application**
 in this draft. Replace PORT and CERT with the trusted launcher's values. Supply
@@ -285,7 +319,39 @@ with open(role + "-observation.json", "xb") as stream:
     stream.write(canonical(record))
 ```
 
-Here the named JSON arguments are decoded objects, including the complete signed
+For an integration with the standard file names, the shorter SDK reads and
+checks the same files. Give it the independently approved policy and plan pins.
+The following lines belong at the two boundaries of the developer's existing
+authorized test. The SDK does not import or start the application.
+
+```python
+from supervoid.lifecycle import observation_ref, save_observation
+
+pins = dict(policy_sha256=approved_policy_digest, expected_plan=approved_plan_digest)
+reference = observation_ref(review_directory, role, **pins)
+# The existing passive recorder uses this reference.
+# After the native test completes, supply its actual input and captured metadata.
+digest = save_observation(review_directory, role, native_input, observation, **pins)
+```
+
+This writes reporter-observation.json or editor-observation.json with exclusive
+creation and exact retries. It accepts the reviewed JSON projection or the
+direct text value for a single-field callable. The local files cannot establish
+current online permission. The provider must separately check live authority
+and cancellation. Never use the reference as an execution grant.
+
+For an owner's local parity check, use `compare_native(connection, ordinary, observed)`
+from supervoid.lifecycle. Each argument after connection is a snapshot with
+execution_id, store_id, configuration, baseline, input, output and effects.
+Use four distinct UUIDv4 identities and comparable isolated controls. Capture
+the actual bounded data, including an explicit empty effect list if appropriate.
+Keep engine settings under configuration and separate disposable IDs under
+store_id. The comparison preserves types and ordering. It returns differing
+field names without exposing values. Matching snapshots cannot establish
+provenance or independently approve entry verification. Never retry a workflow
+to fill a missing measurement.
+
+For the lower-level observe example above, the named JSON arguments are decoded objects, including the complete signed
 owner and lease envelopes. Role is reporter or editor. Observation is the already
 completed metadata object. No prompt or output is included in the projection.
 One balanced start and completion for the mapped tool is required for coverage.
