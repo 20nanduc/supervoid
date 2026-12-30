@@ -1,10 +1,12 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc3** · [Install the local review workspace](docs/WORKSPACE_INSTALL.md).
-The new CLI starts the bundled portal, opens a named assessment and guides you through
-preflight, the fixed synthetic lab and report history. It requires a verified candidate
-build and separately supplied Python dependencies. Real application execution and
-release qualification remain open.
+**Current development candidate 0.2.1rc4** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+and [review your application's own test records](docs/APPLICATION_REVIEW.md).
+The named I01 journey checks application, release, policy, measured inputs and signed
+review-status records from a developer's native test system. The CLI starts a
+read-only review. The application owner operates the native runner independently.
+The separate disposable lab remains available. This candidate still requires
+qualification before external testing or release.
 
 For the previous checkout-based workflow see the [I01 walkthrough](docs/I01.md).
 The previous installation profile is documented below.

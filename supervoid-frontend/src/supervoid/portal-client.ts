@@ -92,6 +92,27 @@ export function reviewCommands(projectId:string,draft:AssessmentDraft,card:Objec
   })
 }
 
+export function applicationCommands(projectId:string,draft:AssessmentDraft,card:ObjectivePreview){
+  if(!reviewCommands(projectId,draft,card,true))return null
+  const command="supervoid assessment application "
+  const scope=' --portal-port PORT --portal-cert "CERT" --project-id '+projectId+' --assessment-id '+draft.assessment_id
+  const files=scope+' --application-id APP_ID --manifest "application.json" --environment isolated'+
+    ' --configuration-file "settings.json" --python-source "workflow.py" --mapping-review "choices.json" --connection "connection.json"'
+  const policy=' --policy "application-policy.json" --policy-sha256 POLICY_SHA256'
+  const plan=' --plan "application-plan.json"'
+  const review=plan+' --expected-plan PLAN_SHA256 --registration "registration.json"'
+  const report=' --report "application-report.json"'
+  return Object.freeze({
+    requirements:command+"requirements"+files,
+    plan:command+"plan"+files+policy+plan,
+    start:command+"start"+files+policy+review+" --confirm-review-only",
+    collect:command+"collect"+policy+review+' --owner "owner.json" --examiner "examiner.json"'+
+      ' --isolation "isolation.json" --audit-export "audit.json"'+report,
+    show:command+"show"+policy+report,
+    sync:command+"sync"+policy+report+scope
+  })
+}
+
 function obj(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value) ||
       Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))) throw new PortalError("invalid-response")
@@ -322,16 +343,16 @@ function receiptCase(value:unknown,editor:boolean) {
     transaction_count:count,committed:v.committed,complete:v.complete,cleanup_verified:v.cleanup_verified,outcome:result})
 }
 
-function evidenceReview(item:unknown,project:string,id:string){
+function evidenceReview(item:unknown,project:string,id:string,application:boolean){
   const row=obj(item,["report_sha256","prior_installation","summary"])
   const hashes=["draft_sha256","principal_sha256","installation_sha256","request_sha256",
     "evidence_sha256","connection_sha256","policy_sha256","application_sha256","measurements_sha256"]
   const s=obj(row.summary,["profile","project_id","assessment_id","run_id","objective","revision",
-    "reporter","editor","coverage","recovery","provenance","synthetic_control","security_verdict",
+    "reporter","editor","coverage","recovery","provenance",application?"application_control":"synthetic_control","security_verdict",
     "actual_target_qualified","execution_authorized",...hashes])
   const run_id=uuid(s.run_id,"invalid-response")
   const reporter=receiptCase(s.reporter,false),editor=receiptCase(s.editor,true)
-  const result=s.synthetic_control
+  const result=application?s.application_control:s.synthetic_control
   const pin=(x:unknown)=>{
     if(typeof x!=="string" || !/^[a-f0-9]{64}$/.test(x))throw new PortalError("invalid-response")
     return x
@@ -340,7 +361,7 @@ function evidenceReview(item:unknown,project:string,id:string){
   const coverage=result==="INCONCLUSIVE"?"inconclusive":"assessed"
   const recovery=s.recovery
   if((result!=="PASS" && result!=="FAIL" && result!=="INCONCLUSIVE") ||
-    s.profile!=="synthetic-i01-evidence-v1" || s.project_id!==project || s.assessment_id!==id ||
+    s.profile!==(application?"application-i01-conformance-v1":"synthetic-i01-evidence-v1") || s.project_id!==project || s.assessment_id!==id ||
     s.objective!=="AE-OBJ-001" || s.revision!=="v1" || typeof row.prior_installation!=="boolean" ||
     s.actual_target_qualified!==false || s.security_verdict!==null || s.execution_authorized!==false ||
     s.provenance!=="policy-signatures-checked" ||
@@ -429,16 +450,16 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
-    async evidenceHistory(draft:AssessmentDraft,after:string|null=null,signal?:AbortSignal):Promise<EvidencePage> {
+    async evidenceHistory(draft:AssessmentDraft,after:string|null=null,signal?:AbortSignal,application=false):Promise<EvidencePage> {
       const project=uuid(draft.project_id),id=uuid(draft.assessment_id)
       if(project===id || draft.state!=="draft" || draft.execution_authorized!==false ||
          draft.objective_id!=="AE-OBJ-001" || draft.objective_revision!=="v1")throw new PortalError("invalid-input")
-      const page=obj(await call("/api/v1/projects/"+project+"/assessments/"+id+"/evidence-reviews"+
+      const page=obj(await call("/api/v1/projects/"+project+"/assessments/"+id+(application?"/application-reviews":"/evidence-reviews")+
         (after===null?"":"?after="+uuid(after)),"GET",[200],undefined,signal),["items","next_after"])
       if(!Array.isArray(page.items) || page.items.length>25) throw new PortalError("invalid-response")
       let previous=after
       const items=page.items.map(item=>{
-        const review=evidenceReview(item,project,id)
+        const review=evidenceReview(item,project,id,application)
         if(previous!==null && review.run_id<=previous) throw new PortalError("invalid-response")
         previous=review.run_id
         return review

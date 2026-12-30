@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 STACK = ROOT / "runtime"
-HELP = """Supervoid local workspace · synthetic I01 development candidate
+HELP = """Supervoid local workspace · I01 development candidate
 
   supervoid workspace doctor
   supervoid workspace init DIRECTORY
@@ -19,13 +19,17 @@ HELP = """Supervoid local workspace · synthetic I01 development candidate
   supervoid workspace backup DIRECTORY --destination SNAPSHOT
   supervoid workspace restore SNAPSHOT --destination DIRECTORY
   supervoid workspace enable-evidence DIRECTORY --destination SNAPSHOT
+  supervoid workspace enable-application DIRECTORY --destination SNAPSHOT
+  supervoid workspace resume DIRECTORY --application-policy POLICY --policy-sha256 DIGEST
   supervoid workspace disposable
   supervoid assessment preflight --help
+  supervoid assessment application {requirements,policy-digest,plan,start,issuer,collect,show,sync} --help
   supervoid assessment lab {connect,plan,run,status,cancel,recover,show,sync} --help
   supervoid assessment evidence {pins,register,ingest,show,sync} --help
 
 Workspace init and resume start the local portal in a private terminal.
-Use login, open or stop at the prompt. Only the disposable lab can run.
+Use login, open or stop at the prompt. Application reviews consume independent
+test records. Only the disposable lab can invoke a workflow.
 Existing companion and offline commands are available with supervoid --help.
 """
 
@@ -81,8 +85,9 @@ def doctor():
     require(actual==set(payload), "package-inventory-mismatch")
     for name, pin in payload.items():
         require(digest(base/name)==pin, "package-digest-mismatch")
-    return dict(schema_version=1,version=expected["supervoid"],profile="synthetic-review-workspace",
+    return dict(schema_version=1,version=expected["supervoid"],profile="local-review-workspace",
                 packages=expected,verified_files=len(payload),objective="AE-OBJ-001",revision="v1",
+                application_review="independent-receipts-only",
                 execution_authorized=False,actual_target_qualified=False,security_verdict=None)
 
 
@@ -109,7 +114,7 @@ def installed(args):
         return 0
     doctor()
     if args[0]=="workspace":
-        actions = ("init","resume","backup","restore","enable-evidence","disposable")
+        actions = ("init","resume","backup","restore","enable-evidence","enable-application","disposable")
         require(args[1] in actions, "unknown-workspace-command")
         flag = "--confirm-disposable" if args[1]=="disposable" else "--"+args[1]
         script, params = "review_workspace.py", [flag,*args[2:]]
@@ -117,6 +122,9 @@ def installed(args):
         require(args[0]=="assessment", "unknown-command")
         if args[1]=="preflight":
             from supervoid_application.preflight import main
+            return main(args[2:])
+        if args[1]=="application":
+            from .application_cli import main
             return main(args[2:])
         if args[1]=="evidence":
             from supervoid_application.evidence_cli import main

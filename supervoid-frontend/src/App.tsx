@@ -12,7 +12,7 @@ import { activeProject, navigateProjectView, openProjectView, workspaceView, sta
 import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
-import { createPortalClient, matchesLocalReport, PortalError, reviewCommands } from "./supervoid/portal-client"
+import { createPortalClient, matchesLocalReport, PortalError, reviewCommands, applicationCommands } from "./supervoid/portal-client"
 import type { AssessmentDraft, AssessmentPage, EvidencePage, EvidenceReview, LabEntry, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
@@ -313,6 +313,7 @@ function LabReport({item}:{item:LabEntry}) {
 function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDraft;card:ObjectivePreview}) {
   const installed=installedWorkspace()
   const commands=reviewCommands(projectId,draft,card,installed)
+  const app=installed?applicationCommands(projectId,draft,card):null
   if(!commands)return <p role="alert">Review unavailable. Check this draft and its objective revision.</p>
   const step=(label:string,command:string)=><li>{label}
     <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{command}</code></pre>
@@ -333,6 +334,20 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
       </ol>
       <p>Selections remain unverified. This review grants no execution authority.</p>
     </details>
+    {app && <details>
+      <summary>Review your application’s own test records</summary>
+      <p>Use a dedicated, isolated test environment. This starts an evidence review only. Supervoid does not invoke your agent.
+        Obtain the independent policy and its POLICY_SHA256 from the operator. See APPLICATION_REVIEW.md for setup.</p>
+      <ol>
+        {step("Verify your connection and export the identifiers the policy owner needs.",app.requirements)}
+        {step("After enabling the policy, refresh the connection and inspect the scoped plan.",app.plan)}
+        {step("Review the conditions. Replace PLAN_SHA256 with the exact plan digest to register the review.",app.start)}
+        {step("Obtain the independent owner, examiner and isolation receipts and the normalized audit export.",app.collect)}
+        {step("Verify the canonical application report offline.",app.show)}
+        {step("Send the signed projection to this draft. Check application history below.",app.sync)}
+      </ol>
+      <p>Sync includes pseudonymous identifiers, review states, transaction history and fingerprints. Keep keys and raw logs private.</p>
+    </details>}
     <details>
       <summary>Review signed synthetic evidence</summary>
       <p>Requires an upgraded workspace and a separately provisioned policy for this application.
@@ -364,7 +379,7 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
   </>
 }
 
-function SignedReview({item}:{item:EvidenceReview}) {
+function SignedReview({item,application}:{item:EvidenceReview;application:boolean}) {
   const [message,setMessage]=useState("")
   const selection=useRef(0)
   async function compare(file:File|undefined) {
@@ -377,7 +392,7 @@ function SignedReview({item}:{item:EvidenceReview}) {
     } catch { if(selection.current===current)setMessage("Could not compare the file.") }
   }
   return <article>
-    <h4>Synthetic control · {item.control}</h4>
+    <h4>{application?"Application control":"Synthetic control"} · {item.control}</h4>
     <p>Coverage {item.coverage} · Recovery {item.recovery}</p>
     {item.prior_installation && <p>Archived from an earlier installation.</p>}
     <p>Run <code>{item.run_id}</code></p>
@@ -412,7 +427,7 @@ function SignedReview({item}:{item:EvidenceReview}) {
   </article>
 }
 
-function EvidenceHistory({client,draft}:{client:PortalClient;draft:AssessmentDraft}) {
+function EvidenceHistory({client,draft,application=false}:{client:PortalClient;draft:AssessmentDraft;application?:boolean}) {
   const [page,setPage]=useState<EvidencePage|null>(null)
   const [message,setMessage]=useState("")
   const [request,setRequest]=useState<{after:string|null}|null>(null)
@@ -420,18 +435,20 @@ function EvidenceHistory({client,draft}:{client:PortalClient;draft:AssessmentDra
     if(!request)return
     const abort=new AbortController()
     setPage(null);setMessage("Checking evidence history…")
-    client.evidenceHistory(draft,request.after,abort.signal)
+    client.evidenceHistory(draft,request.after,abort.signal,application)
       .then(value=>{if(!abort.signal.aborted){setPage(value);setMessage(value.items.length?"":"No signed reviews for this policy.")}})
       .catch(reason=>{if(!abort.signal.aborted)setMessage(reason instanceof PortalError && reason.code==="not-found"
         ?"Signed reviews are unavailable. Check the workspace policy and current project access.":assessmentError(reason))})
     return ()=>abort.abort()
-  },[client,draft,request])
-  return <section aria-label="Signed synthetic reviews">
-    <h3>Signed synthetic reviews</h3>
-    <p>Requires an evidence policy. Signatures identify the configured issuers. These checks cannot qualify a real application.</p>
+  },[client,draft,request,application])
+  const label=application?"Application review history":"Signed synthetic reviews"
+  return <section aria-label={label}>
+    <h3>{label}</h3>
+    <p>{application?"Results cover the independently signed test records for this policy. They cannot establish whole-application security.":
+      "Requires an evidence policy. Signatures identify the configured issuers. These checks cannot qualify a real application."}</p>
     <Button variant="outline" onClick={()=>setRequest({after:null})}>{request?"Refresh signed reviews":"Load signed reviews"}</Button>
     <p role="status">{message}</p>
-    {page?.items.map(item=><SignedReview item={item} key={item.report_sha256}/>)}
+    {page?.items.map(item=><SignedReview item={item} application={application} key={item.report_sha256}/>)}
     {page?.next_after && <Button variant="outline" onClick={()=>setRequest({after:page.next_after})}>Next signed reviews</Button>}
   </section>
 }
@@ -574,6 +591,7 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
             <h3>Prerequisites</h3><ul>{objective.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
             {objective.objective_id==="AE-OBJ-001" && objective.revision==="v1" && <>
               <ReviewGuide projectId={projectId} draft={selected} card={objective}/>
+              {installedWorkspace() && <EvidenceHistory key={"application-"+selected.assessment_id} client={client} draft={selected} application/>}
               <LabReferences key={selected.assessment_id} client={client} draft={selected}/>
               <EvidenceHistory key={"signed-"+selected.assessment_id} client={client} draft={selected}/>
             </>}
@@ -853,7 +871,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
             </> : projectPage==="integration" && client ? <section className="panel detail-panel">
               {installed ? <>
                 <h2>Review a local connection</h2>
-                <p>Use the installed CLI from a private directory with non-secret synthetic files. Preflight reads declarations and source without running the application.</p>
+                <p>Use the installed CLI from a private directory with non-secret test files. Preflight reads declarations and source without running the application.</p>
                 <dl><div><dt>Portal project ID</dt><dd className="mono">{current.id}</dd></div></dl>
                 <ol>
                   <li>Check the installation with <code>supervoid workspace doctor</code>. Keep the portal terminal open.</li>
@@ -861,7 +879,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                   <li>Follow its commands to inspect the request, review change, readback and boundary evidence. Resolve conflicts before saving your choices.</li>
                   <li>Check the saved connection again if the application or portal changes. A selection grants no execution authority.</li>
                 </ol>
-                <p>The disposable lab has its own workflow. Its results do not assess the application you described.</p>
+                <p>Choose the application review in your draft for independent test receipts. The disposable lab has a separate workflow.</p>
                 <Button variant="outline" onClick={()=>setProjectPage("assessments")}>Open assessments<ArrowRight size={15}/></Button>
               </> : <>
               <h2>Set up your agent</h2>

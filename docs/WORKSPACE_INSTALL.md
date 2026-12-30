@@ -1,12 +1,13 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc3 · private development candidate · synthetic data only**
+**0.2.1rc4 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
 preflight and a fixed review-status lab. It cannot authorize or run your own agent.
-A signed synthetic review is a separate evidence path. Neither result qualifies
-the security of an application.
+For a developer-operated integration test, follow APPLICATION_REVIEW.md.
+Application evidence, lab results and signed synthetic records stay distinct.
+The local identity authenticates access to this workspace only.
 
 ## What to obtain before starting
 
@@ -14,7 +15,7 @@ Ask the approved supplier for the candidate directory, a separate directory of
 third-party wheels for your operating system and CPU, and three independently
 authenticated SHA-256 values for the installer, candidate manifest and dependency
 inventory. The candidate directory contains only install_workspace.py,
-candidate.json, WORKSPACE_INSTALL.md and wheelhouse. Keep the original files
+candidate.json, WORKSPACE_INSTALL.md, APPLICATION_REVIEW.md and wheelhouse. Keep the original files
 together. Stop if the supplier, digest or intended platform is uncertain.
 
 Use an ordinary account and a private local directory outside Git, shared storage,
@@ -59,7 +60,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc3, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc4, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -77,19 +78,21 @@ Scripts or bin by absolute path. Never put a token in a command or project file.
 3. In terminal two use a private folder. Run the draft's commands individually.
    Replace PORT and CERT with the CLI port and public certificate printed in
    terminal one. Keep the draft's IDs and revision. Use the hidden token prompt.
-4. Under **Review local capability mappings**, use a non-secret synthetic manifest,
+4. Under **Review local capability mappings**, use a non-secret test manifest,
    configuration and Python source. APP_ID must match the application ID. The manifest
    must identify the application release, input schema, adapter and declarations.
    Inspect the input, review operation, readback, boundary evidence and shared
    resource before saving the choices. Stop on ambiguous or conflicting mappings.
    A receipt records a selection. No application code runs during preflight.
-5. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
+5. For your own application, follow APPLICATION_REVIEW.md and use the application
+   panel in this draft. No lab result can substitute for your own records.
+6. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
    separate connection and plan before pasting their digests. Use a fresh review-01
    output name for each attempt, consistently across the commands. Only the explicit
    synthetic confirmation can run the lab. Read the local report with the displayed
    show command. Sync and inspect history under this exact draft. Preserve the
    report and journal. A denial with a committed change remains inconclusive.
-6. Use `stop` in terminal one. Reopen with `supervoid workspace resume "review portal"`.
+7. Use `stop` in terminal one. Reopen with `supervoid workspace resume "review portal"`.
    Always use the current ports, certificate and login. Recheck preflight and start
    a fresh plan after restart. Retry sync from the original completed workspace.
    Never repeat a dispatched run to repair an acknowledgement.
@@ -127,7 +130,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev17 application wheel and
-the rc3 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc4 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks
@@ -152,9 +155,10 @@ no third-party Python wheels. Never include local databases or credentials.
 
 After a fresh Linux install, run the following from the checkout using the
 installed interpreter. The harness needs a POSIX pseudo-terminal and Node for the
-TypeScript driver. It tests all 14 commands in unrelated private directories
+TypeScript driver. It tests 14 existing commands and six scoped application commands in unrelated private directories
 against temporary loopback data. It makes no claim about visual browser operation.
 
 ```sh
+"../Supervoid CLI/bin/python" -I -B tools/test_application_records.py
 "../Supervoid CLI/bin/python" -I -B tools/test_installed_workspace.py
 ```

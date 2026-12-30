@@ -98,6 +98,33 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(2,))
         self.assertEqual((self.home/store.KEY).read_bytes(),key)
 
+    def test_application_upgrade_and_rollback_from_both_supported_versions(self):
+        from unittest.mock import patch
+        validate = store._validate
+        def reject(db):
+            if db.execute("PRAGMA user_version").fetchone()==(3,):
+                raise ValueError("injected validation failure")
+            return validate(db)
+        for version in (1,2):
+            home = store.initialize(self.parent/("prior-"+str(version)))
+            if version==2:
+                store.backup(home,self.parent/"v1",enable_evidence=True)
+            backup = self.parent/("fallback-"+str(version))
+            key = (home/store.KEY).read_bytes()
+            with patch.object(store,"_validate",side_effect=reject),self.assertRaises(ValueError):
+                store.backup(home,backup,enable_application=True)
+            restored = store.initialize(self.parent/("restored-"+str(version)),snapshot=backup)
+            for folder in (home,restored):
+                with store.open_store(folder,serving=False) as (projects,_,_,_),projects.connection() as db:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(version,))
+            store.backup(home,self.parent/("upgrade-"+str(version)),enable_application=True)
+            self.assertEqual((home/store.KEY).read_bytes(),key)
+            with store.open_store(home,serving=False) as (projects,_,_,_),projects.connection() as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(3,))
+                self.assertEqual(db.execute("SELECT * FROM application_registration").fetchall(),[])
+            with self.assertRaises(ValueError):
+                store.backup(home,self.parent/"again",enable_application=True)
+
     def test_no_nested_backup_or_restore(self):
         with self.assertRaises(ValueError):
             store.backup(self.home,self.home/"nested")

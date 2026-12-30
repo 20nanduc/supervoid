@@ -12,7 +12,7 @@ from asset_loader import load_assets,HEADERS,MIME
 HOST=b"127.0.0.1:8766"
 UUID=r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 PROJECT=re.compile(r"/api/v1/projects/"+UUID+r"(?:/dashboard|/reports(?:/"+UUID+r")?)?")
-ASSESSMENTS=re.compile(r"/api/v1/projects/"+UUID+r"/assessments(?:/setup|/"+UUID+r"(?:/objective|/preflight|/lab-references|/lab-attempts|/evidence-reviews)?)?")
+ASSESSMENTS=re.compile(r"/api/v1/projects/"+UUID+r"/assessments(?:/setup|/"+UUID+r"(?:/objective|/preflight|/lab-references|/lab-attempts|/evidence-reviews|/application-reviews)?)?")
 VERIFIED="/api/v1/verified-fixtures"
 VERIFIED_READ=re.compile(VERIFIED+r"/"+UUID+r"(?:/"+UUID+r")?")
 RUNNER_READ=re.compile(r"/api/v1/projects/"+UUID+r"/runner-reports(?:/"+UUID+r")?")
@@ -44,7 +44,7 @@ class Gate:
             or any(key.lower()==b"forwarded" or key.lower().startswith(b"x-forwarded-") for key,_ in scope["headers"])):
             return await reply({"detail":"service request refused"},403)
         write=scope["method"]=="POST" and path in ("/api/v1/projects",SESSION+"/login",SESSION+"/logout",VERIFIED,VERIFIED+"/enroll",VERIFIED+"/revoke") or (scope["method"]=="POST" and RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports"))
-        write = write or (self.assessment_preview and scope["method"]=="POST" and ASSESSMENTS.fullmatch(path) and (path.endswith("/assessments") or path.endswith("/lab-references") or path.endswith("/lab-attempts") or path.endswith("/evidence-reviews")))
+        write = write or (self.assessment_preview and scope["method"]=="POST" and ASSESSMENTS.fullmatch(path) and (path.endswith("/assessments") or path.endswith("/lab-references") or path.endswith("/lab-attempts") or path.endswith(("/evidence-reviews","/application-reviews"))))
         if scope["method"]!="GET" and not write:return await reply({"detail":"service request refused"},404)
         if write:
             if scope.get("query_string") or h(b"transfer-encoding") or len(h(b"content-length"))!=1 or not re.fullmatch(rb"[0-9]{1,7}",h(b"content-length")[0]):
@@ -122,7 +122,7 @@ class Gate:
         try:
             q=parse_qsl(scope.get("query_string",b"").decode("ascii"),keep_blank_values=True,strict_parsing=True,max_num_fields=4)
         except (ValueError,UnicodeError):return await reply({"detail":"invalid query"},400)
-        allowed={"limit","property","after_id","after_revision"} if path==OBJECTIVES and self.objective_preview else {"limit","after"} if path=="/api/v1/projects" or (self.assessment_preview and ASSESSMENTS.fullmatch(path) and path.endswith("/assessments")) else {"limit","after","fixture_verdict"} if path.endswith("/reports") else {"after"} if path.endswith(("/lab-references","/evidence-reviews")) else {"after"} if RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports") else {"after"} if VERIFIED_READ.fullmatch(path) and path.count("/")==4 else set()
+        allowed={"limit","property","after_id","after_revision"} if path==OBJECTIVES and self.objective_preview else {"limit","after"} if path=="/api/v1/projects" or (self.assessment_preview and ASSESSMENTS.fullmatch(path) and path.endswith("/assessments")) else {"limit","after","fixture_verdict"} if path.endswith("/reports") else {"after"} if path.endswith(("/lab-references","/evidence-reviews","/application-reviews")) else {"after"} if RUNNER_READ.fullmatch(path) and path.endswith("/runner-reports") else {"after"} if VERIFIED_READ.fullmatch(path) and path.count("/")==4 else set()
         if len({k for k,v in q})!=len(q) or any(k not in allowed for k,v in q):return await reply({"detail":"invalid query"},400)
         if self.api is None:return await reply({"detail":"service unavailable"},404 if write else 503)
         async def guarded(m):

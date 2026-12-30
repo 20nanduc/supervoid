@@ -48,6 +48,12 @@ CREATE TABLE signed_review (
     packet BLOB NOT NULL CHECK(length(packet) BETWEEN 1 AND 16384));
 PRAGMA user_version=2;
 """
+APPLICATION = """
+CREATE TABLE application_registration (
+    run_id TEXT PRIMARY KEY REFERENCES evidence_request(run_id),
+    nonce TEXT NOT NULL UNIQUE CHECK(length(nonce)=64));
+PRAGMA user_version=3;
+"""
 DB = "review.sqlite"
 KEY = "transport.pem"
 LOCK = "instance.lock"
@@ -128,9 +134,9 @@ def _schema(db):
 
 def _validate(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    check(version in (1,2))
+    check(version in (1,2,3))
     with closing(sqlite3.connect(":memory:")) as expected:
-        expected.executescript(SCHEMA + (EVIDENCE if version==2 else ""))
+        expected.executescript(SCHEMA + (EVIDENCE if version>=2 else "") + (APPLICATION if version==3 else ""))
         check(_schema(db)==_schema(expected))
     check(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)])
     check(not db.execute("PRAGMA foreign_key_check").fetchall())
@@ -214,11 +220,13 @@ def open_store(path, *, serving=True):
         yield _ExistingProjects(folder/DB),organization,user,key
 
 
-def backup(path, destination, *, enable_evidence=False):
+def backup(path, destination, *, enable_evidence=False, enable_application=False):
+    check(not (enable_evidence and enable_application))
     with open_store(path,serving=False) as (projects,_,_,_):
-        if enable_evidence:
+        if enable_evidence or enable_application:
             with projects.connection() as src:
-                check(src.execute("PRAGMA user_version").fetchone()==(1,))
+                version, = src.execute("PRAGMA user_version").fetchone()
+                check(version==1 or (version==2 and enable_application))
         check(not Path(destination).resolve().is_relative_to(projects.path.parent))
         target = _folder(destination,create=True)
         _create(target/DB)
@@ -226,9 +234,10 @@ def backup(path, destination, *, enable_evidence=False):
             src.backup(dest)
             _validate(dest)
         _create(target/SEAL,_digest(target/DB).encode())
-        if enable_evidence:
+        if enable_evidence or enable_application:
             # Keep the installation lock through snapshot and transactional upgrade.
             with projects.connection() as db:
-                db.executescript("BEGIN IMMEDIATE;"+EVIDENCE)
+                changes = (EVIDENCE if version==1 else "") + (APPLICATION if enable_application else "")
+                db.executescript("BEGIN IMMEDIATE;"+changes)
                 _validate(db)
                 db.commit()

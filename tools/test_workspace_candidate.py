@@ -48,12 +48,12 @@ class SupplyTests(unittest.TestCase):
                 version = installer.REQUIRED.get(name,"1")
                 (folder/f"{name}-{version}-py3-none-any.whl").write_bytes(name.encode())
         self.release = self.root/"candidate.json"
-        for name in ("install_workspace.py","WORKSPACE_INSTALL.md"):
+        for name in ("install_workspace.py","WORKSPACE_INSTALL.md","APPLICATION_REVIEW.md"):
             (self.root/name).write_bytes(name.encode())
         files = {p.relative_to(self.root).as_posix():installer.digest(p.read_bytes())
                  for p in self.root.rglob("*") if p.is_file()}
         self.release.write_text(json.dumps(dict(schema_version=1,version=installer.VERSION,
-            profile="synthetic-review-workspace",files=files)))
+            profile="local-review-workspace",files=files)))
         self.pin = installer.digest(self.release.read_bytes())
         self.supply = installer.supply_pin(installer.inventory(self.deps,installer.EXTERNAL))
 

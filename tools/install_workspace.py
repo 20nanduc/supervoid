@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 import venv
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.2.1rc3"
+VERSION = "0.2.1rc4"
 INTERNAL = {"supervoid","supervoid_engine","supervoid_engine_ske","supervoid_engine_adv_001",
             "supervoid_engine_integration","supervoid_engine_admission","supervoid_engine_offline",
             "supervoid_engine_dev","supervoid_application"}
@@ -81,13 +81,13 @@ def verify(root, expected):
     data = read(root/"candidate.json")
     require(digest(data)==expected,"candidate-digest-mismatch")
     require({p.name for p in root.iterdir()}==
-            {"wheelhouse","candidate.json","install_workspace.py","WORKSPACE_INSTALL.md"},
+            {"wheelhouse","candidate.json","install_workspace.py","WORKSPACE_INSTALL.md","APPLICATION_REVIEW.md"},
             "unexpected-candidate-file")
     internal = inventory(root/"wheelhouse",INTERNAL)
     files = {"wheelhouse/"+name:pin for name,pin in internal.items()}
-    for name in ("install_workspace.py","WORKSPACE_INSTALL.md"):
+    for name in ("install_workspace.py","WORKSPACE_INSTALL.md","APPLICATION_REVIEW.md"):
         files[name] = digest(read(root/name))
-    require(json.loads(data)==dict(schema_version=1,version=VERSION,profile="synthetic-review-workspace",
+    require(json.loads(data)==dict(schema_version=1,version=VERSION,profile="local-review-workspace",
                                    files=files),"changed-candidate")
     return internal
 

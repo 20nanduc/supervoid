@@ -97,18 +97,22 @@ def exercise(tmp):
     from test_signed_review import credentials, observations, sign
     from supervoid_application.evidence import profile_pins, canonical
 
-    def guided(step):
+    def guided(step,refuse=False):
         args = shlex.split(commands[step])
         fill = {"PORT":port,"CERT":certificate,"APP_ID":"sample",**digests}
         args = [fill.get(arg,arg) for arg in args]
         assert args[:2]==["supervoid","assessment"]
         args[0] = str(CLI)
-        online = step not in ("show","ingestEvidence","showEvidence")
+        online = step not in ("show","ingestEvidence","showEvidence","app-show","app-collect")
         if online:
             args.append("--token-stdin")
         result = subprocess.run(args,cwd=app,env=private_env(tmp),input=token+"\n" if online else "",
                                 capture_output=True,text=True,timeout=40)
-        assert not result.returncode and token not in result.stdout+result.stderr,step
+        assert token not in result.stdout+result.stderr,step
+        if refuse:
+            assert result.returncode==2 and not result.stdout,step
+            return
+        assert not result.returncode,step
         return json.loads(result.stdout)
 
     portal = tmp/"synthetic workspace"
@@ -187,6 +191,132 @@ const result=await client.evidenceHistory(draft)
 if(result.items.length!==1||result.items[0].control!=="PASS"||result.items[0].report_sha256!==page.items[0].report_sha256)process.exit(1)"""
         subprocess.run(["node","--input-type=module","-e",js],cwd=ROOT,input=json.dumps([draft,page]),text=True,check=True)
     print("14 installed commands passed against synthetic API history, both reports, upgrade and retry.")
+
+    from test_application_records import policy_for, records
+    from supervoid import application_review as api
+    def refresh():
+        for name in ("choices","connection"):
+            (app/(name+".json")).rename(app/(name+"-"+str(uuid.uuid4())+".json"))
+        guided("propose")
+        guided("save")
+
+    def upgrade(action,source,destination):
+        proc = subprocess.run([CLI,"workspace",action,source,"--destination",destination],
+                              capture_output=True,cwd=app,env=private_env(tmp),timeout=30)
+        assert proc.returncode==0,action
+
+    guide="""import {applicationCommands} from './supervoid-frontend/src/supervoid/portal-client.ts'
+import {readFileSync} from 'node:fs'
+const [draft,card]=JSON.parse(readFileSync(0,'utf8'))
+console.log(JSON.stringify(applicationCommands(draft.project_id,draft,card)))"""
+    own = json.loads(subprocess.check_output(["node","--input-type=module","-e",guide],cwd=ROOT,
+                     input=json.dumps([draft,card]),text=True))
+    assert len(own)==6
+    commands.update({"app-"+key:value for key,value in own.items()})
+    with launcher(portal,"resume") as (client,port,certificate,token):
+        refresh()
+        requirements = guided("app-requirements")
+    keys,policy = policy_for(requirements)
+    policy_path = app/"application-policy.json"
+    policy_path.write_bytes(canonical(policy))
+    digests["POLICY_SHA256"]=api._digest(policy)
+    upgrade("enable-application",portal,tmp/"before application")
+    def issuer_cli(*options):
+        result = subprocess.run([CLI,"assessment","application",*options],cwd=app,env=private_env(tmp),
+                                capture_output=True,text=True,timeout=20)
+        assert result.returncode==0,options[0]
+        return json.loads(result.stdout)
+    assert issuer_cli("policy-digest","--policy",policy_path)["policy_sha256"]==api._digest(policy)
+    profile = ["--application-policy",str(policy_path),"--policy-sha256",api._digest(policy)]
+    history = path+"/"+aid+"/application-reviews"
+    with launcher(portal,"resume",*profile,"--evidence-policy",str(policyfile)) as (client,port,certificate,token):
+        assert client.get(path+"/"+aid+"/evidence-reviews").json()==page
+        assert client.get(history).json()["items"]==[]
+        guided("app-plan",refuse=True)  # stale connection from the previous listener
+        refresh()
+        pending = guided("app-plan")
+        plan = pending["plan"]
+        digests["PLAN_SHA256"]="a"*64
+        guided("app-start",refuse=True)
+        digests["PLAN_SHA256"]=pending["plan_sha256"]
+        (app/"settings.json").write_text('{"changed":true}')
+        guided("app-start",refuse=True)
+        (app/"settings.json").write_text("{}")
+        result = guided("app-start")
+        assert result==guided("app-start") and result["execution_authorized"] is False
+        assert result["state"]=="awaiting-independent-receipts"
+        packet,audit = records(keys,plan,result["registration"])
+        (app/"audit.json").write_bytes(canonical(audit))
+        # Independent signer simulation. The product only prepares signing
+        # messages and verifies detached signatures. No key leaves this driver.
+        for role in api.ISSUERS:
+            claims = dict(packet[role]["statement"])
+            options = ["issuer","--issuer",role,"--policy",policy_path,"--policy-sha256",api._digest(policy),
+                       "--plan","application-plan.json","--expected-plan",pending["plan_sha256"],
+                       "--registration","registration.json","--claims",role+"-claims.json"]
+            if role!="owner":
+                options.extend(["--owner","owner.json"])
+            if role=="examiner":
+                for k in ("owner_sha256","source_sha256","reporter","editor"):
+                    del claims[k]
+                options.extend(["--audit-export","audit.json"])
+            if role=="isolation":
+                del claims["examiner_sha256"]
+                options.extend(["--examiner","examiner.json"])
+            (app/(role+"-claims.json")).write_bytes(canonical(claims))
+            msg = app/(role+"-message.json")
+            assert issuer_cli(*options,"--out",msg)["artifact"]=="signing-message"
+            detached = app/(role+".sig")
+            detached.write_text(keys[role].sign(msg.read_bytes()).hex())
+            artifact = app/(role+".json")
+            assert issuer_cli(*options,"--signature",detached,"--out",artifact)["artifact"]=="verified-envelope"
+            assert artifact.read_bytes()==canonical(packet[role])
+        (app/"audit.json").write_bytes(b"{}")
+        guided("app-collect",refuse=True)
+        assert not (app/"application-report.json").exists()
+        (app/"audit.json").write_bytes(canonical(audit))
+        local = guided("app-collect")
+        assert local["summary"]["application_control"]=="PASS"
+        assert local["summary"]["security_verdict"] is None
+        policy_path.write_bytes(canonical(policy|{"expires":policy["expires"]+1}))
+        assert client.get(history).status_code!=200
+        guided("app-sync",refuse=True)
+        policy_path.write_bytes(canonical(policy))
+    assert guided("app-show")==local
+    with launcher(portal,"resume",*profile) as (client,port,certificate,token):
+        # A modified nonce must be rejected even during offline replay.
+        report = app/"application-report.json"
+        original = report.read_bytes()
+        alternate = json.loads(original)
+        alternate["packet"]["registration"]["nonce"]="b"*64
+        report.write_bytes(canonical(alternate))
+        guided("app-show",refuse=True)
+        guided("app-sync",refuse=True)
+        report.write_bytes(original)
+        assert client.get(history).json()["items"]==[]
+        receipt = guided("app-sync")
+        assert receipt["acknowledged"] and receipt==guided("app-sync")
+        saved = client.get(history).json()
+        assert saved["items"]==[dict(summary=local["summary"],report_sha256=local["report_sha256"],prior_installation=False)]
+        decoder="""import {createPortalClient} from './supervoid-frontend/src/supervoid/portal-client.ts'
+import {readFileSync} from 'node:fs'
+const [draft,page]=JSON.parse(readFileSync(0,'utf8'))
+const client=createPortalClient(async path=>Response.json(page),()=>null,true)
+const result=await client.evidenceHistory(draft,null,undefined,true)
+if(result.items.length!==1||result.items[0].control!=="PASS")process.exit(1)
+let rejected=false
+try{await client.evidenceHistory(draft)}catch{rejected=true}
+if(!rejected)process.exit(1)"""
+        subprocess.run(["node","--input-type=module","-e",decoder],cwd=ROOT,
+                       input=json.dumps([draft,saved]),text=True,check=True)
+    restored = tmp/"restored"
+    upgrade("backup",portal,tmp/"after application")
+    upgrade("restore",tmp/"after application",restored)
+    with launcher(restored,"resume",*profile) as (client,port,certificate,token):
+        copy = client.get(history).json()
+        assert copy["items"]==[saved["items"][0]|{"prior_installation":True}]
+        guided("app-sync",refuse=True)
+    print("Six application commands passed with disposable receipts, refusal, mixed history and restored archive.")
 
 
 if __name__=="__main__":

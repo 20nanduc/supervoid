@@ -1,4 +1,5 @@
-"""Opt-in, synthetic evidence intake. No execution route or network enrollment."""
+"""Separate opt-in signed receipt profiles. No execution route or network enrollment."""
+import secrets
 import re
 import time
 
@@ -23,14 +24,25 @@ def require(value):
         raise Invalid("review unavailable")
 
 
-def attach_reviews(app, projects, human, catalog, certificate, policy_path):
+def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, application_pin=None, registration_key=None):
     """Only the explicitly provisioned, pinned profile may write to this workspace."""
     instance = installation(certificate)
     policy = _json_document(read_local(policy_path))
-    validate_policy(policy)
+    application = application_pin is not None
+    path = PATH
+    evaluate,validate = report,validate_request
+    if application:
+        require(registration_key is not None)
+        from supervoid import application_review as protocol
+        protocol.trusted(policy,application_pin,active=True)
+        evaluate,validate = protocol.report,protocol.validate_request
+        path = PATH.replace("/evidence-reviews","/application-reviews")
+    else:
+        validate_policy(policy)
     policy_id = _digest(policy)
     with projects.connection() as db:
-        require(db.execute("PRAGMA user_version").fetchone()==(2,))
+        version, = db.execute("PRAGMA user_version").fetchone()
+        require(version==3 if application else version in (2,3))
         require(db.execute("SELECT transport FROM synthetic_installation").fetchone()==(instance,))
         require(db.execute("SELECT 1 FROM project WHERE project_id=?",(policy["project_id"],)).fetchone()==(1,))
 
@@ -49,6 +61,8 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path):
             db.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
             # Re-read the independently provisioned policy. Removal or drift disables intake.
             require(_digest(_json_document(read_local(policy_path)))==policy_id)
+            if application:
+                protocol.trusted(policy,application_pin,active=True)
             row = db.execute("""SELECT a.assessment_id,a.project_id,a.name,a.objective_id,a.revision,a.created_at
                 FROM fixture_assessment a JOIN project_member m USING(organization_id,project_id)
                 JOIN fixture_objective o ON a.objective_id=o.objective_id AND a.revision=o.revision
@@ -68,9 +82,19 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path):
                     raise Conflict("registration conflict")
                 return details,registered[4] if registered is not None else None
 
+            def nonce(run):
+                row = db.execute("SELECT nonce FROM application_registration WHERE run_id=?",(run,)).fetchone()
+                require(row is not None)
+                return row[0]
+
+            def require_registration(document, registered):
+                if application:
+                    issued = document["registration"]
+                    require(issued["registered_at"]==registered and issued["nonce"]==nonce(document["request"]["run_id"]))
+
             if writing and set(packet)=={"registration"}:
                 body = packet["registration"]
-                validate_request(body,policy,scope=scope)
+                validate(body,policy,scope=scope)
                 details,registered = registration(body)
                 now = int(time.time())
                 require(body["created"]<=now<body["valid_until"])
@@ -78,17 +102,23 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path):
                     registered = now
                     db.execute("INSERT INTO evidence_request VALUES (?,?,?,?,?,?)",
                                (body["run_id"],*details,registered))
+                    if application:
+                        db.execute("INSERT INTO application_registration VALUES (?,?)",
+                                   (body["run_id"],secrets.token_hex(32)))
                 require(body["created"]<=registered<=now)
+                if application:
+                    return protocol.issue_registration(body,registered,nonce(body["run_id"]),registration_key)
                 return dict(project_id=project,assessment_id=assessment,run_id=body["run_id"],
                             request_sha256=details[3],registered_at=registered,execution_authorized=False)
             if writing:
-                result = report(packet,policy,scope=scope)
+                result = evaluate(packet,policy,scope=scope)
                 summary = result["summary"]
                 run, digest = summary["run_id"],_digest(result)
                 _,registered = registration(packet["request"])
                 if registered is None:
                     raise Conflict("unregistered request")
                 require(packet["request"]["created"]<=registered<=packet["owner"]["statement"]["approved_at"])
+                require_registration(packet,registered)
                 ids = (summary["reporter"]["execution_id"],summary["editor"]["execution_id"])
                 values = (run,assessment,p.user_id,policy_id,summary["request_sha256"],*ids,digest,canonical(packet))
                 previous = db.execute("SELECT * FROM signed_review WHERE run_id=?",(run,)).fetchone()
@@ -110,11 +140,12 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path):
                 saved = _json_document(raw)
                 # A restore has a new TLS key. Permit reading the retained record only.
                 archived = saved["request"]["installation_sha256"]
-                result = report(saved,policy,scope=scope|{"installation_sha256":archived})
+                result = evaluate(saved,policy,scope=scope|{"installation_sha256":archived})
                 summary = result["summary"]
                 _,registered = registration(saved["request"])
                 require(registered is not None and saved["request"]["created"]<=registered
                         <=saved["owner"]["statement"]["approved_at"])
+                require_registration(saved,registered)
                 require(canonical(saved)==raw and _digest(result)==digest and summary["run_id"]==run
                         and summary["request_sha256"]==plan and summary["reporter"]["execution_id"]==reporter
                         and summary["editor"]["execution_id"]==editor)
@@ -128,7 +159,7 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path):
                   else 503)
         return JSONResponse({"detail":"review unavailable"},status_code=status)
 
-    @app.post(PATH,include_in_schema=False)
+    @app.post(path,include_in_schema=False)
     async def submit(request: Request, project_id: str, assessment_id: str):
         try:
             challenges = request.headers.getlist("x-supervoid-challenge")
@@ -149,7 +180,7 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path):
         except Exception as exc:
             return failure(exc)
 
-    @app.get(PATH,include_in_schema=False)
+    @app.get(path,include_in_schema=False)
     def history(request: Request, project_id: str, assessment_id: str):
         try:
             require(not request.query_params or (set(request.query_params)=={"after"}

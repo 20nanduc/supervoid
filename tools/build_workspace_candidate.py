@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.1rc3"
+VERSION = "0.2.1rc4"
 APP = "supervoid_application-0.1.0.dev17-py3-none-any.whl"
 APP_PIN = "1aee50994c10820da17ceb48b7c7d88ed9821f6cea7d8043f4089dcecace35b0"
 INVENTORY = "7ad579d969f7452f145f214462d569b89a8a6acd71f1cf255bca149ebca8e920"
@@ -111,11 +111,12 @@ def wrapper(wheels, assets):
     files = dict(assets)
     for name in ("cli.py","__init__.py"):
         files["supervoid/"+name] = read(ROOT/"packages/supervoid/src/supervoid"/name)
-    files["supervoid/workspace.py"] = read(ROOT/"packages/workspace-cli/workspace.py")
+    for name in ("workspace.py","application_review.py","application_cli.py","application_issuer.py"):
+        files["supervoid/"+name] = read(ROOT/"packages/workspace-cli"/name)
     for folder,names in FILES.items():
         for name in names.split():
             files[f"supervoid/runtime/{folder}/{name}"] = read(ROOT/folder/name)
-    for name in ("I01.md","I01_EVIDENCE.md","WORKSPACE_INSTALL.md"):
+    for name in ("I01.md","I01_EVIDENCE.md","WORKSPACE_INSTALL.md","APPLICATION_REVIEW.md"):
         files["supervoid/guides/"+name] = read(ROOT/"docs"/name)
     # The reviewed descriptor reader consumes the exact pinned objective wheel.
     objective, = {s["wheel"] for s in json.loads(files[
@@ -167,8 +168,9 @@ def build(destination):
     installer = read(ROOT/"tools/install_workspace.py")
     delivery = {"wheelhouse/"+name:raw for name,raw in wheels.items()}
     delivery["install_workspace.py"] = installer
-    delivery["WORKSPACE_INSTALL.md"] = read(ROOT/"docs/WORKSPACE_INSTALL.md")
-    inventory = document(dict(schema_version=1,profile="synthetic-review-workspace",version=VERSION,
+    for name in ("WORKSPACE_INSTALL.md","APPLICATION_REVIEW.md"):
+        delivery[name] = read(ROOT/"docs"/name)
+    inventory = document(dict(schema_version=1,profile="local-review-workspace",version=VERSION,
                               files={n:digest(raw) for n,raw in delivery.items()}))
     destination.mkdir(mode=0o700)
     (destination/"wheelhouse").mkdir()
