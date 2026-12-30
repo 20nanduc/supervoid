@@ -88,6 +88,11 @@ def _input(preview, selected, gaps):
     if "static_discovery" in preview:
         gaps.append("select-input-surface")
         return None
+    if "message_input" in preview:
+        _require(preview["application"]["adapter_id"]=="langgraph-v1")
+        if "request" in selected and selected["request"]["capability"]!="messages":
+            gaps.append("request-field-mismatch")
+        return preview["message_input"]
     candidates = [h for h in hints.get("candidates",[]) if h["semantic_role"]=="request-text"]
     if len(candidates)!=1 or hints.get("ambiguous"):
         gaps.append("ambiguous-input" if candidates or hints.get("ambiguous") else "missing-input")
@@ -185,6 +190,11 @@ def project_request(connection, text):
     _require(type(text) is str and 0<len(text.encode("utf-8"))<=MAX_BYTES)
     fields = connection["input"]["path"]
     _require(type(fields) is list and 1<=len(fields)<=8 and all(type(p) is str and p for p in fields))
+    from .langgraph_input import KIND
+    if connection["input"]["kind"]==KIND:
+        _require(fields==["messages"] and connection["application"]["adapter_id"]=="langgraph-v1")
+        return {"messages":[{"type":"human","content":text}]}
+    _require(connection["input"]["kind"]=="string")
     result = text
     for field in reversed(fields):
         result = {field:result}

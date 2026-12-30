@@ -1,6 +1,6 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc8** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc9** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 Use **Connect your application** in a named draft to copy one resumable
 `supervoid assessment application review` command. It stops for the mapping,
@@ -13,7 +13,11 @@ For automatic connections the portal reserves separate observation resources
 and verifies the signed native metadata, invocation counts and restoration
 evidence. The [installed capture SDK](docs/APPLICATION_REVIEW.md#capture-from-the-native-runner)
 can attach to an existing LangGraph call without changing the workflow or
-replacing the caller's thread, checkpoint or callbacks. The separate disposable
+replacing the caller's thread, checkpoint or callbacks. It accepts a single
+human text message in a supported LangGraph messages channel. Operators can
+verify restoration of disposable in-memory SQLite copies with the
+[SQLite state adapter](docs/APPLICATION_REVIEW.md#disposable-sqlite-state).
+The separate disposable
 lab monitors cancellation and stops its own worker. This candidate still requires
 qualification before external testing or release.
 

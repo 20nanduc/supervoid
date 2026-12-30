@@ -4,7 +4,6 @@ The native caller retains its runner, configuration, effects and result. The
 portal counts observation windows, never authorizations or native invocations.
 """
 from contextlib import contextmanager
-from copy import deepcopy
 from pathlib import Path
 from threading import RLock
 from types import SimpleNamespace
@@ -82,7 +81,7 @@ def _graph_callback(recorder, connection, input_digest):
                     # Never serialize an arbitrary framework object or retain a prompt.
                     try:
                         lifecycle._validate_input(connection,inputs)
-                        check(_digest(inputs)==input_digest)
+                        check(lifecycle._snapshot(connection,inputs)[1]==input_digest)
                     except Exception:
                         self.invalid = True
                     self.record("lifecycle.start")
@@ -166,14 +165,14 @@ def capture(directory, role, native_input, *, policy_sha256, expected_plan,
     connection = context["connection"]
     lifecycle._validate_input(connection,native_input)
     # Freeze the small validated data projection before the caller may mutate it.
-    request_input = deepcopy(native_input)
+    request_input,input_digest = lifecycle._snapshot(connection,native_input)
     recorder = EventRecorder(lifecycle._reference(context))
     if context["request"]["contract"]["adapter"]=="langgraph-v1":
         check(config is None or type(config) is dict)
         original = config or {}
         callbacks = original.get("callbacks")
         check(callbacks is None or type(callbacks) is list)
-        observer = _graph_callback(recorder,connection,_digest(request_input))
+        observer = _graph_callback(recorder,connection,input_digest)
         instrument = dict(original,callbacks=[*(callbacks or []),observer])
     else:
         check(config is None)

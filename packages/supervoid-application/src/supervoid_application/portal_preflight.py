@@ -170,6 +170,17 @@ def _preview_retrieved(manifest,data,identity,*,expected_snapshot=None,baseline=
     from .preflight import preview_assessment_objective
     if _digest(data["objective"])!=CARD:
         raise ValueError("unexpected objective card")
+    channel = None
+    graph = measurements is not None and manifest.application.adapter_id=="langgraph-v1"
+    if graph and options.get("input_schema") is not None:
+        from .langgraph_input import exported
+        channel = exported(options["input_schema"])
+        if channel:
+            # The generic text-field mapper cannot represent a typed message.
+            # Keep the original export digest in both snapshot and reviewed input.
+            if any(options.get(k) is not None for k in ("input_rules","python_source","python_kind","python_symbol")):
+                raise ValueError("conflicting message contract")
+            options = dict(options,input_schema=None)
     result = preview_assessment_objective(data["assessment"], data["objective"], manifest,
                                           expected_objective_digest=SOURCE, **options)
     if measurements is not None:
@@ -178,10 +189,26 @@ def _preview_retrieved(manifest,data,identity,*,expected_snapshot=None,baseline=
         if options.get("python_source") is not None:
             from ._mapping.python_static_intake import discover_inputs
             inspections = discover_inputs(options["python_source"])
+            if graph:
+                from .langgraph_input import typed_channels
+                channels = typed_channels(options["python_source"])
+                if options["python_kind"]=="typed-state":
+                    channel = next((c for c in channels if c["symbol"]==options["python_symbol"]),None)
+            else:
+                channels = []
             if "static_discovery" in result:
                 possible = [s for s in result["static_discovery"]["surfaces"]
                             if s["candidate_count"] or s["ambiguous_count"]]
-                if len(possible)==1 and possible[0]["candidate_count"]==1 and not possible[0]["ambiguous_count"]:
+                if channels:
+                    if len(channels)==1 and not possible:
+                        channel, = channels
+                        options = dict(options,python_kind="typed-state",python_symbol=channel["symbol"])
+                        result = preview_assessment_objective(data["assessment"],data["objective"],manifest,
+                            expected_objective_digest=SOURCE,**options)
+                    else:
+                        result["static_discovery"]["next_step"] = "resolve-surfaces"
+                        result["static_discovery"]["message_candidates"] = channels
+                elif len(possible)==1 and possible[0]["candidate_count"]==1 and not possible[0]["ambiguous_count"]:
                     # Retain how this proposal arose. An inferred symbol is never invoked.
                     surface = possible[0]
                     discovery = result["static_discovery"]
@@ -194,12 +221,20 @@ def _preview_retrieved(manifest,data,identity,*,expected_snapshot=None,baseline=
                            and s.category==options.get("python_kind")),None)
         else:
             schema = options.get("input_schema")
-        if schema is not None:
+        if channel is not None:
+            if options.get("input_rules") is not None:
+                raise ValueError("text aliases cannot select a message channel")
+            result.pop("input_suggestions",None)
+            result["message_input"] = channel
+        elif schema is not None:
             result["required_input_paths"] = [[asdict(segment) for segment in field.path]
                 for field in read_input_shape(schema).fields if field.required_by_schema]
     result["objective_assurance"] = "pinned-reviewed-presentation"
     result["portal_access"] = "authenticated-at-retrieval"
     result["review_plan"] = _guidance(result)
+    if channel is not None:
+        result["review_plan"]["input_actions"] = [
+            dict(semantic_role="request-text",field="messages",action="confirm-candidate")]
     if measurements is not None:
         result["measurements"] = measurements
     # Preserve caller-asserted application identity. A portal read is no run grant.

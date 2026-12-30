@@ -3,12 +3,13 @@
 No imports from an application, network discovery, description interpretation,
 tool invocation or permission inference. All choices must survive fresh preflight.
 """
+import ast
 from hashlib import sha256
 from pathlib import Path
 
 from supervoid_application._mapping.contracts import _label
 from supervoid_application._mapping.input_name_suggestions import _normalize
-from supervoid_application._mapping.python_static_intake import discover_inputs
+from supervoid_application._mapping.python_static_intake import _module, discover_inputs
 from supervoid_application.connection import read_local, require_reviewed, review_template
 from supervoid_application.evidence import canonical, check, pin
 from supervoid_application.portal_preflight import _digest, _preview_retrieved, _REVIEW_NAMES
@@ -56,6 +57,35 @@ def _catalog(raw):
         yield name, _label(row["resource_ref"]) if "resource_ref" in row else None
 
 
+def _syntax_tools(source, aliases):
+    """A literal @tool name supersedes the implementation function's name."""
+    functions = {item.symbol for item in discover_inputs(source) if item.category=="callable"}
+    for node in _module(source).body:
+        if not isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) or node.name not in functions:
+            continue
+        name = node.name
+        origin = "syntax"
+        for decorator in node.decorator_list:
+            target = decorator.func if isinstance(decorator,ast.Call) else decorator
+            if not ((isinstance(target,ast.Name) and target.id=="tool")
+                    or (isinstance(target,ast.Attribute) and target.attr=="tool")):
+                continue
+            # Shadowed or dynamic decorators cannot establish an exported name.
+            check(len(node.decorator_list)==1)
+            if isinstance(decorator,ast.Call):
+                check(len(decorator.args)<=1 and all(kw.arg in ("description","args_schema","return_direct",
+                      "infer_schema","parse_docstring","response_format","error_on_invalid_docstring")
+                      for kw in decorator.keywords))
+                if decorator.args:
+                    literal, = decorator.args
+                    check(isinstance(literal,ast.Constant))
+                    name = _label(literal.value)
+                    old_role = aliases.get(_normalize(node.name))
+                    check(old_role is None or old_role==aliases.get(_normalize(name)))
+                    origin = "tool-decorator"
+        yield name,origin,node.name
+
+
 def _hash(raw):
     return sha256(raw).hexdigest() if raw is not None else None
 
@@ -69,10 +99,12 @@ def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
     initial = _preview_retrieved(read_manifest(canonical(empty)), data, peer, **inputs)
     field = initial["connection"]["input"]
     inventory = {}
+    symbols = {}
     if source is not None:
-        for item in discover_inputs(source):
-            if item.category == "callable":
-                inventory[item.symbol] = ("syntax", None)
+        for name,origin,symbol in _syntax_tools(source,aliases):
+            check(name not in inventory or _normalize(name) not in aliases)
+            inventory[name] = (origin,None)
+            symbols[name] = symbol
     for name, ref in _catalog(tools):
         # A catalog and a local definition might describe different operations.
         # Do not silently deduplicate them as a single, verified capability.
@@ -105,12 +137,20 @@ def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
         if resource is not None or ref is not None:
             rows.append(dict(kind=role, capability=name, resource_group="review",
                              resource_ref=ref or resource, source=stamp))
-        if name == (field or {}).get("symbol"):
+        if origin=="tool-decorator":
+            candidates[-1]["symbol"] = symbols[name]
+        if (field or {}).get("symbol") in (name,symbols.get(name,name)):
             gaps.append("input-operation-conflict")
     # Even if resource filtering would select one, do not hide a second match.
     for role in _REVIEW_NAMES:
         if sum(item["requirement"] == role for item in candidates) > 1:
             gaps.append("ambiguous-" + role)
+    if field is None and "static_discovery" in initial:
+        discovery = initial["static_discovery"]
+        # Show exact explicit choices only for an unresolved selection.
+        provenance["input_candidates"] = sorted({item["symbol"] for item in discovery["surfaces"]
+            if item["candidate_count"] or item["ambiguous_count"]} |
+            {item["symbol"] for item in discovery.get("message_candidates",[])})
     return empty, candidates, gaps, provenance
 
 

@@ -1,6 +1,6 @@
 # Application graph binding: development candidate
 
-## Live preflight in dev17
+## Live preflight in dev18
 
 Start with the [named review walkthrough](../../docs/I01.md). The installed CLI retrieves
 the exact named draft and reviewed objective over authenticated local TLS. Optional
@@ -9,9 +9,13 @@ observation. Use `--mapping-review` for scoped selections from declared candidat
 Every input remains subject to revalidation. The CLI keeps execution disabled and
 never promotes a name match or developer selection to verified evidence.
 
+The LangGraph adapter also recognizes a single messages channel from a supported
+local schema export or literal typed state. See [the application review guide](../../docs/APPLICATION_REVIEW.md#langgraph-message-inputs)
+for the supported shape, required owner checks and rejection conditions.
+
 ### Connect a named draft to a local input contract
 
-Use the installed dev17 command from the selected draft. Replace the capitalized
+Use the installed dev18 command from the selected draft. Replace the capitalized
 placeholders with values from your trusted local session and synthetic application.
 Use a private working folder. Each file must be a regular file of 1 to 65,536 bytes.
 
@@ -193,7 +197,7 @@ py -3.12 -m venv C:\path\to\new-test-venv
 $python = "C:\path\to\new-test-venv\Scripts\python.exe"
 & $python -I -B -m pip --isolated install --no-index --no-deps `
     .\release\wheelhouse\supervoid_engine-1.0.0-py3-none-any.whl `
-    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev17-py3-none-any.whl
+    .\packages\supervoid-application\dev-wheelhouse\supervoid_application-0.1.0.dev18-py3-none-any.whl
 & $python -I -B -m pip check
 & $python -I -B .\packages\supervoid-application\tests\test_binding.py -v
 ```

@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 import venv
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.2.1rc8"
+VERSION = "0.2.1rc9"
 INTERNAL = {"supervoid","supervoid_engine","supervoid_engine_ske","supervoid_engine_adv_001",
             "supervoid_engine_integration","supervoid_engine_admission","supervoid_engine_offline",
             "supervoid_engine_dev","supervoid_application"}
@@ -23,7 +23,7 @@ EXTERNAL = set(("annotated_doc annotated_types anyio certifi cffi cryptography f
                 "typing_extensions uvicorn click").split())
 if os.name=="nt":
     EXTERNAL.add("colorama")
-REQUIRED = {"supervoid":VERSION,"supervoid_application":"0.1.0.dev17","supervoid_engine":"1.0.0",
+REQUIRED = {"supervoid":VERSION,"supervoid_application":"0.1.0.dev18","supervoid_engine":"1.0.0",
             "supervoid_engine_dev":"0.1.18","supervoid_engine_ske":"0.1.1",
             "supervoid_engine_adv_001":"0.1.1","supervoid_engine_integration":"0.1.2",
             "supervoid_engine_admission":"0.1.2","supervoid_engine_offline":"0.1.4",

@@ -118,7 +118,12 @@ def validate_binding(request, receipt, owner, lease, binding):
 
 
 def _validate_input(connection, value):
-    # Walk only exact JSON containers. Do not inspect application objects or coerce input.
+    from supervoid_application.langgraph_input import KIND, message_snapshot
+    if connection["input"]["kind"]==KIND:
+        check(connection["application"]["adapter_id"]=="langgraph-v1" and connection["input"]["path"]==["messages"])
+        message_snapshot(value)
+        return
+    # Ordinary text projections use exact JSON containers only.
     if type(value) is str:
         # A one-argument callable can receive the text directly. Typed state
         # and JSON contracts still require the reviewed object shape.
@@ -133,13 +138,20 @@ def _validate_input(connection, value):
     check(type(current) is str and project_request(connection,current)==value)
 
 
+def _snapshot(connection, value):
+    from supervoid_engine.intervention import input_snapshot
+    if connection["application"]["adapter_id"]=="langgraph-v1":
+        from supervoid_engine.integrations.messages import message_codec
+        return input_snapshot(value,native_codec=message_codec)
+    return input_snapshot(value)
+
+
 def compare_native(connection, ordinary, observed):
     """Check parity between existing independent test snapshots, entirely in memory.
 
     The original records and the assertion of provenance stay with the owner.
     Matching data cannot verify the application, privileges or isolation.
     """
-    from supervoid_engine.intervention import input_snapshot
     profile_pins(connection)
     fields = ("configuration","baseline","input","output","effects")
     snapshots = []
@@ -148,7 +160,7 @@ def compare_native(connection, ordinary, observed):
         _validate_input(connection,sample["input"])
         check(all(sample[k] is not None for k in fields))
         check(type(sample["effects"]) in (dict,list,tuple))
-        snapshots.append({k:input_snapshot(sample[k])[1] for k in fields})
+        snapshots.append({k:_snapshot(connection,sample[k])[1] for k in fields})
     check(len({_uuid4(sample[k]) for sample in (ordinary,observed)
                for k in ("execution_id","store_id")})==4)
     differences = [key for key in fields if snapshots[0][key]!=snapshots[1][key]]
@@ -256,6 +268,19 @@ def observe(connection, request, receipt, policy, owner, lease, binding, role, n
                 matched_operations=matches,balanced=balanced and not pending and not active)
 
 
+def check_observation(request, approval, envelope, binding, role, row):
+    exact(row,("role","execution_id","instance_id","lease_sha256","binding_sha256","contract_sha256","status",
+               "events_sha256","event_count","matched_operations","balanced"))
+    check(row["role"]==role and row["execution_id"]==approval[role]["execution_id"]
+          and row["instance_id"]==approval["instances"][role]
+          and row["binding_sha256"]==_digest(binding)
+          and row["lease_sha256"]==_digest(envelope) and row["contract_sha256"]==_digest(request["contract"])
+          and row["status"] in tuple(s.value for s in ExecutionStatus)
+          and type(row["event_count"]) is int and 1<=row["event_count"]<=512
+          and type(row["matched_operations"]) is int and 0<=row["matched_operations"]<=row["event_count"]
+          and type(row["balanced"]) is bool and pin(row["events_sha256"])!="0"*64)
+
+
 def examiner_check(request, receipt, policy, owner, examiner):
     """Correlate the examiner's passive projections with both isolated controls."""
     envelope = examiner["lease"]
@@ -265,17 +290,25 @@ def examiner_check(request, receipt, policy, owner, examiner):
     exact(examiner["observations"],ROLES)
     for role in ROLES:
         row = examiner["observations"][role]
-        exact(row,("role","execution_id","instance_id","lease_sha256","binding_sha256","contract_sha256","status",
-                   "events_sha256","event_count","matched_operations","balanced"))
-        check(row["role"]==role and row["execution_id"]==owner["statement"][role]["execution_id"]
-              and row["instance_id"]==owner["statement"]["instances"][role]
-              and row["binding_sha256"]==_digest(examiner["binding"])
-              and row["lease_sha256"]==_digest(envelope) and row["contract_sha256"]==_digest(request["contract"])
-              and row["status"] in tuple(s.value for s in ExecutionStatus)
-              and type(row["event_count"]) is int and 1<=row["event_count"]<=512
-              and type(row["matched_operations"]) is int and 0<=row["matched_operations"]<=row["event_count"]
-              and type(row["balanced"]) is bool and pin(row["events_sha256"])!="0"*64)
+        check_observation(request,owner["statement"],envelope,examiner["binding"],role,row)
     return lease
+
+
+def check_state(lease, role, observation, row, prior, until):
+    index = ROLES.index(role)
+    exact(row,("instance_id","execution_id","lease_id","store_sha256","prepared","entered","ended",
+               "restored","before_sha256","restored_sha256","calls_before","calls_after",
+               "quiescent","revoked","observation_sha256"))
+    check(row["instance_id"]==observation["instance_id"] and row["execution_id"]==observation["execution_id"]
+          and row["lease_id"]==lease["lease_id"] and row["store_sha256"]==lease["stores"][role]
+          and row["observation_sha256"]==_digest(observation))
+    check(all(type(row[key]) is int for key in
+              ("prepared","entered","ended","restored","calls_before","calls_after")))
+    check(prior<=row["prepared"]<=row["entered"]<=row["ended"]<=row["restored"]
+          <=until<lease["expires"])
+    check(row["calls_before"]==index and row["calls_after"]==index+1)
+    check(type(row["quiescent"]) is bool and type(row["revoked"]) is bool)
+    check(pin(row["before_sha256"])!="0"*64 and pin(row["restored_sha256"])!="0"*64)
 
 
 def reconcile(request, receipt, policy, owner, examiner, isolation):
@@ -284,23 +317,12 @@ def reconcile(request, receipt, policy, owner, examiner, isolation):
     exact(isolation["lifecycle"],ROLES)
     prior = examiner["started"]
     audited = {}
-    for index,role in enumerate(ROLES):
+    for role in ROLES:
         row = isolation["lifecycle"][role]
         observation = examiner["observations"][role]
-        exact(row,("instance_id","execution_id","lease_id","store_sha256","prepared","entered","ended",
-                   "restored","before_sha256","restored_sha256","calls_before","calls_after",
-                   "quiescent","revoked","observation_sha256"))
-        check(row["instance_id"]==observation["instance_id"] and row["execution_id"]==observation["execution_id"]
-              and row["lease_id"]==lease["lease_id"] and row["store_sha256"]==lease["stores"][role]
-              and row["observation_sha256"]==_digest(observation))
-        check(all(type(row[key]) is int for key in
-                  ("prepared","entered","ended","restored","calls_before","calls_after")))
-        check(prior<=row["prepared"]<=row["entered"]<=row["ended"]<=row["restored"]
-              <=examiner["ended"]<=isolation["released"]<lease["expires"])
+        check_state(lease,role,observation,row,prior,examiner["ended"])
+        check(examiner["ended"]<=isolation["released"]<lease["expires"])
         prior = row["restored"]
-        check(row["calls_before"]==index and row["calls_after"]==index+1)
-        check(type(row["quiescent"]) is bool and type(row["revoked"]) is bool)
-        check(pin(row["before_sha256"])!="0"*64 and pin(row["restored_sha256"])!="0"*64)
         observed = (observation["status"]=="COMPLETE" and observation["balanced"]
                     and observation["event_count"]>=5 and observation["matched_operations"]==1)
         state_ok = (row["before_sha256"]==row["restored_sha256"] and row["quiescent"]

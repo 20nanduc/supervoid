@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc8 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc9 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -133,6 +133,38 @@ and use a new folder when anything changes. Repeat the same source, tools,
 vocabulary, input rules and baseline options for requirements, plan, start and bind.
 The adapter, release and resource now come from the saved mapping. Acceptance
 records a caller review. It cannot prove entry parity, permission or isolation.
+
+### LangGraph message inputs
+
+Select `--adapter-id langgraph-v1`. A workflow with one required messages channel
+can supply either of these existing inputs.
+
+- For `--python-source`, a top-level TypedDict with a single required field named
+  messages may use `list[HumanMessage]` or `list[AnyMessage]`. The literal
+  `Annotated[list[AnyMessage], add_messages]` spelling also works. Supervoid
+  reads the syntax without importing the file. If another plausible input
+  appears, inspect the printed candidates and specify the exact `--python-symbol`
+  with `--python-kind typed-state`.
+- For `--input-schema`, use a local JSON export of the compiled graph's
+  `get_input_jsonschema()` with one required messages array. Supply the same
+  `--workflow-file` and `--tools` options as for other JSON contracts. The
+  reader recognizes the human variant by the local HumanMessage definition
+  and a distinct type discriminator. It never loads a remote schema. Supply
+  this export from your own trusted build process.
+
+The proposed input kind is `langgraph-human-text-v1`. Confirm the channel and
+actual operation name before accepting. When Python uses `@tool("setReviewStatus")`
+on a differently named function, the proposal shows its literal tool name and
+the implementation symbol. Dynamic names and conflicting or duplicate operation
+names require correction. Text aliases do not override a message contract.
+
+The native call must provide exactly one plain-text HumanMessage or a JSON
+object with just type set to human and content set to the text. For example,
+`{"messages":[{"type":"human","content":"Check the draft"}]}` illustrates the
+data shape. A history, extra actor field, system message, attachment, additional
+required input or changed actual request cannot support this review. Preserve
+the original message identity when checking parity. Only the in-memory typed
+snapshot sees the payload. The observation file excludes its contents.
 
 ### Existing declarations
 
@@ -451,6 +483,67 @@ document an inconclusive result. Do not manufacture records for an interrupted
 control. If the packet is incomplete, retain the registration and original evidence
 and follow the provider's incident procedure. The portal rechecks stored reservations
 at sync and on history reads. Old reports retain their previous profile.
+
+### Disposable SQLite state
+
+The isolation operator may use `supervoid.isolation.SQLiteControl` if the
+application already accepts a provided in-memory SQLite connection. Other
+stores keep their existing independently operated provider. This optional
+adapter only manages the main database. It cannot isolate files, network
+activity, model calls, child processes or other framework stores.
+
+Before the lease, prepare a committed, disposable in-memory seed with the
+approved DRAFT baseline, no additional databases and at most 16 MiB. Keep
+the operator's test data and original seed private. Construct a separate
+control per role and supply each store fingerprint in the lease claims.
+
+```python
+from supervoid.isolation import SQLiteControl
+
+controls = {role: SQLiteControl(seed) for role in ("reporter", "editor")}
+stores = {role: control.store_sha256 for role, control in controls.items()}
+```
+
+Keep the controls in the provider's original process. The provider verifies
+its own permission and current cancellation state separately. Use the same
+directory, policy and plan digests as the signed binding. Perform these
+measurements around each independently permitted control, reporter first.
+
+```python
+control = controls[role]
+control.prepare(review_directory, role, policy_sha256=approved_policy_digest,
+                expected_plan=approved_plan_digest)
+db = control.connection
+```
+
+Bind that exact connection in the test environment and check the actual
+application binding. At the native entry and exit hooks respectively, record
+the effective actor, session, execution and independently measured counts.
+
+```python
+control.record_entry(bound_connection, actor_id=effective_actor,
+                     execution_id=execution, session_id=session,
+                     calls_before=counter_at_entry)
+# The application's own authorized test and passive capture occur here.
+control.record_exit(bound_connection, calls_after=counter_at_exit)
+```
+
+Retain the independent final readback and commit audit before restoration.
+The passive observation must already be saved. Only after checking process
+quiescence and revocation should the provider finalize the state record.
+
+```python
+record = control.restore(quiescent=provider_quiescent, revoked=provider_revoked)
+```
+
+The adapter checks for late writes, restores the private baseline, reads it
+again, compares fingerprints and closes the copy. It writes the corresponding
+role-state file for the existing isolation issuer. A revoked result stays
+quarantined. An unresolved first control prevents editor preparation. Retain
+the original records and follow the operator's incident procedure on failure.
+After investigation, call `close()` on any remaining controls. Closing alone
+cannot establish restoration. The adapter never issues a grant or supplies
+its own count, effective identity or quiescence assertion.
 
 ### Common issuer and audit contract
 
