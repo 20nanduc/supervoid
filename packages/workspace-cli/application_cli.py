@@ -61,7 +61,13 @@ def read_inputs(args):
 
 def current(args,data,peer):
     from .auto_connect import metadata, recheck
+    from . import application_profile
     options = read_inputs(args)
+    if application_profile.enabled(args):
+        expected = application_profile.build(args,data,peer,options,reviewed=True)
+        for path,value in zip((args.manifest,args.mapping_review,args.connection),expected,strict=True):
+            check(read_local(path)==canonical(value))
+        return expected[-1]
     manifest = read_manifest(read_local(args.manifest))
     recheck(manifest, data, peer, options, *metadata(args))
     result = _preview_retrieved(manifest,data,peer,mapping_review=read_local(args.mapping_review),**options)
@@ -257,7 +263,7 @@ def advance(args, session):
               and connection["connection_sha256"]==plan["connection_sha256"])
         if args.review_resource is not None:
             check(_digest(args.review_resource)==plan["resource_sha256"])
-        review.check_connection(connection,scope,plan)
+        review.check_connection(connection,scope,policy)
         return finish(policy,plan,saved=saved)
 
     if args.accept_proposal is not None:
@@ -281,7 +287,7 @@ def advance(args, session):
                       requirements_sha256=_digest(required))
     args.stage = "policy"
     policy = review.trusted(load(files["policy"]),args.policy_sha256,active=True)
-    check(all(policy[k]==v for k,v in required.items()))
+    review.check_connection(connection,scope,policy)
     if not present("plan"):
         check(not args.expected_plan and not any(present(k) for k in ("registration","out","examiner","isolation")))
         return result("plan","review-plan",**step("plan"))
@@ -373,7 +379,7 @@ def execute(args, *, session=None):
         review.validate_request(plan,policy,scope=scope)
         connection = current(args,data,peer)
         check(plan["connection_sha256"]==connection["connection_sha256"])
-        review.check_connection(connection,scope,plan)
+        review.check_connection(connection,scope,policy)
         owner,lease = load(args.owner),load(args.lease)
         review.lifecycle.verify_lease(plan,receipt,policy,owner,lease,live=True)
         if Path(args.out).exists():
@@ -456,7 +462,7 @@ def execute(args, *, session=None):
         check(read_local(args.plan)==canonical(plan) and _digest(plan)==pin(args.expected_plan)
               and plan["connection_sha256"]==connection["connection_sha256"]
               and int(time.time())<plan["valid_until"])
-        review.check_connection(connection,scope,plan)
+        review.check_connection(connection,scope,policy)
         destination = Path(args.registration)
         if destination.exists():
             review.validate_receipt(plan,load(destination))
@@ -531,6 +537,15 @@ def main(argv=None):
             cmd.add_argument("--input-rules")
             cmd.add_argument("--baseline")
             cmd.add_argument("--baseline-context")
+            cmd.add_argument("--profile",help="Local versioned application profile for scoped evidence review")
+            cmd.add_argument("--environment-record",help="Local application environment inventory to fingerprint")
+            cmd.add_argument("--model-config",help="Local model configuration to fingerprint without importing")
+            cmd.add_argument("--owner-key",help="Independently trusted public Ed25519 key, lowercase hex")
+            cmd.add_argument("--expectation",help="Owner-signed I01 rule, separate from assessment permission")
+            cmd.add_argument("--input-template",help="Explicit JSON values with an empty request field")
+            cmd.add_argument("--corrections",help="Snapshot-bound choices for ambiguous operations only")
+            cmd.add_argument("--previous-connection",help="Optional same-scope local comparison, never proof")
+            cmd.add_argument("--observed-at",type=int,help="UTC epoch seconds of the existing passive baseline")
         if name in ("plan","start","bind","status","cancel","normalize","issuer","collect"):
             field("plan")
         if name in ("start","bind","status","cancel","normalize","issuer","collect"):
@@ -561,6 +576,7 @@ def main(argv=None):
         if name in ("show","recover-report"):
             cmd.add_argument("--run-id",required=name=="recover-report")
             cmd.add_argument("--expected-report",required=name=="recover-report",help="Exact canonical report SHA-256")
+    from .application_profile import ProfileError
     args = parser.parse_args(argv)
     if args.action=="review" and not args.input_schema and not args.python_source:
         args.python_source = "workflow.py"
@@ -569,6 +585,11 @@ def main(argv=None):
     try:
         print(json.dumps(execute(args),indent=2))
         return 0
+    except ProfileError as exc:
+        print(json.dumps(dict(state="refused",stage=getattr(args,"stage",args.action),
+                              next_action=str(exc),execution_authorized=False,security_verdict=None)),
+              file=sys.stderr)
+        return 2
     except (ImportError,KeyError,TypeError,ValueError,RecursionError,OSError,OverflowError,EOFError):
         if args.action=="review":
             stage = getattr(args,"stage","scope")

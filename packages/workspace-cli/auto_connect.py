@@ -173,6 +173,7 @@ def metadata(args):
 
 def recheck(manifest, data, peer, options, tools, vocabulary):
     auto = [row for row in manifest.declarations if row.source.startswith(PREFIX)]
+    check(not any(row.source.startswith(PREFIX+"profile-") for row in auto))
     if not auto:
         check(tools is None and vocabulary is None)
         return
@@ -190,6 +191,12 @@ def _profile(identity, release, adapter, options):
 
 
 def connect(args, data, peer, options, persist):
+    from . import application_profile
+    if application_profile.enabled(args):
+        result = application_profile.build(args,data,peer,options)
+        if args.accept_proposal is None:
+            return result
+        return _save(args,persist,*result)
     app = _profile(args.application_id, args.release, args.adapter_id, options)
     proposal, manifest = _proposal(app, data, peer, options, *metadata(args), args.review_resource)
     digest = _digest(proposal)
@@ -200,6 +207,10 @@ def connect(args, data, peer, options, persist):
     reviewed = _preview_retrieved(read_manifest(canonical(manifest)), data, peer,
                                   mapping_review=canonical(choices), **options)
     connection = require_reviewed(reviewed["connection"])
+    return _save(args,persist,manifest,choices,connection)
+
+
+def _save(args, persist, manifest, choices, connection):
     paths = [Path(name).absolute() for name in (args.manifest, args.mapping_review, args.connection)]
     check(len({path.resolve() for path in paths}) == len(paths))
     outputs = list(zip(paths, (manifest, choices, connection)))
@@ -212,5 +223,5 @@ def connect(args, data, peer, options, persist):
             check(read_local(path) == canonical(value))
     for path, value in outputs:
         persist(path, value)
-    return dict(proposal_sha256=digest, connection=connection, next_action="requirements",
+    return dict(proposal_sha256=args.accept_proposal, connection=connection, next_action="requirements",
                 capabilities_verified=False, execution_authorized=False)

@@ -1,6 +1,6 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc13** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc14** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 The [offline installer](docs/WORKSPACE_INSTALL.md#check-a-separate-langgraph-test-environment)
 can compare an existing test environment and install the optional LangGraph
@@ -11,6 +11,8 @@ plan and sync decisions and reports missing records. The CLI saves
 `requirements.json` for the independent operator. In a new application workspace,
 enter `policy` at the private portal terminal to load the reviewed policy
 without restarting or repeating the mapping.
+The [versioned profile](docs/APPLICATION_REVIEW.md#bind-an-application-profile)
+binds these choices to the owner's signed review rule and the supplied environment.
 The installed CLI proposes mappings from selected Python or JSON contracts and
 checks the named draft, application, release, policy, measured inputs and signed
 review-status records from a developer's native test system. The CLI starts a

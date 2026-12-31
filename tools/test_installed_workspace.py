@@ -96,7 +96,7 @@ def launcher(folder, action, *extras, controls=None):
         os.close(master)
 
 
-def setup_only(tmp, *, policy_check=False, report_check=False):
+def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=False):
     """Exercise onboarding, optionally through registration and cancellation. No execution."""
     portal = tmp/"empty application workspace"
     inputs = tmp/"review inputs"
@@ -139,6 +139,31 @@ def setup_only(tmp, *, policy_check=False, report_check=False):
             payload = json.loads(result.stdout)
             assert payload["execution_authorized"] is False and payload["security_verdict"] is None
             return payload
+        if policy_check or report_check:
+            # Ephemeral development keys for disposable records.
+            import time
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            private = {k:Ed25519PrivateKey.generate() for k in ("owner","examiner","isolation")}
+            keys = {k:v.public_key().public_bytes_raw().hex() for k,v in private.items()}
+            now = int(time.time())
+        if profile_check:
+            from supervoid.application_profile import DOMAIN, canonical
+            doc = dict(schema_version=1,application_id="example",release="1.00",adapter_id="native",
+                framework_version="1.0",entry=dict(kind="callable",symbol="invoke"),
+                state=dict(kind="disposable-sqlite",resource_ref="document",store_sha256="8"*64),
+                observation_level="grey-box",credential_refs=[],model=None,recorded_at=now-60,valid_until=now+3600,
+                providers=dict(identity="directory",examiner="audit",controller="isolation"))
+            (inputs/"profile.json").write_bytes(canonical(doc))
+            environment = inputs/"versions.json"
+            environment.write_bytes(b'{"python":"3.12"}')
+            command.extend(["--profile","profile.json","--environment-record","versions.json",
+                            "--owner-key",keys["owner"]])
+            unsigned = review()["proposal"]
+            assert unsigned["gaps"]==["missing-expectation"] and not unsigned["executable"]
+            body = dict(request=unsigned["expectation_request"],absent=[])
+            signed = private["owner"].sign(canonical(dict(domain=DOMAIN,statement=body)))
+            (inputs/"rule.json").write_bytes(canonical(dict(statement=body,signature=signed.hex())))
+            command.extend(["--expectation","rule.json"])
         proposal = review()
         assert proposal["state"]=="mapping" and not proposal["proposal"]["gaps"]
         assert proposal["proposal"]["capabilities_verified"] is False
@@ -152,12 +177,16 @@ def setup_only(tmp, *, policy_check=False, report_check=False):
         assert json.loads(exported.read_bytes())==requirements["requirements"]
         assert sha256(exported.read_bytes()).hexdigest()==requirements["requirements_sha256"]
         if policy_check or report_check:
-            # Ephemeral development keys. Only --report-only signs fixture data.
-            import time
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-            private = {k:Ed25519PrivateKey.generate() for k in ("owner","examiner","isolation")}
-            keys = {k:v.public_key().public_bytes_raw().hex() for k,v in private.items()}
-            now = int(time.time())
+            if profile_check:
+                assert proposal["proposal"]["expectation_signature_checked"]
+                original = environment.read_bytes()
+                environment.write_bytes(original+b" ")
+                changed = subprocess.run(command,cwd=inputs,env=private_env(tmp),input=(token+"\n").encode(),
+                                         capture_output=True,timeout=30)
+                assert changed.returncode==2 and token.encode() not in changed.stdout+changed.stderr
+                assert not json.loads(changed.stderr)["execution_authorized"]
+                assert not (inputs/"application-plan.json").exists()
+                environment.write_bytes(original)
             settings = tmp/"public issuers.json"
             settings.write_text(json.dumps(dict(keys=keys,not_before=now-60,expires=now+3600)))
             policy = inputs/"application-policy.json"
@@ -508,10 +537,12 @@ if __name__=="__main__":
         raise SystemExit("This test driver requires a POSIX pseudo-terminal.")
     if not (__debug__ and sys.flags.isolated and sys.dont_write_bytecode and sys.prefix!=sys.base_prefix):
         raise SystemExit("Use the fresh candidate environment with -I -B and assertions enabled.")
-    if sys.argv[1:] not in ([],["--setup-only"],["--policy-only"],["--report-only"]):
-        raise SystemExit("Use --setup-only, --policy-only or --report-only for checks without assessment execution.")
+    if sys.argv[1:] not in ([],["--setup-only"],["--policy-only"],["--report-only"],["--profile-only"]):
+        raise SystemExit("Use --setup-only, --policy-only, --report-only or --profile-only for checks without assessment execution.")
     with tempfile.TemporaryDirectory(prefix="supervoid installed ") as folder:
         if sys.argv[1:]:
-            setup_only(Path(folder),policy_check=sys.argv[1]=="--policy-only",report_check=sys.argv[1]=="--report-only")
+            setup_only(Path(folder),policy_check=sys.argv[1]=="--policy-only",
+                       report_check=sys.argv[1] in ("--report-only","--profile-only"),
+                       profile_check=sys.argv[1]=="--profile-only")
         else:
             exercise(Path(folder))

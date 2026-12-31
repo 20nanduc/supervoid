@@ -37,6 +37,8 @@ def requirements(connection, scope, *, require_lifecycle=False):
 
 
 def check_connection(connection,scope,policy):
+    if "profile" in connection:
+        check(connection["profile"]["owner_key"]==policy["keys"]["owner"])
     required = requirements(connection,scope,require_lifecycle=policy["profile"]==lifecycle.PROFILE)
     check(all(policy[k]==v for k,v in required.items()))
 

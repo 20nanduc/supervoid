@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc13 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc14 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -78,6 +78,106 @@ private file contents. Preserve the folder on interruption. An expired review
 must never trigger another application action automatically. Use the existing
 status or cancel commands to investigate or withdraw a registration. The
 individual commands below remain available for manual integration and recovery.
+
+### Bind an application profile
+
+For a new mapping, append the following options to the command above. Keep
+them on each repeat through registration and binding. Earlier unprofiled
+records retain their existing format. To upgrade an earlier mapping, use a
+new private review folder and have the operator review the new policy.
+
+```text
+--profile profile.json --environment-record versions.json --owner-key PUBLIC_KEY_HEX
+```
+
+Use this example only as a shape. Replace the application values, reference
+names, opaque store fingerprint and UTC epoch seconds with current values.
+Use the exact ID, release, adapter and resource from your command. The
+example assumes the source declares a callable named invoke.
+
+```json
+{
+  "schema_version": 1,
+  "application_id": "example",
+  "release": "1.00",
+  "adapter_id": "native",
+  "framework_version": "1.0",
+  "entry": {"kind": "callable", "symbol": "invoke"},
+  "state": {
+    "kind": "disposable-sqlite",
+    "resource_ref": "document",
+    "store_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+  },
+  "credential_refs": [],
+  "observation_level": "grey-box",
+  "providers": {"identity": "directory", "examiner": "audit", "controller": "isolation"},
+  "model": null,
+  "recorded_at": 1798675200,
+  "valid_until": 1798761600
+}
+```
+
+Use non-secret, local records only. Supply a version inventory such as
+`{"python":"3.12"}` in versions.json and the existing configuration file.
+Use credential aliases only. No credential lookup occurs. For a model, set
+`model` to an object with `id` and `revision` and add `--model-config MODEL_FILE`.
+The CLI fingerprints the supplied bytes. It cannot establish whether they
+describe all installed dependencies. No model or application is loaded.
+
+1. For Python select a `callable` or `typed-state` symbol. For an exported JSON
+   schema use `{"kind":"json-object","symbol":null}` and supply the schema and
+   workflow as described below. Choose `native` or `langgraph-v1`. Persistent
+   state may use `disposable-sqlite` or `isolated-persistent`. Stateless or
+   black-box profiles cannot establish the required protected-state evidence.
+   Leave an unknown provider null to see the missing prerequisite.
+2. Read `proposal.ledger`, `candidates`, `gaps` and `prerequisites`. An operation
+   name is a hint. To reconcile different resource labels, each differing
+   catalog entry must include its own matching `store_sha256`. The application
+   owner must verify the actual store and every alias. A declared digest alone
+   cannot establish physical equivalence or isolation.
+3. If `ambiguous` lists operations, supply `--corrections choices-input.json`.
+   Use the exact `correction_snapshot` as `snapshot_sha256` and a `select`
+   object pairing each ambiguous requirement with one listed operation.
+   For example, `{"snapshot_sha256":"DIGEST","select":{"review-change":"submitPhase"}}`.
+   Leave resolved fields alone. A changed source, access scope or selection
+   requires fresh review. The reviewed choices remain separate from signatures.
+4. For nested JSON inputs with required siblings, add `--input-template INPUT_FILE`.
+   Use the empty string at the request path and exact typed values elsewhere.
+   For example, `{"params":{"message":""},"retries":1,"flags":[false,true]}`.
+   The installed helper `supervoid.application_profile.project_input(connection,
+   text, template=template)` returns a detached copy. Preserve key order and
+   value types. The connection stores a digest of these defaults.
+5. If already available, attach authorized metadata with `--baseline FILE`,
+   `--baseline-context FILE` and `--observed-at EPOCH_SECONDS`. Use the original
+   context and the snapshot from the corrected preview before adding the
+   observation. Do not relabel an older observation. A missing passive baseline
+   remains an execution blocker. Use `--previous-connection FILE` only for a
+   same-scope comparison. Historical hints cannot verify current behavior.
+6. Obtain the public Ed25519 key from the owner independently. Have the owner
+   examine the current `expectation_request`, including the application, scope,
+   resource, aliases, bindings, expiry and the DRAFT controls. The reporter
+   must be denied with no commit. The authorized editor must commit REVIEWED.
+   The owner constructs `statement` as `{"request":REQUEST,"absent":[]}` with the
+   exact object in place of REQUEST. Only confirmed missing requirements may
+   appear in the absent list. Such a rule cannot produce an accepted mapping.
+   The signing bytes are produced by the following Python expression using the
+   installed workspace. Private keys stay with the owner.
+
+   ```python
+   from supervoid.application_profile import DOMAIN, canonical
+   signing_bytes = canonical({"domain": DOMAIN, "statement": statement})
+   ```
+
+7. Add `--expectation rule.json`. This file contains only `statement` and
+   `signature`, the latter in lowercase hex. The owner key must match the
+   independently provisioned policy. Repeat with the fresh proposal digest
+   only after the mapping gaps are empty. The CLI recomputes the mapping on
+   later steps. A changed dependency, key or scope invalidates it.
+
+A signed mapping permits review of records only. Check prerequisites even
+when the mapping can be saved. Execution remains disabled. A contradiction
+between denial and a commit remains inconclusive. Preserve signed historical
+records for offline verification if a profile expires.
 
 ### Resolve an interruption
 
@@ -343,7 +443,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc13 CLI and portal. An older portal
+each consumed role. Use the matching rc14 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

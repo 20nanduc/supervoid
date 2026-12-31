@@ -175,6 +175,10 @@ def match_records(value, packet, *, historical=False):
 
 def _validate_input(connection, value):
     from supervoid_application.langgraph_input import KIND, message_snapshot
+    if "template_sha256" in connection["input"]:
+        from .application_profile import validate_input
+        validate_input(connection,value)
+        return
     if connection["input"]["kind"]==KIND:
         check(connection["application"]["adapter_id"]=="langgraph-v1" and connection["input"]["path"]==["messages"])
         message_snapshot(value)
