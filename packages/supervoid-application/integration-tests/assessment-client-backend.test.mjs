@@ -201,15 +201,27 @@ test('signed reviews enforce the selected draft, control semantics and non-execu
   assert.equal((await read()).items[0].control,"PASS")
   const {synthetic_control,...common}=summary
   const lifecycle={observation_complete:true,state_verified:true,revocation_reported:false,lease_sha256:digest}
-  const review=async(update={})=>{
+  const review=async(update={},prior_installation=false,report_sha256=digest)=>{
     const client=createPortalClient(async(path)=>{
       assert.ok(path.endsWith("/application-reviews"))
       const current={...common,application_control:"PASS",profile:"application-i01-lifecycle-v2",lifecycle,...update}
-      return response({items:[{report_sha256:digest,prior_installation:false,summary:current}],next_after:null},200)
+      return response({items:[{report_sha256,prior_installation,summary:current}],next_after:null},200)
     },()=>null,true)
     return (await client.evidenceHistory(record,null,undefined,true)).items[0]
   }
-  assert.deepEqual((await review()).lifecycle,lifecycle)
+  const selected=await review()
+  assert.deepEqual(selected.lifecycle,lifecycle)
+  const selection=' --run-id '+summary.run_id+' --expected-report '+digest+
+    ' --report "recovered-'+summary.run_id+'.json" --policy "application-policy.json" --policy-sha256 POLICY_SHA256'
+  assert.equal(selected.recoverCommand,'supervoid assessment application recover-report --portal-port PORT --portal-cert "CERT" --project-id '+
+    record.project_id+' --assessment-id '+record.assessment_id+selection)
+  assert.equal(selected.showCommand,"supervoid assessment application show"+selection)
+  for(const other of [(await read()).items[0],await review({},true)]){
+    assert.equal(other.recoverCommand,null)
+    assert.equal(other.showCommand,null)
+  }
+  await assert.rejects(review({},false,digest+";bad"))
+  await assert.rejects(review({run_id:summary.run_id+";bad"}))
   const revoked={...lifecycle,revocation_reported:true}
   const inconclusive={application_control:"INCONCLUSIVE",coverage:"inconclusive",recovery:"quarantine"}
   assert.equal((await review({...inconclusive,lifecycle:revoked})).control,"INCONCLUSIVE")

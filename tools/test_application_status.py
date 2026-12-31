@@ -161,11 +161,15 @@ class RegistrationTests(RegistrationFixture):
         packet,_ = controls.records(self.keys,self.plan,self.receipt)
         ack = self.post(packet).json()["receipt"]
         self.post(self.query|dict(action="cancel"),409)
+        lookup = dict(action="recover-report",run_id=self.plan["run_id"],policy_sha256=api._digest(self.policy),
+                      report_sha256=ack["report_sha256"])
+        self.assertEqual(self.post(lookup).json()["receipt"]["packet"],packet)
         status = self.post(self.query).json()["receipt"]
         self.assertEqual(status,api.review_status(self.plan,self.receipt,"synchronized",ack["report_sha256"]))
         with self.portal.db.connection() as db:
             db.execute("UPDATE signed_review SET report_hash=?",("c"*64,))
         self.post(self.query,400)
+        self.post(lookup,404)
 
     def test_missing_foreign_and_revoked(self):
         self.post(self.query,404,path=self.path.replace(self.portal.pid,self.portal.foreign_pid))

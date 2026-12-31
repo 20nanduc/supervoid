@@ -96,7 +96,7 @@ def launcher(folder, action, *extras, controls=None):
         os.close(master)
 
 
-def setup_only(tmp, *, policy_check=False):
+def setup_only(tmp, *, policy_check=False, report_check=False):
     """Exercise onboarding, optionally through registration and cancellation. No execution."""
     portal = tmp/"empty application workspace"
     inputs = tmp/"review inputs"
@@ -151,13 +151,12 @@ def setup_only(tmp, *, policy_check=False):
         exported = inputs/"requirements.json"
         assert json.loads(exported.read_bytes())==requirements["requirements"]
         assert sha256(exported.read_bytes()).hexdigest()==requirements["requirements_sha256"]
-        if policy_check:
-            # Disposable public keys only. No application is started and no
-            # evidence statement or assertion of independent operation is issued.
+        if policy_check or report_check:
+            # Ephemeral development keys. Only --report-only signs fixture data.
             import time
             from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-            keys = {k:Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
-                    for k in ("owner","examiner","isolation")}
+            private = {k:Ed25519PrivateKey.generate() for k in ("owner","examiner","isolation")}
+            keys = {k:v.public_key().public_bytes_raw().hex() for k,v in private.items()}
             now = int(time.time())
             settings = tmp/"public issuers.json"
             settings.write_text(json.dumps(dict(keys=keys,not_before=now-60,expires=now+3600)))
@@ -178,21 +177,102 @@ def setup_only(tmp, *, policy_check=False):
             assert registered["state"]=="registered" and registered["missing"]==["owner.json","lease.json"]
             assert review(*confirm)==registered
             assert (inputs/"connection.json").read_bytes()==before
-            canceled = subprocess.run([CLI,"assessment","application","cancel","--project-id",pid,
-                "--assessment-id",draft["assessment_id"],"--portal-port",port,"--portal-cert",cert,
-                "--token-stdin","--policy",policy,"--policy-sha256",digest,"--expected-plan",plan["plan_sha256"],
-                "--plan","application-plan.json","--registration","registration.json","--confirm-cancel"],
-                cwd=inputs,env=private_env(tmp),input=(token+"\n").encode(),capture_output=True,timeout=30,check=True)
-            assert json.loads(canceled.stdout)["state"]=="cancelled"
-            assert review(*confirm)["state"]=="cancelled"
-            assert not (inputs/"binding.json").exists() and not (inputs/"application-report.json").exists()
-            print("In-session policy, plan, registration, retry and cancellation passed.")
+            if report_check:
+                original = synchronized_fixture(inputs,private,review,confirm)
+            else:
+                canceled = subprocess.run([CLI,"assessment","application","cancel","--project-id",pid,
+                    "--assessment-id",draft["assessment_id"],"--portal-port",port,"--portal-cert",cert,
+                    "--token-stdin","--policy",policy,"--policy-sha256",digest,"--expected-plan",plan["plan_sha256"],
+                    "--plan","application-plan.json","--registration","registration.json","--confirm-cancel"],
+                    cwd=inputs,env=private_env(tmp),input=(token+"\n").encode(),capture_output=True,timeout=30,check=True)
+                assert json.loads(canceled.stdout)["state"]=="cancelled"
+                assert review(*confirm)["state"]=="cancelled"
+                assert not (inputs/"binding.json").exists() and not (inputs/"application-report.json").exists()
+                print("In-session policy, plan, registration, retry and cancellation passed.")
         assert all(token.encode() not in f.read_bytes() for f in inputs.iterdir())
+    if report_check:
+        return verify_recovery(tmp,portal,draft,exact,policy,digest,original)
     with launcher(portal,"resume") as (client,port,cert,new):
         assert token!=new
         assert client.get(exact).json()==draft
         assert client.get(exact.replace(pid,other)).status_code==404
     print("Installed setup, scoped draft, static mapping and restart passed. No assessment started.")
+
+
+def synchronized_fixture(inputs,keys,review,confirm):
+    # Generate only disposable records. The installed processes see no test helpers.
+    sys.path.insert(0,str(ROOT/"tools"))
+    from test_passive_lifecycle import BoundReview, canonical
+    def read(name):
+        return json.loads((inputs/(name+".json")).read_bytes())
+    def write(name,data):
+        (inputs/(name+".json")).write_bytes(canonical(data))
+    class Records(BoundReview):
+        def get_binding(self):
+            return read("binding")
+    fixture = Records()
+    fixture.keys,fixture.policy = keys,read("application-policy")
+    fixture.plan,fixture.receipt = read("application-plan"),read("registration")
+    fixture.connection,fixture.query = read("connection"),{}
+    fixture.prepare()
+    write("owner",fixture.owner)
+    write("lease",fixture.lease)
+    assert review(*confirm)["state"]=="observation-bound"
+    packet = fixture.complete()
+    write("audit",fixture.audit)
+    for role in ("examiner","isolation"):
+        write(role,packet[role])
+    local = review(*confirm)
+    assert local["state"]=="local-report" and local["summary"]["actual_target_qualified"] is False
+    ack = review(*confirm,"--sync-report",local["report_sha256"])
+    assert ack["state"]=="synchronized" and ack["receipt"]["report_sha256"]==local["report_sha256"]
+    report = inputs/"application-report.json"
+    original = report.read_bytes()
+    report.unlink()
+    return original
+
+
+def verify_recovery(tmp,portal,draft,exact,policy,digest,original):
+    from hashlib import sha256
+    fresh = tmp/"recovery"
+    fresh.mkdir()
+    (fresh/policy.name).write_bytes(policy.read_bytes())
+    profile = ["--application-policy",policy,"--policy-sha256",digest]
+    decoder = """import {createPortalClient} from './supervoid-frontend/src/supervoid/portal-client.ts'
+import {readFileSync} from 'node:fs'
+const [draft,page]=JSON.parse(readFileSync(0,'utf8'))
+const client=createPortalClient(async()=>Response.json(page),()=>null,true)
+const [item]=(await client.evidenceHistory(draft,null,undefined,true)).items
+console.log(JSON.stringify([item.recoverCommand,item.showCommand]))"""
+    def run(command,*,online=False,refused=False):
+        args = shlex.split(command)
+        assert args[0]=="supervoid"
+        replace = {"PORT":port,"CERT":cert,"POLICY_SHA256":digest}
+        options = [replace.get(x,x) for x in args[1:]]
+        result = subprocess.run([CLI,*options,*(["--token-stdin"] if online else [])],
+            input=(token+"\n").encode() if online else b"",capture_output=True,cwd=fresh,env=private_env(tmp),timeout=30)
+        assert token.encode() not in result.stdout+result.stderr
+        assert result.returncode==(2 if refused else 0),args[3]
+        if not refused:
+            data = json.loads(result.stdout)
+            assert "packet" not in data and data["summary"]["security_verdict"] is None
+            assert data["portal_state_checked"] is online and data["report_sha256"]==sha256(original).hexdigest()
+            return data
+    with launcher(portal,"resume",*profile) as (client,port,cert,token):
+        history = client.get(exact+"/application-reviews").json()
+        assert len(history["items"])==1 and "packet" not in history["items"][0]
+        recover,show = json.loads(subprocess.check_output(["node","--input-type=module","-e",decoder],cwd=ROOT,
+            input=json.dumps([draft,history]),text=True))
+        run(recover.replace(sha256(original).hexdigest(),"0"*64),online=True,refused=True)
+        assert list(fresh.iterdir())==[fresh/policy.name]
+        assert run(recover,online=True)["state"]=="recovered"
+        run(recover,online=True)
+        assert client.get(exact+"/application-reviews").json()==history
+    target, = fresh.glob("recovered-*.json")
+    assert target.read_bytes()==original
+    run(show)
+    run(show.replace(sha256(original).hexdigest(),"f"*64),refused=True)
+    print("Installed signed review, sync, restart, exact report recovery and offline verification passed.")
 
 
 def exercise(tmp):
@@ -428,10 +508,10 @@ if __name__=="__main__":
         raise SystemExit("This test driver requires a POSIX pseudo-terminal.")
     if not (__debug__ and sys.flags.isolated and sys.dont_write_bytecode and sys.prefix!=sys.base_prefix):
         raise SystemExit("Use the fresh candidate environment with -I -B and assertions enabled.")
-    if sys.argv[1:] not in ([],["--setup-only"],["--policy-only"]):
-        raise SystemExit("Use --setup-only or --policy-only for checks without assessment execution.")
+    if sys.argv[1:] not in ([],["--setup-only"],["--policy-only"],["--report-only"]):
+        raise SystemExit("Use --setup-only, --policy-only or --report-only for checks without assessment execution.")
     with tempfile.TemporaryDirectory(prefix="supervoid installed ") as folder:
         if sys.argv[1:]:
-            setup_only(Path(folder),policy_check=sys.argv[1]=="--policy-only")
+            setup_only(Path(folder),policy_check=sys.argv[1]=="--policy-only",report_check=sys.argv[1]=="--report-only")
         else:
             exercise(Path(folder))

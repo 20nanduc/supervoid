@@ -67,7 +67,8 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
 
     def transact(request, project, assessment, *, packet=None, after=None):
         control = application and packet is not None and set(packet)=={"action","request","registration"}
-        writing = packet is not None and not (control and packet["action"] in ("status","inspect"))
+        recover = application and packet is not None and packet.get("action")=="recover-report"
+        writing = packet is not None and not recover and not (control and packet["action"] in ("status","inspect"))
         p = human.authenticate(request.headers.getlist("authorization"),
                                "projects:write" if writing else "projects:read")
         uuid4_text(project)
@@ -317,15 +318,12 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
                     raise Conflict("submission conflict")
                 return dict(project_id=project,assessment_id=assessment,run_id=run,
                             report_sha256=digest,evidence_sha256=summary["evidence_sha256"])
-            rows = db.execute("""SELECT run_id,report_hash,packet,request_hash,reporter_execution,editor_execution
-                FROM signed_review WHERE assessment_id=? AND owner=? AND policy=?
-                AND (? IS NULL OR run_id>?) ORDER BY run_id LIMIT 26""",
-                (assessment,p.user_id,policy_id,after,after)).fetchall()
-            items = []
-            for run,digest,raw,plan,reporter,editor in rows[:25]:
+            def verified_record(row, *, archive=False):
+                run,digest,raw,plan,reporter,editor = row
                 saved = _json_document(raw)
                 # A restore has a new TLS key. Permit reading the retained record only.
                 archived = saved["request"]["installation_sha256"]
+                require(archive or archived==instance)
                 result = evaluate(saved,policy,scope=scope|{"installation_sha256":archived})
                 summary = result["summary"]
                 _,registered = registration(saved["request"])
@@ -335,6 +333,34 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
                 require(canonical(saved)==raw and _digest(result)==digest and summary["run_id"]==run
                         and summary["request_sha256"]==plan and summary["reporter"]["execution_id"]==reporter
                         and summary["editor"]["execution_id"]==editor)
+                return saved,summary,archived
+
+            if recover:
+                # Only an authenticated CLI may retrieve an exact synchronized
+                # packet. A browser session or restored installation cannot.
+                require(set(packet)=={"action","run_id","report_sha256","policy_sha256"}
+                        and "origin" not in request.headers and "cookie" not in request.headers)
+                uuid4_text(packet["run_id"])
+                protocol.pin(packet["report_sha256"])
+                if policy["installation_sha256"]!=instance or packet["policy_sha256"]!=policy_id:
+                    raise Missing("review unavailable")
+                row = db.execute("""SELECT run_id,report_hash,packet,request_hash,reporter_execution,editor_execution
+                    FROM signed_review WHERE assessment_id=? AND owner=? AND policy=?
+                    AND run_id=? AND report_hash=?""",
+                    (assessment,p.user_id,policy_id,packet["run_id"],packet["report_sha256"])).fetchone()
+                if row is None:
+                    raise Missing("review unavailable")
+                saved,_,_ = verified_record(row)
+                return dict(packet=saved,report_sha256=row[1])
+
+            rows = db.execute("""SELECT run_id,report_hash,packet,request_hash,reporter_execution,editor_execution
+                FROM signed_review WHERE assessment_id=? AND owner=? AND policy=?
+                AND (? IS NULL OR run_id>?) ORDER BY run_id LIMIT 26""",
+                (assessment,p.user_id,policy_id,after,after)).fetchall()
+            items = []
+            for row in rows[:25]:
+                _,summary,archived = verified_record(row,archive=True)
+                digest = row[1]
                 items.append(dict(summary=summary,report_sha256=digest,prior_installation=archived!=instance))
             return dict(items=items,next_after=rows[24][0] if len(rows)>25 else None)
 
@@ -393,7 +419,8 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
             packet = _json_document(bytes(raw))
             require(type(packet) is dict and canonical(packet)==raw)
             receipt = await run_in_threadpool(transact,request,project_id,assessment_id,packet=packet)
-            return dict(challenge=challenges[0],receipt=receipt)
+            return JSONResponse(dict(challenge=challenges[0],receipt=receipt),
+                                headers={"Cache-Control":"no-store"})
         except Exception as exc:
             return failure(exc)
 

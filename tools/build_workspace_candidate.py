@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.1rc12"
+VERSION = "0.2.1rc13"
 APP = "supervoid_application-0.1.0.dev18-py3-none-any.whl"
 APP_PIN = "45a1f5a31fc65d9f87089d2313892a7a33b01776d17fd0cb1f30ad6d63bcda29"
 INVENTORY = "7ad579d969f7452f145f214462d569b89a8a6acd71f1cf255bca149ebca8e920"

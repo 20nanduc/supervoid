@@ -7,6 +7,7 @@ import secrets
 import sys
 import time
 
+from supervoid_application._mapping.contracts import _uuid4
 from supervoid_application.connection import measure, read_local, require_reviewed, save_new
 from supervoid_application.evidence import ISSUERS, binding, canonical, check, installation, pin
 from supervoid_application.evidence_cli import load
@@ -117,6 +118,31 @@ def replay_document(path, policy):
     doc = review.report(_json_document(raw)["packet"],policy)
     check(raw==canonical(doc))
     return doc
+
+
+def check_selection(doc, run_id, expected_report):
+    check(doc["summary"]["run_id"]==_uuid4(run_id) and _digest(doc)==pin(expected_report))
+
+
+def recover_report(args, policy, session):
+    """Reconstruct a synchronized report from its signed evidence, never a caller verdict."""
+    run = _uuid4(args.run_id)
+    digest = pin(args.expected_report)
+    check((args.project_id,args.assessment_id)==(policy["project_id"],policy["assessment_id"]))
+    target = Path(args.report).absolute()
+    check(target.parent.is_dir() and all(not p.is_symlink() and not p.is_junction()
+                                        for p in (target,*target.parents)))
+    if target.exists():
+        check_selection(replay_document(target,policy),run,digest)
+    _,_,scope,submit = session or live(args,expected_installation=policy["installation_sha256"])
+    check(scope=={k:policy[k] for k in review.SCOPE})
+    response = submit(dict(action="recover-report",run_id=run,report_sha256=digest,policy_sha256=_digest(policy)))
+    review.exact(response,("packet","report_sha256"))
+    check(response["report_sha256"]==digest)
+    doc = review.report(response["packet"],policy,scope=scope)
+    check_selection(doc,run,digest)
+    persist(target,doc)
+    return dict(describe(doc,policy),state="recovered",portal_state_checked=True)
 
 
 def send_document(args, session, doc, policy):
@@ -338,6 +364,8 @@ def execute(args, *, session=None):
         data,peer,scope,_ = session or live(args)
         return review.requirements(current(args,data,peer),scope,require_lifecycle=args.require_lifecycle)
     policy = review.trusted(load(args.policy),args.policy_sha256,active=action!="show")
+    if action=="recover-report":
+        return recover_report(args,policy,session)
     if action=="bind":
         data,peer,scope,submit = session or live(args)
         plan,receipt = load(args.plan),load(args.registration)
@@ -439,6 +467,8 @@ def execute(args, *, session=None):
     if action=="collect":
         persist(args.report,collect_document(args,policy))
     doc = replay_document(args.report,policy)
+    if action=="show" and (getattr(args,"run_id",None) is not None or getattr(args,"expected_report",None) is not None):
+        check_selection(doc,args.run_id,args.expected_report)
     if action=="sync":
         return send_document(args,session,doc,policy)
     return dict(describe(doc,policy),portal_state_checked=False)
@@ -453,7 +483,7 @@ def main(argv=None):
         help="Combine reviewed scope with independent public issuer settings offline")
     for field_name in ("requirements","expected-requirements","issuer-settings","out"):
         prepare.add_argument("--"+field_name,required=True)
-    for name in ("review","connect","requirements","plan","start","bind","status","cancel","normalize","issuer","collect","show","sync"):
+    for name in ("review","connect","requirements","plan","start","bind","status","cancel","normalize","issuer","collect","show","sync","recover-report"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         def field(*names):
             for item in names:
@@ -471,7 +501,7 @@ def main(argv=None):
                              help="Reconcile already signed records after restart. No mapping, start or bind.")
         if name not in ("review","connect","requirements"):
             field("policy","policy-sha256")
-        if name in ("review","connect","requirements","plan","start","bind","status","cancel","sync"):
+        if name in ("review","connect","requirements","plan","start","bind","status","cancel","sync","recover-report"):
             field("portal-cert","project-id","assessment-id")
             cmd.add_argument("--portal-port",type=int,required=True)
             cmd.add_argument("--token-stdin",action="store_true")
@@ -526,8 +556,11 @@ def main(argv=None):
                 cmd.add_argument("--"+opt)
         if name=="collect":
             field(*ISSUERS,"audit-export")
-        if name in ("collect","show","sync"):
+        if name in ("collect","show","sync","recover-report"):
             field("report")
+        if name in ("show","recover-report"):
+            cmd.add_argument("--run-id",required=name=="recover-report")
+            cmd.add_argument("--expected-report",required=name=="recover-report",help="Exact canonical report SHA-256")
     args = parser.parse_args(argv)
     if args.action=="review" and not args.input_schema and not args.python_source:
         args.python_source = "workflow.py"

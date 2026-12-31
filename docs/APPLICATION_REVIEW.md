@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc12 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc13 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -343,7 +343,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc12 CLI and portal. An older portal
+each consumed role. Use the matching rc13 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 
@@ -735,6 +735,32 @@ Check **Application review history** in the original draft and compare the local
 file digest. The comparison stays in the browser. A restored backup has a new
 identity and can show archived history under its original policy. It cannot
 accept outstanding submissions from the former installation.
+
+## Recover a synchronized report
+
+Open the original project's named assessment and expand **Recover this local
+report** in its application review history. Match the run ID and SHA-256 to the
+sync receipt (also saved in `application-report.json.ack.json` when acknowledged).
+Work in a private directory with the original public policy. Use the current
+port and certificate from the original installation and the independently
+approved policy digest. Enter the short-lived token at the CLI prompt.
+
+```text
+supervoid assessment application recover-report --portal-port PORT --portal-cert "CERT" --project-id PROJECT_ID --assessment-id ASSESSMENT_ID --run-id RUN_ID --expected-report REPORT_SHA256 --report "recovered.json" --policy "application-policy.json" --policy-sha256 POLICY_SHA256
+supervoid assessment application show --run-id RUN_ID --expected-report REPORT_SHA256 --report "recovered.json" --policy "application-policy.json" --policy-sha256 POLICY_SHA256
+```
+
+Recovery requires active policy, current owner access and a synchronized run.
+The CLI rechecks the signed packet and rebuilds the canonical report locally.
+An identical retry is safe. A different file at the destination blocks recovery.
+Use **show** offline to replay it. Supply both selectors for an exact match, or
+omit both for ordinary local inspection. Offline replay cannot confirm current
+access or policy activation.
+
+The report contains private evidence. Recovery does not retrieve the original
+audit export, re-run the application, authorize execution or resolve conflicting
+observations. For unsynchronized records use the local recovery steps above.
+Archived and synthetic histories do not offer this command.
 
 ## Release boundary
 

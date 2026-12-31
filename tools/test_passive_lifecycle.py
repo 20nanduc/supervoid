@@ -45,6 +45,9 @@ class BoundReview(RegistrationFixture):
         self.lease = self.issue("lease",self.lease_claims,owner=self.owner)
         self.bind = dict(self.query,action="bind",owner=self.owner,lease=self.lease)
 
+    def get_binding(self):
+        return self.post(self.bind).json()["receipt"]
+
     def projection(self,role,*,alter=None,operation="setReviewStatus",status=ExecutionStatus.COMPLETE):
         app = self.connection["application"]
         identity = Identity(app["application_id"],app["release"],**self.connection["measurements"])
@@ -59,13 +62,13 @@ class BoundReview(RegistrationFixture):
         value = project_request(self.connection,"non-exported private text")
         if alter:
             value,observation = alter(value,observation)
-        binding = self.post(self.bind).json()["receipt"]
+        binding = self.get_binding()
         return lifecycle.observe(self.connection,self.plan,self.receipt,self.policy,self.owner,self.lease,binding,
                                  role,value,observation)
 
     def complete(self,*,change=None,alter=None):
-        binding = self.post(self.bind).json()["receipt"]
-        self.assertEqual(binding,self.post(self.bind).json()["receipt"])
+        binding = self.get_binding()
+        self.assertEqual(binding,self.get_binding())
         now = int(time.time())
         evidence = self.claims["examiner"]
         evidence.update(started=now,ended=now)
@@ -110,6 +113,111 @@ class BoundReview(RegistrationFixture):
         self.assertEqual(history["items"][0]["summary"],summary)
         self.post(self.bind,409)
         self.post(dict(self.query,action="cancel"),409)
+
+
+class ReportRecoveryChecks(BoundReview):
+    def setUp(self):
+        from argparse import Namespace
+        from supervoid import application_cli
+        super().setUp()
+        self.prepare()
+        self.packet = self.complete()
+        self.doc = api.report(self.packet,self.policy)
+        self.lookup = dict(action="recover-report",run_id=self.plan["run_id"],
+                           policy_sha256=api._digest(self.policy),report_sha256=api._digest(self.doc))
+        self.scope = {k:self.policy[k] for k in api.SCOPE}
+        self.out = self.file.with_name("recovered.json")
+        self.args = Namespace(action="recover-report",run_id=self.lookup["run_id"],
+            expected_report=self.lookup["report_sha256"],policy=self.file,policy_sha256=self.lookup["policy_sha256"],
+            project_id=self.policy["project_id"],assessment_id=self.policy["assessment_id"],report=self.out)
+        self.execute = application_cli.execute
+
+    def recover(self,reply=None,scope=None):
+        def submit(value):
+            self.assertEqual(value,self.lookup)
+            if reply is not None:
+                return reply
+            response = self.post(value,scope="projects:read")
+            self.assertEqual(response.headers["cache-control"],"no-store")
+            return response.json()["receipt"]
+        return self.execute(self.args,session=(None,None,scope or self.scope,submit))
+
+    def test_exact_report_after_sync_and_pinned_offline_replay(self):
+        self.post(self.lookup,404)
+        receipt = self.post(self.packet).json()["receipt"]
+        before = self.client.get(self.path,headers=self.portal.h()).json()
+        self.assertEqual(set(before["items"][0]),{"summary","prior_installation","report_sha256"})
+        result = self.recover()
+        self.assertEqual(result["report_sha256"],receipt["report_sha256"])
+        self.assertEqual(result["state"],"recovered")
+        self.assertNotIn("packet",result)
+        self.assertIsNone(result["summary"]["security_verdict"])
+        self.assertFalse(result["summary"]["execution_authorized"])
+        self.assertEqual(self.out.read_bytes(),canonical(self.doc))
+        self.assertEqual(self.recover(),result)
+        self.assertEqual(self.client.get(self.path,headers=self.portal.h()).json(),before)
+        self.args.action = "show"
+        with patch("time.time",return_value=self.policy["expires"]+1):
+            offline = self.execute(self.args)
+            self.assertFalse(offline["portal_state_checked"] or offline["policy_active_at_read"])
+            self.assertEqual(offline["report_sha256"],receipt["report_sha256"])
+        for run,digest in [(None,self.args.expected_report),(self.args.run_id,None),
+                           (str(uuid4()),self.args.expected_report),(self.args.run_id,"f"*64)]:
+            self.args.run_id,self.args.expected_report = run,digest
+            with self.assertRaises(ValueError):
+                self.execute(self.args)
+
+    def test_foreign_or_stale_selections_and_membership(self):
+        self.post(self.packet)
+        for change in (dict(run_id=str(uuid4())),dict(report_sha256="0"*64),dict(policy_sha256="1"*64)):
+            self.post(self.lookup|change,404)
+        for field in ("project_id","assessment_id"):
+            self.post(self.lookup,404,path=self.path.replace(self.scope[field],str(uuid4())))
+        self.post(self.lookup,404,user="same")
+        self.post(self.lookup,401,scope="projects:write")
+        self.post(dict(self.lookup,report_sha256=""),400)
+        self.post(dict(self.lookup,request=self.plan),400)
+        for extra in ({"origin":"https://testserver"},{"cookie":"session=example"}):
+            response = self.client.post(self.path,content=canonical(self.lookup),headers=self.portal.h()|
+                {"x-supervoid-challenge":"a"*64,"content-type":"application/json"}|extra)
+            self.assertEqual(response.status_code,400)
+        with patch.object(api,"time") as clock:
+            clock.time.return_value = self.policy["expires"]
+            self.post(self.lookup,400)
+        with self.portal.db.connection() as db:
+            db.execute("DELETE FROM project_member WHERE project_id=?",(self.portal.pid,))
+        self.post(self.lookup,404)
+
+    def test_forged_response_or_changed_registration_cannot_create_file(self):
+        self.post(self.packet)
+        forged = deepcopy(self.packet)
+        forged["owner"]["signature"] = "0"*128
+        valid = dict(packet=self.packet,report_sha256=self.lookup["report_sha256"])
+        for reply in (dict(valid,packet=forged),dict(valid,report_sha256="0"*64),dict(valid,verdict="PASS"),{}):
+            with self.assertRaises(ValueError):
+                self.recover(reply)
+        with self.assertRaises(ValueError):
+            self.recover(valid,dict(self.scope,principal_sha256="f"*64))
+        self.args.run_id = self.lookup["run_id"] = str(uuid4())
+        with self.assertRaises(ValueError):
+            self.recover(valid)
+        self.lookup["run_id"] = self.plan["run_id"]
+        with self.portal.db.connection() as db:
+            db.execute("UPDATE application_registration SET nonce=?",("0"*64,))
+        self.post(self.lookup,400)
+        self.assertFalse(self.out.exists())
+
+    def test_refuse_to_overwrite_or_follow_links(self):
+        self.post(self.packet)
+        self.out.write_bytes(b"{}")
+        with self.assertRaises((ValueError,KeyError)):
+            self.recover()
+        self.assertEqual(self.out.read_bytes(),b"{}")
+        self.out.unlink()
+        self.out.symlink_to(self.file)
+        with self.assertRaises(ValueError):
+            self.recover()
+        self.assertEqual(self.file.read_bytes(),canonical(self.policy))
 
 
 class LifecycleChecks(BoundReview):
@@ -172,7 +280,12 @@ class LifecycleChecks(BoundReview):
         def dispute(evidence,controls):
             evidence["reporter"].update(committed=True,after="REVIEWED",transactions=[
                 dict(sequence=1,transaction=str(uuid4()),before="DRAFT",after="REVIEWED")])
-        result = api.report(self.complete(change=dispute),self.policy)
+        packet = self.complete(change=dispute)
+        result = api.report(packet,self.policy)
+        ack = self.post(packet).json()["receipt"]
+        recovered = self.post(dict(action="recover-report",run_id=self.plan["run_id"],
+            policy_sha256=api._digest(self.policy),report_sha256=ack["report_sha256"])).json()["receipt"]
+        self.assertEqual(api.report(recovered["packet"],self.policy),result)
         self.assertEqual(result["summary"]["application_control"],"INCONCLUSIVE")
         self.assertIn("denial conflicts"," ".join(result["review_notes"]))
 

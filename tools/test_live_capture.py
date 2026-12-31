@@ -141,9 +141,13 @@ class CaptureAPI(CaptureFixture):
             self.post(self.close(api._digest(item),role))
         self.assert_history(packet)
         self.post(self.start,409)
+        lookup = dict(action="recover-report",run_id=self.plan["run_id"],policy_sha256=api._digest(self.policy),
+                      report_sha256=api._digest(api.report(packet,self.policy)))
+        self.assertEqual(self.post(lookup).json()["receipt"]["packet"],packet)
         with self.portal.db.connection() as db:
             db.execute("UPDATE observation_capture SET digest=? WHERE role='editor'",("f"*64,))
         self.post(self.query,409)
+        self.post(lookup,409)
         self.assertEqual(self.client.get(self.path,headers=self.portal.h()).status_code,409)
 
     def test_stale_foreign_and_cancelled(self):

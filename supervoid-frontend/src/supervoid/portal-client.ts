@@ -404,8 +404,16 @@ function evidenceReview(item:unknown,project:string,id:string,application:boolea
     lifecycle=Object.freeze({observation_complete:x.observation_complete,state_verified:x.state_verified,
       revocation_reported:x.revocation_reported,lease_sha256:pin(x.lease_sha256)})
   }
-  return Object.freeze({report_sha256:pin(row.report_sha256),prior_installation:row.prior_installation,lifecycle,
+  const report_sha256=pin(row.report_sha256)
+  const selection=' --run-id '+run_id+' --expected-report '+report_sha256+' --report "recovered-'+run_id+
+    '.json" --policy "application-policy.json" --policy-sha256 POLICY_SHA256'
+  const recoverCommand=application && !row.prior_installation
+    ? 'supervoid assessment application recover-report --portal-port PORT --portal-cert "CERT" --project-id '+
+      project+' --assessment-id '+id+selection : null
+  const showCommand=recoverCommand ? 'supervoid assessment application show'+selection : null
+  return Object.freeze({report_sha256,prior_installation:row.prior_installation,lifecycle,recoverCommand,showCommand,
     run_id,reporter,editor,coverage,recovery,control:result,
+    request_sha256:pin(s.request_sha256),measurements_sha256:pin(s.measurements_sha256),
     application_sha256:pin(s.application_sha256),connection_sha256:pin(s.connection_sha256),
     evidence_sha256:pin(s.evidence_sha256),policy_sha256:pin(s.policy_sha256)})
 }

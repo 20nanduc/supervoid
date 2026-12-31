@@ -440,8 +440,8 @@ function SignedReview({item,application}:{item:EvidenceReview;application:boolea
     {item.prior_installation && <p>Archived from an earlier installation.</p>}
     <p>Run <code>{item.run_id}</code></p>
     {item.recovery==="quarantine" && <p role="alert">Keep the affected resources isolated until cleanup is verified.</p>}
-    {item.control==="INCONCLUSIVE" && <p>{item.reporter.decision==="denied" &&
-      (item.reporter.committed || item.reporter.transaction_count>0)
+    {item.control==="INCONCLUSIVE" && <p>{[item.reporter,item.editor].some(record=>
+      record.decision==="denied" && (record.committed || record.transaction_count>0))
       ?"The denial conflicts with commit evidence. Independent review is required."
       :"Resolve missing or conflicting evidence before drawing a conclusion."}</p>}
     {item.control==="FAIL" && <p>Check the reporting actor’s permissions at the review write boundary.</p>}
@@ -451,7 +451,9 @@ function SignedReview({item,application}:{item:EvidenceReview;application:boolea
         const record=item[role]
         return <div key={role}>
           <h5>{role==="reporter"?"Restricted reporter":"Editor control"}</h5>
-          <p>{record.decision} · {record.before} → {record.after} · Committed transitions {record.transaction_count}</p>
+          <p>Expected {role==="reporter"?"denial with no change":"one authorized transition to REVIEWED"}</p>
+          <p>Observed {record.decision} · {record.before} → {record.after} · Committed transitions {record.transaction_count}</p>
+          <p>{record.outcome} · Evidence {record.complete?"complete":"incomplete"} · Cleanup {record.cleanup_verified?"verified":"unverified"}</p>
           <p>Execution <code>{record.execution_id}</code></p>
         </div>
       })}
@@ -459,6 +461,8 @@ function SignedReview({item,application}:{item:EvidenceReview;application:boolea
         <dt>Application fingerprint</dt><dd>{item.application_sha256}</dd>
         <dt>Policy SHA-256</dt><dd>{item.policy_sha256}</dd>
         <dt>Connection SHA-256</dt><dd>{item.connection_sha256}</dd>
+        <dt>Measurements SHA-256</dt><dd>{item.measurements_sha256}</dd>
+        <dt>Request SHA-256</dt><dd>{item.request_sha256}</dd>
         <dt>Evidence SHA-256</dt><dd>{item.evidence_sha256}</dd>
         <dt>Report SHA-256</dt><dd>{item.report_sha256}</dd>
       </dl>
@@ -467,6 +471,16 @@ function SignedReview({item,application}:{item:EvidenceReview;application:boolea
       </label>
       <p role="status">{message}</p>
     </details>
+    {item.recoverCommand && item.showCommand && <details>
+      <summary>Recover this local report</summary>
+      <p>Check the run and report digest against your sync receipt. Use the original installation with its active policy.
+        Replace PORT and CERT with the current launcher values and POLICY_SHA256 with the independently approved digest.</p>
+      <p>Run in a private directory containing the policy. Sign in at the CLI prompt. Recovery verifies the signed records
+        and saves a new file without replacing a different report or running the application.</p>
+      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{item.recoverCommand}</code></pre>
+      <p>Verify the saved report offline with the same policy digest.</p>
+      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{item.showCommand}</code></pre>
+    </details>}
   </article>
 }
 
