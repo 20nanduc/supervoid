@@ -1,4 +1,5 @@
 """Separate opt-in signed receipt profiles. No execution route or network enrollment."""
+from pathlib import Path
 import secrets
 import re
 import time
@@ -55,12 +56,14 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
     policy_id = _digest(policy)
     with projects.connection() as db:
         version, = db.execute("PRAGMA user_version").fetchone()
-        require(version in (3,4,5) if application else version in (2,3,4,5))
+        require(version in (3,4,5,6) if application else version in (2,3,4,5,6))
         require(not strict or version>=4)
+        if strict and "authority_key" in policy:
+            require(version==6)
         require(db.execute("SELECT transport FROM synthetic_installation").fetchone()==(instance,))
         require(db.execute("SELECT 1 FROM project WHERE project_id=?",(policy["project_id"],)).fetchone()==(1,))
         if current_owner is not None:
-            require(application and strict and version==5)
+            require(application and strict and version>=5)
             require(_digest(catalog.get("AE-OBJ-001","v1"))==CARD)
             live = _current_scope(db,current_owner,policy["project_id"],policy["assessment_id"],instance)
             require(all(policy[k]==value for k,value in live.items()))
@@ -171,7 +174,7 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
             if strict and version>=5 and writing and set(packet)=={
                     "action","request","registration","owner","lease","binding","role","digest"}:
                 action,role,digest = packet["action"],packet["role"],packet["digest"]
-                require(role in protocol.ROLES and action in ("open-capture","close-capture"))
+                require(role in protocol.ROLES and action in ("open-capture","close-capture","reserve-control"))
                 body,receipt,owner,lease,bound = (packet[k] for k in
                     ("request","registration","owner","lease","binding"))
                 validate(body,policy,scope=scope)
@@ -188,6 +191,34 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
                     raise Conflict("completed review")
                 rows = {r:(opened,closed,saved) for r,opened,closed,saved in db.execute(
                     "SELECT role,opened,closed,digest FROM observation_capture WHERE run_id=?",(run,))}
+                if action=="reserve-control":
+                    from supervoid import control_grant
+                    require(version==6 and "authority_key" in policy and "origin" not in request.headers
+                            and "cookie" not in request.headers and protocol.pin(digest)!="0"*64)
+                    # The caller can name a digest, never supply a trust root or an approval.
+                    path = Path(str(policy_path)+"."+role+".grant.json")
+                    grant = _json_document(read_local(path))
+                    require(_digest(grant)==digest)
+                    claims = control_grant.verify(grant,body,receipt,policy,owner,lease,bound,role)
+                    if role in rows or db.execute("""SELECT 1 FROM control_claim
+                            WHERE (run_id=? AND role=?) OR nonce=? OR attempt=? OR grant_hash=?""",
+                            (run,role,claims["nonce"],claims["attempt"],digest)).fetchone():
+                        raise Conflict("control consumed")
+                    if role=="editor":
+                        prior = rows.get("reporter")
+                        require(prior and prior[1] is not None and prior[1]<=claims["issued"])
+                        require(db.execute("SELECT 1 FROM control_claim WHERE run_id=? AND role='reporter'",
+                                           (run,)).fetchone())
+                    require(human.authenticate(request.headers.getlist("authorization"),"projects:write")==p)
+                    claimed = int(time.time())
+                    require(now<=claimed and claims["issued"]<=claimed<claims["expires"])
+                    db.execute("INSERT INTO control_claim VALUES (?,?,?,?,?,?,?)",
+                               (run,role,claims["nonce"],claims["attempt"],digest,claimed,claims["expires"]))
+                    # Recheck after the write but before commit. Any failure rolls it back.
+                    require(_digest(_json_document(read_local(policy_path)))==policy_id
+                            and _digest(_json_document(read_local(path)))==digest
+                            and claimed<=int(time.time())<claims["expires"])
+                    return control_grant.result(body,role,digest,claimed,claims["expires"])
                 if action=="open-capture":
                     # BEGIN IMMEDIATE serializes this with cancellation and sync.
                     # An ambiguous start is consumed. Never infer permission to repeat it.
@@ -271,6 +302,10 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
                 result = protocol.review_status(body,receipt,state,report_hash)
                 if action=="inspect":
                     result["reservation"] = reservation(body,receipt)
+                    if "authority_key" in policy:
+                        from supervoid import control_grant
+                        result["claims"] = {r:control_grant.result(body,r,h,t,e) for r,h,t,e in db.execute(
+                            "SELECT role,grant_hash,claimed,expires FROM control_claim WHERE run_id=?",(run,))}
                 return result
 
             if writing and set(packet)=={"registration"}:

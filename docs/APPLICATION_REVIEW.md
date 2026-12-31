@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc15 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc16 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -403,7 +403,7 @@ owner's value and compare the project and draft. Keep this exact policy for repl
 
 ### Load a policy in the running portal
 
-For a version 5 workspace created with `--application-records`, keep the launcher
+For a version 5 or 6 workspace created with `--application-records`, keep the launcher
 running. Enter **policy** in its private terminal. Paste the absolute file path
 without quotes and then the operator's policy SHA-256. Check that the printed
 project and assessment IDs match your draft. Return to the original review folder
@@ -415,14 +415,55 @@ leaves the prompt available for a corrected input. No browser or HTTP request ca
 set the policy. The portal checks the original file and current membership again
 on each evidence request. If the session ends, reload the policy on resume.
 
+### Check a single-use synthetic reservation
+
+This optional developer check consumes a reservation without invoking an
+application. It requires a version 6 store and a signed application profile.
+Existing evidence review, passive capture and history remain independent.
+A claim provides no security finding, execution permission or evidence of a call.
+
+1. Before preparing a new policy, the operator adds `authority_key` to the
+   public issuer settings. Use an independently provisioned Ed25519 public key
+   in lowercase hex, distinct from the owner, examiner, isolation and publisher
+   keys. Keep the operator's policy and approval directory protected from client
+   writes. Supervoid never receives the private key.
+2. Review and bind the named plan as usual. Run
+   `supervoid assessment application control-message --help`. Supply the
+   same project, portal, measured inputs, plan, policy, owner and lease options
+   as for `bind`, plus `--binding binding.json --role reporter --out message.json`.
+   Review the exact application, principal, role, resource, operation, budget,
+   attempt and time window. The message expires within 60 seconds or at lease
+   expiry, whichever comes first.
+3. For an approved synthetic reservation only, the independent operator signs
+   the exact output bytes. The public JSON envelope has two fields. `statement`
+   contains the original JSON object and `signature` contains the signature
+   in lowercase hex. The operator places the envelope beside the active policy
+   by appending `.reporter.grant.json` to its full name and supplies a copy
+   to the reviewer. Removing that operator file withdraws an unclaimed approval.
+4. Use `reserve-control` with the same options as `control-message`, replacing
+   `--out message.json` with `--grant public-grant.json`. The CLI remeasures
+   the inputs. The portal checks its own approval and writes a single claim.
+   An editor reservation requires a prior reporter claim and a closed reporter
+   capture. It needs a fresh message, signature and the suffix `.editor.grant.json`.
+5. After an interrupted response, use the original plan and registration with
+   `application status`. Inspect `claims` and compare the grant digest. A
+   consumed slot stays spent even after cancellation. Preserve conflicting
+   records for review. Never infer that an action occurred or retry a target.
+
+The portal relies on the operator's protected files and local clock. An offline
+client cannot claim a slot. Trusted runtime measurements, independent resource
+enforcement and authorization at the point of use remain release gates.
+
 ### Restart or upgrade an existing workspace
 
 Use this path for an actual restart, an earlier profile, a different approved
 policy or an upgrade. Stop the original launcher first. Skip enable-application
-for version 5. Upgrade versions 1 through 4 once for live capture. Choose a new private backup destination. Version 5 adds the per-role
-capture table in the same transaction, preserving the installation key, existing
-bindings and signed history. A version 4 workspace remains usable for the prior
-record import path. Resume version 5 directly. Use an absolute policy path if
+for version 6. Versions 1 through 4 require one upgrade for live capture.
+Version 5 supports passive capture directly. Upgrade it once only if you need
+the optional reservation checks below. Choose a new private backup destination.
+Version 6 adds the control claim table while preserving the installation key,
+existing bindings, capture rows and signed history. Version 4 remains usable
+for the prior record import path. Use an absolute policy path if
 the launcher is elsewhere.
 
 ```text
@@ -496,7 +537,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc15 CLI and portal. An older portal
+each consumed role. Use the matching rc16 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

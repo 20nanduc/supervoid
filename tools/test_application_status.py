@@ -25,6 +25,7 @@ from supervoid_engine_backend.assessments import Assessment
 
 class RegistrationFixture(unittest.TestCase):
     strict = False
+    with_authority = False
     @classmethod
     def setUpClass(cls):
         test_portal.PortalTests.setUpClass()
@@ -44,6 +45,8 @@ class RegistrationFixture(unittest.TestCase):
         with portal.db.connection() as db:
             db.executescript(review_store.SCHEMA[review_store.SCHEMA.index("CREATE TABLE synthetic_installation"):]
                              +review_store.EVIDENCE+review_store.APPLICATION+(review_store.LIFECYCLE + review_store.CAPTURE if self.strict else ""))
+            if self.with_authority:
+                db.executescript(review_store.CONTROL)
             db.execute("INSERT INTO synthetic_installation VALUES (1,?,?,?,?)",
                        (who.organization_id,who.user_id,public,"test"))
             db.execute("INSERT INTO fixture_objective VALUES (?,?,1)",(draft.objective_id,draft.objective_revision))
@@ -55,9 +58,16 @@ class RegistrationFixture(unittest.TestCase):
         connection_hash = api._digest("connection")
         if self.strict:
             import test_auto_connect
-            bridge = test_auto_connect.Contracts()
-            bridge.card = self.catalog.get("AE-OBJ-001","v1")
-            bridge.setUp()
+            if self.with_authority:
+                import test_application_profile
+                profile = test_application_profile.Profile()
+                self.addCleanup(profile.doCleanups)
+                profile.setUp()
+                bridge = profile.c
+            else:
+                bridge = test_auto_connect.Contracts()
+                bridge.card = self.catalog.get("AE-OBJ-001","v1")
+                bridge.setUp()
             self.bridge = bridge
             self.addCleanup(bridge.doCleanups)
             bridge.data.update(assessment=draft.public(),access_binding=principal)
@@ -65,6 +75,11 @@ class RegistrationFixture(unittest.TestCase):
             if getattr(self,"schema_mode",False):
                 bridge.as_schema()
                 bridge.args.adapter_id = "langgraph-v1"
+            if self.with_authority:
+                profile.sign()
+                setup.keys["owner"] = profile.key
+                self.policy["keys"]["owner"] = bridge.args.owner_key
+                self.policy["authority_key"] = self.authority.public_key().public_bytes_raw().hex()
             self.connection = bridge.accept()
             self.policy.update(api.requirements(self.connection,binding(draft.public(),principal,public)))
             self.assertEqual(self.policy["profile"],api.lifecycle.PROFILE)

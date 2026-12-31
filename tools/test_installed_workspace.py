@@ -197,6 +197,8 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
                 assert not catalog["execution_authorized"] and catalog["inventory"]["cases"]==["AE-CASE-001"]
                 assert catalog["inventory_sha256"]==requirements["requirements"]["planning"]["inventory_sha256"]
                 assert sha256(canonical(catalog["inventory"])).hexdigest()==catalog["inventory_sha256"]
+                authority = Ed25519PrivateKey.generate()
+                issuers["authority_key"] = authority.public_key().public_bytes_raw().hex()
                 publisher = Ed25519PrivateKey.generate()
                 issuers["publisher"] = dict(key=publisher.public_key().public_bytes_raw().hex(),
                     signature=publisher.sign(message.read_bytes()).hex())
@@ -232,7 +234,42 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
             assert review(*confirm)==registered
             assert (inputs/"connection.json").read_bytes()==before
             if report_check:
-                original = synchronized_fixture(inputs,private,review,confirm)
+                def reserve():
+                    base = [*confirm[:-1],"--project-id",pid,"--assessment-id",draft["assessment_id"],
+                        "--portal-port",port,"--portal-cert",cert,"--token-stdin","--policy",policy,
+                        "--plan","application-plan.json","--registration","registration.json"]
+                    flags = [*base,"--application-id","example","--configuration-file","settings.json",
+                        "--environment","isolated","--python-source","workflow.py","--manifest","application.json",
+                        "--mapping-review","choices.json","--connection","connection.json","--owner","owner.json",
+                        "--lease","lease.json","--binding","binding.json","--role","reporter","--profile","profile.json",
+                        "--environment-record","versions.json","--owner-key",keys["owner"],"--expectation","rule.json"]
+                    def invoke(action,*args,refuse=False):
+                        call = subprocess.run([CLI,"assessment","application",action,*args],
+                            cwd=inputs,env=private_env(tmp),input=(token+"\n").encode(),capture_output=True,timeout=30)
+                        assert token.encode() not in call.stderr+call.stdout
+                        assert call.returncode==(2 if refuse else 0),action
+                        if not refuse:
+                            doc = json.loads(call.stdout)
+                            assert doc["execution_authorized"] is False
+                            return doc
+                    output = inputs/"message.json"
+                    unsigned = invoke("control-message",*flags,"--out",output)
+                    raw = output.read_bytes()
+                    assert unsigned["message_sha256"]==sha256(raw).hexdigest()
+                    envelope = canonical(dict(statement=json.loads(raw),signature=authority.sign(raw).hex()))
+                    granted = inputs/"public-grant.json"
+                    granted.write_bytes(envelope)
+                    invoke("reserve-control",*flags,"--grant",granted,refuse=True)
+                    active = Path(str(policy)+".reporter.grant.json")
+                    active.write_bytes(envelope)
+                    grant = invoke("reserve-control",*flags,"--grant",granted)
+                    assert grant["state"]=="consumed" and grant["security_verdict"] is None
+                    invoke("reserve-control",*flags,"--grant",granted,refuse=True)
+                    active.unlink()
+                    status = invoke("status",*base)
+                    assert status["claims"]=={"reporter":grant} and not status["reservation"]["captures"]
+                    print("Installed independent reservation, absent approval, replay and recovery passed.")
+                original = synchronized_fixture(inputs,private,review,confirm,reserve if profile_check else None)
             else:
                 canceled = subprocess.run([CLI,"assessment","application","cancel","--project-id",pid,
                     "--assessment-id",draft["assessment_id"],"--portal-port",port,"--portal-cert",cert,
@@ -253,7 +290,7 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
     print("Installed setup, scoped draft, static mapping and restart passed. No assessment started.")
 
 
-def synchronized_fixture(inputs,keys,review,confirm):
+def synchronized_fixture(inputs,keys,review,confirm,reserve=None):
     # Generate only disposable records. The installed processes see no test helpers.
     sys.path.insert(0,str(ROOT/"tools"))
     from test_passive_lifecycle import BoundReview, canonical
@@ -272,6 +309,8 @@ def synchronized_fixture(inputs,keys,review,confirm):
     write("owner",fixture.owner)
     write("lease",fixture.lease)
     assert review(*confirm)["state"]=="observation-bound"
+    if reserve:
+        reserve()
     packet = fixture.complete()
     write("audit",fixture.audit)
     for role in ("examiner","isolation"):

@@ -82,6 +82,19 @@ CREATE TABLE observation_capture (
     FOREIGN KEY(run_id,role) REFERENCES observation_instance(run_id,role));
 PRAGMA user_version=5;
 """
+CONTROL = """
+CREATE TABLE control_claim (
+    run_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    nonce TEXT UNIQUE NOT NULL,
+    attempt TEXT UNIQUE NOT NULL REFERENCES observation_instance(execution),
+    grant_hash TEXT UNIQUE NOT NULL CHECK(length(grant_hash)=64),
+    claimed INTEGER NOT NULL,
+    expires INTEGER NOT NULL CHECK(expires>claimed),
+    PRIMARY KEY(run_id,role),
+    FOREIGN KEY(run_id,role) REFERENCES observation_instance(run_id,role));
+PRAGMA user_version=6;
+"""
 DB = "review.sqlite"
 KEY = "transport.pem"
 LOCK = "instance.lock"
@@ -162,10 +175,11 @@ def _schema(db):
 
 def _validate(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    check(version in (1,2,3,4,5))
+    check(version in (1,2,3,4,5,6))
     with closing(sqlite3.connect(":memory:")) as expected:
         expected.executescript(SCHEMA + (EVIDENCE if version>=2 else "") + (APPLICATION if version>=3 else "")
-                               + (LIFECYCLE if version>=4 else "") + (CAPTURE if version>=5 else ""))
+                               + (LIFECYCLE if version>=4 else "") + (CAPTURE if version>=5 else "")
+                               + (CONTROL if version>=6 else ""))
         check(_schema(db)==_schema(expected))
     check(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)])
     check(not db.execute("PRAGMA foreign_key_check").fetchall())
@@ -204,7 +218,7 @@ def initialize(path, *, snapshot=None, application_records=False):
         _create(folder/DB)
         with closing(_connect(folder/DB)) as db:
             if snapshot is None:
-                additions = EVIDENCE+APPLICATION+LIFECYCLE+CAPTURE if application_records else ""
+                additions = EVIDENCE+APPLICATION+LIFECYCLE+CAPTURE+CONTROL if application_records else ""
                 db.executescript(SCHEMA+additions)
                 db.execute("INSERT INTO fixture_objective VALUES ('AE-OBJ-001','v1',1)")
                 organization,user = str(uuid4()),str(uuid4())
@@ -257,7 +271,7 @@ def backup(path, destination, *, enable_evidence=False, enable_application=False
         if enable_evidence or enable_application:
             with projects.connection() as src:
                 version, = src.execute("PRAGMA user_version").fetchone()
-                check(version==1 or (version in (2,3,4) and enable_application))
+                check(version==1 or (version in (2,3,4,5) and enable_application))
         check(not Path(destination).resolve().is_relative_to(projects.path.parent))
         target = _folder(destination,create=True)
         _create(target/DB)
@@ -271,7 +285,8 @@ def backup(path, destination, *, enable_evidence=False, enable_application=False
                 changes = ((EVIDENCE if version==1 else "")
                            + (APPLICATION if enable_application and version<3 else "")
                            + (LIFECYCLE if enable_application and version<4 else "")
-                           + (CAPTURE if enable_application else ""))
+                           + (CAPTURE if enable_application and version<5 else "")
+                           + (CONTROL if enable_application else ""))
                 db.executescript("BEGIN IMMEDIATE;"+changes)
                 _validate(db)
                 db.commit()

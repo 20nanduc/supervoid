@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc15 · private development candidate · external testing pending approval**
+**0.2.1rc16 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -60,7 +60,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc15, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc16, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -129,7 +129,7 @@ cannot grant execution rights. Stop before any native test until approval.
 
 1. In terminal one create a fresh workspace with application record storage
    using `supervoid workspace init "review portal" --application-records` and leave it running.
-   This creates the version 5 tables. It grants no approval and loads no policy.
+   This creates the version 6 tables. It grants no approval and loads no policy.
    Enter `open` or navigate to the printed loopback browser URL. Enter `login`
    for a short-lived synthetic token and sign in. Request fresh tokens when needed.
 2. Create or open a project. Open **Assessment workspace** and choose the integrity
@@ -150,11 +150,11 @@ cannot grant execution rights. Stop before any native test until approval.
    panel in this draft. Copy the review command and repeat it at each decision
    or when independent records arrive. Automatic connections require the v2 passive lifecycle
    policy. Leave this terminal open. After mapping approval, give requirements.json
-   to the operator and confirm the digest separately. In a new version 5 workspace,
+   to the operator and confirm the digest separately. In a new version 6 workspace,
    enter `policy` at the original prompt and follow the
    [operator instructions](APPLICATION_REVIEW.md#load-a-policy-in-the-running-portal).
-   Live capture requires a version 5 workspace. For older versions 1–4 only,
-   use enable-application once and retain the private backup. The CLI binds evidence only.
+   Live capture requires version 5 or 6. For older versions 1–4 only,
+   use enable-application once and retain the private backup. For the optional [synthetic reservation checks](APPLICATION_REVIEW.md#check-a-single-use-synthetic-reservation), upgrade version 5 once as well. The CLI cannot dispatch a target.
    No lab result can substitute for your own records.
 6. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
    separate connection and plan before pasting their digests. Use a fresh review-01
@@ -178,7 +178,7 @@ that portal's history. For signed evidence, obtain a separately reviewed synthet
 issuer policy and access to the appropriate issuers before following the draft's
 evidence steps. Stop the persistent workspace first, then use the following commands
 for a version 1 upgrade and subsequently for each restart with the policy.
-Skip enable-evidence on versions 2–5, including new --application-records workspaces.
+Skip enable-evidence on versions 2–6, including new --application-records workspaces.
 
 ```text
 supervoid workspace enable-evidence "review portal" --destination "before evidence"
@@ -207,7 +207,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev18 application wheel and
-the rc15 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc16 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks

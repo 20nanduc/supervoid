@@ -112,7 +112,7 @@ def serve(assets, *, workspace=None, evidence_policy=None, application_policy=No
         elif workspace is not None:
             with projects.connection() as db:
                 version, = db.execute("PRAGMA user_version").fetchone()
-            if version==5:
+            if version>=5:
                 from review_evidence import attach_reviews
                 identity.load_policy = attach_reviews(api,projects,identity.access,catalog,cert.read_bytes(),None,
                     registration_key=transport,current_owner=identity.actor.principal)

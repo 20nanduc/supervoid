@@ -216,4 +216,7 @@ def preview(request, policy, connection):
         required_authority=["independent-owner","observation-lease","examiner","isolation-controller"],
         cleanup="independent-restoration-for-each-store",approval="confirm-review-only",
         execution_authorized=False,security_verdict=None)
+    if "authority_key" in policy:
+        out["details"]["synthetic_reservation"] = dict(issuer_sha256=_digest(policy["authority_key"]),
+            purpose="one-use-reservation-only",max_seconds=60,execution_authorized=False)
     return out

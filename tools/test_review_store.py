@@ -39,9 +39,9 @@ class StoreTests(unittest.TestCase):
         schemas = []
         for folder in (direct,self.home):
             with store.open_store(folder), closing(sqlite3.connect(folder/store.DB)) as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(5,))
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(6,))
                 schemas.append(store._schema(db))
-                for table in ("application_registration","observation_capture","signed_review"):
+                for table in ("control_claim","application_registration","observation_capture","signed_review"):
                     self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone(),(0,))
         self.assertEqual(*schemas)
         with self.assertRaises(FileExistsError):
@@ -124,16 +124,17 @@ class StoreTests(unittest.TestCase):
         from unittest.mock import patch
         validate = store._validate
         def reject(db):
-            if db.execute("PRAGMA user_version").fetchone()==(5,):
+            if db.execute("PRAGMA user_version").fetchone()==(6,):
                 raise ValueError("injected validation failure")
             return validate(db)
-        for version in (1,2,3,4):
+        for version in (1,2,3,4,5):
             home = store.initialize(self.parent/("prior-"+str(version)))
             if version==2:
                 store.backup(home,self.parent/"v1",enable_evidence=True)
             if version>=3:
                 with closing(sqlite3.connect(home/store.DB)) as db:
-                    db.executescript(store.EVIDENCE+store.APPLICATION+(store.LIFECYCLE if version==4 else ""))
+                    db.executescript(store.EVIDENCE+store.APPLICATION+(store.LIFECYCLE if version>=4 else "")
+                                     +(store.CAPTURE if version>=5 else ""))
             backup = self.parent/("fallback-"+str(version))
             key = (home/store.KEY).read_bytes()
             with patch.object(store,"_validate",side_effect=reject),self.assertRaises(ValueError):
@@ -145,7 +146,7 @@ class StoreTests(unittest.TestCase):
             store.backup(home,self.parent/("upgrade-"+str(version)),enable_application=True)
             self.assertEqual((home/store.KEY).read_bytes(),key)
             with store.open_store(home,serving=False) as (projects,_,_,_),projects.connection() as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(5,))
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(6,))
                 self.assertEqual(db.execute("SELECT * FROM observation_capture").fetchall(),[])
                 self.assertEqual(db.execute("SELECT * FROM observation_lease").fetchall(),[])
                 self.assertEqual(db.execute("SELECT * FROM observation_instance").fetchall(),[])
@@ -153,7 +154,7 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.backup(home,self.parent/"again",enable_application=True)
 
-    def test_existing_v3_history_survives_upgrade_and_v5_restore(self):
+    def test_existing_v3_history_survives_upgrade_and_v6_restore(self):
         # Store-level compatibility: opaque payload bytes must survive unchanged.
         # The receipt evaluator is separately covered by the protocol tests.
         with store.open_store(self.home,serving=False) as (repo,org,user,_),repo.connection() as db:
@@ -173,7 +174,7 @@ class StoreTests(unittest.TestCase):
             original = snapshot(db)
         store.backup(self.home,self.parent/"old",enable_application=True)
         store.backup(self.home,self.parent/"new")
-        for label,version in (("old",3),("new",5)):
+        for label,version in (("old",3),("new",6)):
             restored = store.initialize(self.parent/(label+"-restored"),snapshot=self.parent/label)
             with store.open_store(restored,serving=False) as (repo,_,_,_),repo.connection() as db:
                 self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(version,))
@@ -194,14 +195,14 @@ class StoreTests(unittest.TestCase):
         snapshot = self.parent/"reserved"
         store.backup(self.home,snapshot,enable_application=True)
         old = store.initialize(self.parent/"rollback",snapshot=snapshot)
-        for path,version in ((old,4),(self.home,5)):
+        for path,version in ((old,4),(self.home,6)):
             with store.open_store(path,serving=False) as (repo,_,_,_),repo.connection() as db:
                 self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(version,))
                 self.assertEqual(db.execute("SELECT * FROM observation_lease").fetchone(),
                                  ("run","lease","hash",1235))
                 self.assertEqual(db.execute("SELECT * FROM observation_instance").fetchone(),
                                  ("i","s","e","run","reporter"))
-                if version==5:
+                if version==6:
                     self.assertEqual(db.execute("SELECT * FROM observation_capture").fetchall(),[])
 
     def test_no_nested_backup_or_restore(self):

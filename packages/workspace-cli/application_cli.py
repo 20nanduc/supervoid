@@ -14,7 +14,7 @@ from supervoid_application.evidence_cli import load
 from supervoid_application.portal_preflight import (_credential, _digest, _fetch, _preview_retrieved,
                                                    fetch_review)
 from supervoid_application.preflight import _json_document, read_manifest
-from . import application_review as review, review_plan
+from . import application_review as review, control_grant, review_plan
 
 
 def live(args, *, expected_installation=None):
@@ -94,6 +94,11 @@ def registration_status(plan, receipt, policy, session, action="status"):
     if inspect:
         review.lifecycle.inspect_reservation(plan,receipt,response["reservation"])
         expected["reservation"] = response["reservation"]
+        if "authority_key" in policy:
+            claims = response["claims"]
+            check(type(claims) is dict and set(claims)<=set(review.ROLES))
+            expected["claims"] = {r:control_grant.result(plan,r,c["grant_sha256"],c["claimed_at"],c["expires"])
+                                  for r,c in claims.items()}
     check(canonical(response)==canonical(expected) and (action!="cancel" or expected["state"]=="cancelled"))
     return expected
 
@@ -358,8 +363,10 @@ def execute(args, *, session=None):
             allowed = ("keys","not_before","expires")
             if "publisher" in settings:
                 allowed += ("publisher",)
+            if "authority_key" in settings:
+                allowed += ("authority_key",)
             review.exact(settings,allowed)
-            check("publisher" not in required)
+            check(not {"publisher","authority_key"}.intersection(required))
             if "planning" in required:
                 review_plan.current_inventory(required)
             check(not set(required).intersection(settings))
@@ -383,7 +390,7 @@ def execute(args, *, session=None):
     policy = review.trusted(load(args.policy),args.policy_sha256,active=action!="show")
     if action=="recover-report":
         return recover_report(args,policy,session)
-    if action=="bind":
+    if action in ("bind","control-message","reserve-control"):
         data,peer,scope,submit = session or live(args)
         plan,receipt = load(args.plan),load(args.registration)
         check(_digest(plan)==pin(args.expected_plan))
@@ -393,6 +400,30 @@ def execute(args, *, session=None):
         review.check_connection(connection,scope,policy)
         owner,lease = load(args.owner),load(args.lease)
         review.lifecycle.verify_lease(plan,receipt,policy,owner,lease,live=True)
+        if action!="bind":
+            check("authority_key" in policy)
+            bound = load(args.binding)
+            context = (plan,receipt,policy,owner,lease,bound,args.role)
+            if action=="control-message":
+                state = registration_status(plan,receipt,policy,(data,peer,scope,submit))
+                check(state["state"]=="pending" and args.role not in state["claims"])
+                review.lifecycle.match_reservation(state["reservation"],owner,lease,bound)
+                captures = state["reservation"]["captures"]
+                check(args.role not in captures)
+                if args.role=="editor":
+                    check("reporter" in state["claims"] and "reporter" in captures
+                          and captures["reporter"]["closed"] is not None)
+                message = control_grant.statement(*context)
+                save_new(args.out,message,compact=True)
+                return dict(state="unsigned",message_sha256=_digest(message),expires=message["expires"],
+                            role=args.role,execution_authorized=False)
+            grant = load(args.grant)
+            claims = control_grant.verify(grant,*context)
+            result = submit(dict(action=action,request=plan,registration=receipt,owner=owner,lease=lease,
+                                 binding=bound,role=args.role,digest=_digest(grant)))
+            check(result["claimed_at"]>=claims["issued"] and canonical(result)==canonical(
+                control_grant.result(plan,args.role,_digest(grant),result["claimed_at"],claims["expires"])))
+            return result
         if Path(args.out).exists():
             review.lifecycle.validate_binding(plan,receipt,owner,lease,load(args.out))
         result = submit(dict(action="bind",request=plan,registration=receipt,owner=owner,lease=lease))
@@ -505,7 +536,7 @@ def main(argv=None):
         help="Combine reviewed scope with independent public issuer settings offline")
     for field_name in ("requirements","expected-requirements","issuer-settings","out"):
         prepare.add_argument("--"+field_name,required=True)
-    for name in ("review","connect","requirements","plan","start","bind","status","cancel","normalize","issuer","collect","show","sync","recover-report"):
+    for name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","status","cancel","normalize","issuer","collect","show","sync","recover-report"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         def field(*names):
             for item in names:
@@ -523,11 +554,11 @@ def main(argv=None):
                              help="Reconcile already signed records after restart. No mapping, start or bind.")
         if name not in ("review","connect","requirements"):
             field("policy","policy-sha256")
-        if name in ("review","connect","requirements","plan","start","bind","status","cancel","sync","recover-report"):
+        if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","status","cancel","sync","recover-report"):
             field("portal-cert","project-id","assessment-id")
             cmd.add_argument("--portal-port",type=int,required=True)
             cmd.add_argument("--token-stdin",action="store_true")
-        if name in ("review","connect","requirements","plan","start","bind"):
+        if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control"):
             field("application-id")
             cmd.add_argument("--configuration-file",required=name!="review",default="settings.json")
             cmd.add_argument("--tools",help="Local JSON tool catalog")
@@ -562,10 +593,13 @@ def main(argv=None):
             cmd.add_argument("--corrections",help="Snapshot-bound choices for ambiguous operations only")
             cmd.add_argument("--previous-connection",help="Optional same-scope local comparison, never proof")
             cmd.add_argument("--observed-at",type=int,help="UTC epoch seconds of the existing passive baseline")
-        if name in ("plan","start","bind","status","cancel","normalize","issuer","collect"):
+        if name in ("plan","start","bind","control-message","reserve-control","status","cancel","normalize","issuer","collect"):
             field("plan")
-        if name in ("start","bind","status","cancel","normalize","issuer","collect"):
+        if name in ("start","bind","control-message","reserve-control","status","cancel","normalize","issuer","collect"):
             field("registration","expected-plan")
+        if name in ("control-message","reserve-control"):
+            field("owner","lease","binding","out" if name=="control-message" else "grant")
+            cmd.add_argument("--role",required=True,choices=review.ROLES)
         if name=="bind":
             field("owner","lease","out")
         if name=="status":

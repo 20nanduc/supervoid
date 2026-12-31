@@ -56,6 +56,8 @@ def validate_policy(policy):
         extra += ("planning",)
         if "publisher" in policy:
             extra += ("publisher",)
+        if "authority_key" in policy:
+            extra += ("authority_key",)
     exact(policy, ("profile","mode","objective_sha256",*SCOPE,*PINS,"keys","not_before","expires",*extra))
     if strict:
         lifecycle.validate_contract(policy["contract"])
@@ -72,6 +74,10 @@ def validate_policy(policy):
     check(type(start) is int and type(end) is int and 0<start<end)
     if "planning" in policy:
         review_plan.validate_basis(policy)
+        if "authority_key" in policy:
+            check("profile_sha256" in policy["planning"])
+            check(pin(policy["authority_key"]) not in
+                  {"0"*64,*policy["keys"].values(),policy.get("publisher",{}).get("key")})
 
 
 def trusted(policy, expected, *, active=False):
