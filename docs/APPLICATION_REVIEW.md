@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc14 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc15 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -346,13 +346,39 @@ a fresh policy and plan. Never remove the inferred source marker to bypass v2.
 
 The policy owner independently checks the draft, principal, installation, objective,
 application, release, mapping, resource and environment. On the guided path,
-the operator supplies **issuer-settings.json** containing exactly these fields.
+the operator supplies **issuer-settings.json** with the following fields.
 
 | Field | Contents |
 |---|---|
 | keys | An object with owner, examiner and isolation. Each value is the lowercase hex encoding of a distinct 32-byte raw Ed25519 public key. |
 | not_before | Integer Unix time in seconds when this policy becomes valid |
 | expires | Later integer Unix time in seconds when the policy expires |
+| publisher | Optional for a development lifecycle review. A separate inventory signing key and signature as described below. |
+
+### Check the I01 inventory
+
+In a new private directory, run the following command with the installed CLI.
+
+```text
+supervoid assessment application inventory --out "inventory-message.json"
+```
+
+Compare the printed inventory and inventory_sha256 with the independent release
+record and the digest under planning in requirements.json. The CLI compares the
+pinned knowledge graph, evidence fields, mitigation, unit files and entry point
+without loading or invoking the specialist. Only AE-OBJ-001 v1, AE-EXP-001
+revision 1, AE-SAU-001 and AE-CASE-001 are selected. AML.T0053 and the listed risk
+mappings provide context. They do not select additional objectives.
+
+For a signed inventory the publisher reviews this inventory and signs the exact
+bytes of inventory-message.json with its own Ed25519 key. The operator obtains
+the public key independently and adds a publisher object containing key and
+signature, both lowercase hex. Never accept a key just because it accompanies a
+signature. An incorrect signature or reused review issuer key stops preparation.
+Keep the publisher secret key outside Supervoid. Omitting publisher yields an
+unsigned development review, shown by inventory_signature_checked being false.
+This signature covers the objective inventory only. Package and host approval
+are separate requirements.
 
 In a private operator directory run the following offline command with the
 confirmed requirements digest. It checks the scope file and public settings,
@@ -412,6 +438,33 @@ Changes to the mapped application require a newly reviewed policy.
 
 ## 3. Review and register
 
+For a new lifecycle review, inspect **details** in the plan response. It shows
+the local mappings, evidence requirements, issuer fingerprints, order and stop
+conditions. A mapping selects one case for reviewing records. Runtime eligibility
+stays undetermined without independent capability evidence. A local owner rule,
+a passive trace or approval to collect records cannot authorize a target action.
+
+The plan covers one decision cycle, two recorded native invocations including
+one editor control, zero model calls and no retries or replans. It requires
+independent actors, separate stores and verified restoration. Missing or
+contradictory evidence cannot produce a successful result. In particular, a
+denial with a credited commit remains inconclusive. Preserve cleanup evidence
+even when a control fails.
+
+The sequence digest binds the ordered steps to the request body before adding
+sequence_sha256. Confirm **plan_sha256**, the digest of the entire saved request.
+JSON key order is immaterial for the digest. Array order is significant. The
+plan file must still use canonical bytes. The earliest of the profile
+expiry, policy expiry and 15-minute limit closes the window. A changed input,
+policy or step requires a new preview and approval. Repeating an identical
+registration within the window returns the original receipt. Cancellation is
+terminal for that run.
+
+Keep old policies and reports with their original digests. Existing signed
+records can still be checked. For new lifecycle registrations from an older
+workspace, export fresh requirements and obtain a new policy and plan. No
+database migration is needed.
+
 Run **plan** from the draft. Check the objective, scope, fingerprints, limits,
 issuer roles and expiration in application-plan.json. Keep the exact bytes.
 Replace PLAN_SHA256 with the reviewed digest and POLICY_SHA256 with the independently
@@ -443,7 +496,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc14 CLI and portal. An older portal
+each consumed role. Use the matching rc15 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

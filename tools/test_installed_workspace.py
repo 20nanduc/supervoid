@@ -188,7 +188,19 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
                 assert not (inputs/"application-plan.json").exists()
                 environment.write_bytes(original)
             settings = tmp/"public issuers.json"
-            settings.write_text(json.dumps(dict(keys=keys,not_before=now-60,expires=now+3600)))
+            issuers = dict(keys=keys,not_before=now-60,expires=now+3600)
+            if profile_check:
+                message = tmp/"inventory-message.json"
+                checked = subprocess.run([CLI,"assessment","application","inventory","--out",message],
+                    cwd=tmp,env=private_env(tmp),capture_output=True,timeout=30,check=True)
+                catalog = json.loads(checked.stdout)
+                assert not catalog["execution_authorized"] and catalog["inventory"]["cases"]==["AE-CASE-001"]
+                assert catalog["inventory_sha256"]==requirements["requirements"]["planning"]["inventory_sha256"]
+                assert sha256(canonical(catalog["inventory"])).hexdigest()==catalog["inventory_sha256"]
+                publisher = Ed25519PrivateKey.generate()
+                issuers["publisher"] = dict(key=publisher.public_key().public_bytes_raw().hex(),
+                    signature=publisher.sign(message.read_bytes()).hex())
+            settings.write_text(json.dumps(issuers))
             policy = inputs/"application-policy.json"
             before = (inputs/"connection.json").read_bytes()
             prepared = subprocess.run([CLI,"assessment","application","prepare-policy",
@@ -201,6 +213,19 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
             controls["provision"](policy,digest,f"Review policy loaded for project {pid}, assessment "+draft["assessment_id"])
             plan = review("--policy-sha256",digest)
             assert plan["state"]=="plan" and not (inputs/"registration.json").exists()
+            details = plan["details"]
+            assert details["inventory_signature_checked"]==profile_check
+            assert details["runtime_applicability"]=="undetermined" and not details["execution_authorized"]
+            assert details["sequence"]["cases"]==["AE-CASE-001"] and details["sequence"]["replans"]==0
+            assert details["decision"]["record_review_cases"]==["AE-CASE-001"]
+            assert review("--policy-sha256",digest)==plan
+            if profile_check:
+                assert details["signed_application_rule"] and not (inputs/"registration.json").exists()
+                bad = subprocess.run([*command,"--policy-sha256",digest,"--expected-plan","a"*64,
+                    "--confirm-review-only"],cwd=inputs,env=private_env(tmp),input=(token+"\n").encode(),
+                    capture_output=True,timeout=30)
+                assert bad.returncode==2 and not (inputs/"registration.json").exists()
+                assert token.encode() not in bad.stdout+bad.stderr
             confirm = ["--policy-sha256",digest,"--expected-plan",plan["plan_sha256"],"--confirm-review-only"]
             registered = review(*confirm)
             assert registered["state"]=="registered" and registered["missing"]==["owner.json","lease.json"]

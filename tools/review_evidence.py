@@ -280,6 +280,9 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
                 now = int(time.time())
                 require(body["created"]<=now<body["valid_until"])
                 if registered is None:
+                    if strict:
+                        require("planning" in policy)
+                        protocol.review_plan.current_inventory(policy)
                     registered = now
                     db.execute("INSERT INTO evidence_request VALUES (?,?,?,?,?,?)",
                                (body["run_id"],*details,registered))

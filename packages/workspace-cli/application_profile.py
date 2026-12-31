@@ -438,6 +438,8 @@ def build(args, data, peer, options, *, reviewed=False):
         ledger=_facts(doc,candidates,preview,signed,args.observed_at),
         previous=_checked("use-same-scope-previous-connection",_prior,
                           args.previous_connection,connection,pins,scope))
+    from .review_plan import explain_mapping
+    result["case_selection"] = explain_mapping(proposed,gaps)
     check(len(canonical(result))<=MAX_BYTES)
     if not reviewed and args.accept_proposal is None:
         return dict(result,proposal_sha256=_digest(result))

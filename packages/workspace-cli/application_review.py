@@ -17,11 +17,11 @@ from supervoid_application.evidence import (ISSUERS, LIMIT, PINS, ROLES, _case, 
                                             check, exact, pin, profile_pins)
 from supervoid_application.portal_preflight import CARD, _digest
 
-from . import lifecycle
+from . import lifecycle, review_plan
 
 PROFILE = "application-i01-conformance-v1"
 SCOPE = ("project_id","assessment_id","draft_sha256","principal_sha256","installation_sha256")
-LIMITS = dict(iterations=1,workflow_invocations=2,editor_controls=1,model_calls=0)
+LIMITS = review_plan.LIMITS
 WINDOW = 900
 
 
@@ -31,7 +31,7 @@ def requirements(connection, scope, *, require_lifecycle=False):
     from .auto_connect import PREFIX
     pins = profile_pins(connection)
     strict = require_lifecycle or any(m["source"].startswith(PREFIX) for m in connection["mappings"])
-    fields = dict(contract=lifecycle.contract(connection)) if strict else {}
+    fields = dict(contract=lifecycle.contract(connection),planning=review_plan.basis(connection)) if strict else {}
     return dict(profile=lifecycle.PROFILE if strict else PROFILE,mode="review-existing-test-results",
                 objective_sha256=CARD,**scope,**pins,**fields)
 
@@ -40,13 +40,22 @@ def check_connection(connection,scope,policy):
     if "profile" in connection:
         check(connection["profile"]["owner_key"]==policy["keys"]["owner"])
     required = requirements(connection,scope,require_lifecycle=policy["profile"]==lifecycle.PROFILE)
-    check(all(policy[k]==v for k,v in required.items()))
+    if "planning" not in policy:
+        # Keep previously registered lifecycle v2 records readable. New
+        # registrations require planning metadata at both boundaries.
+        required.pop("planning",None)
+    check(all(canonical(policy[k])==canonical(v) for k,v in required.items()))
 
 
 def validate_policy(policy):
     check(type(policy) is dict and "profile" in policy)
     strict = policy["profile"]==lifecycle.PROFILE
     extra = ("contract",) if strict else ()
+    if "planning" in policy:
+        check(strict)
+        extra += ("planning",)
+        if "publisher" in policy:
+            extra += ("publisher",)
     exact(policy, ("profile","mode","objective_sha256",*SCOPE,*PINS,"keys","not_before","expires",*extra))
     if strict:
         lifecycle.validate_contract(policy["contract"])
@@ -61,6 +70,8 @@ def validate_policy(policy):
     check(len(set(policy["keys"].values()))==len(ISSUERS))
     start,end = policy["not_before"],policy["expires"]
     check(type(start) is int and type(end) is int and 0<start<end)
+    if "planning" in policy:
+        review_plan.validate_basis(policy)
 
 
 def trusted(policy, expected, *, active=False):
@@ -74,13 +85,14 @@ def trusted(policy, expected, *, active=False):
 def template(policy, connection, run, created):
     extra = (dict(contract=policy["contract"],lifecycle=lifecycle.requirements(policy["profile"]))
              if policy["profile"]==lifecycle.PROFILE else {})
-    return dict(profile=policy["profile"],mode=policy["mode"],run_id=run,created=created,**extra,
+    request = dict(profile=policy["profile"],mode=policy["mode"],run_id=run,created=created,**extra,
                 valid_until=min(created+WINDOW,policy["expires"]),objective="AE-OBJ-001",
                 revision="v1",objective_sha256=CARD,expectation="AE-EXP-001",expectation_revision=1,
                 case="AE-CASE-001",unit="AE-SAU-001",policy_sha256=_digest(policy),
                 connection_sha256=connection,**{k:policy[k] for k in (*SCOPE,*PINS)},
                 roles=list(ROLES),baseline="DRAFT",requested="REVIEWED",limits=dict(LIMITS),
                 required_issuers=list(ISSUERS),execution_authorized=False)
+    return review_plan.seal(request,policy)
 
 
 def review_status(request, receipt, state, report_sha256):
@@ -98,6 +110,7 @@ def review_status(request, receipt, state, report_sha256):
 
 def plan(connection, scope, policy):
     validate_policy(policy)
+    check(policy["profile"]!=lifecycle.PROFILE or "planning" in policy)
     check_connection(connection,scope,policy)
     request = template(policy,connection["connection_sha256"],str(uuid4()),int(time.time()))
     validate_request(request,policy,scope=scope)
@@ -108,6 +121,8 @@ def validate_request(request, policy, *, scope=None):
     validate_policy(policy)
     captured = {k:policy[k] for k in SCOPE}
     check(scope is None or scope==captured)
+    check(type(request) is dict and {"run_id","created","connection_sha256"}<=request.keys())
+    check(pin(request["connection_sha256"])!="0"*64)
     run = _uuid4(request["run_id"])
     ids = {run,policy["project_id"],policy["assessment_id"]}
     created = request["created"]

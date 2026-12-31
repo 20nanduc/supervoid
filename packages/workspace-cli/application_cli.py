@@ -14,7 +14,7 @@ from supervoid_application.evidence_cli import load
 from supervoid_application.portal_preflight import (_credential, _digest, _fetch, _preview_retrieved,
                                                    fetch_review)
 from supervoid_application.preflight import _json_document, read_manifest
-from . import application_review as review
+from . import application_review as review, review_plan
 
 
 def live(args, *, expected_installation=None):
@@ -300,7 +300,7 @@ def advance(args, session):
     if not args.confirm_review_only:
         if not present("registration") and int(time.time())>=plan["valid_until"]:
             return result("window-closed","preserve-records-and-create-fresh-plan",plan_sha256=digest)
-        return result("plan","review-plan",plan=plan,plan_sha256=digest)
+        return result("plan","review-plan",**review_plan.preview(plan,policy,connection))
 
     if not present("registration"):
         check(not any(present(k) for k in ("out","owner","lease","examiner","audit_export","isolation")))
@@ -341,6 +341,11 @@ def advance(args, session):
 
 def execute(args, *, session=None):
     action = args.action
+    if action=="inventory":
+        data = review_plan.inventory()
+        digest = _digest(data)
+        save_new(args.out,review_plan.signing_message(digest),compact=True)
+        return dict(inventory=data,inventory_sha256=digest,execution_authorized=False)
     if action=="review":
         return advance(args,session or live(args))
     if action in ("prepare-policy","policy-digest"):
@@ -350,7 +355,13 @@ def execute(args, *, session=None):
             required = load(args.requirements)
             check(_digest(required)==pin(args.expected_requirements))
             settings = load(args.issuer_settings)
-            review.exact(settings,("keys","not_before","expires"))
+            allowed = ("keys","not_before","expires")
+            if "publisher" in settings:
+                allowed += ("publisher",)
+            review.exact(settings,allowed)
+            check("publisher" not in required)
+            if "planning" in required:
+                review_plan.current_inventory(required)
             check(not set(required).intersection(settings))
             policy = required | settings
             review.validate_policy(policy)
@@ -455,8 +466,10 @@ def execute(args, *, session=None):
         connection = current(args,data,peer)
         if action=="plan":
             plan = review.plan(connection,scope,policy)
+            result = review_plan.preview(plan,policy,connection)
             save_new(args.plan,plan,compact=True)
-            return dict(plan=plan,plan_sha256=_digest(plan))
+            return result
+        check(args.confirm_review_only is True)
         plan = load(args.plan)
         review.validate_request(plan,policy,scope=scope)
         check(read_local(args.plan)==canonical(plan) and _digest(plan)==pin(args.expected_plan)
@@ -485,6 +498,9 @@ def main(argv=None):
                                      allow_abbrev=False)
     sub = parser.add_subparsers(dest="action",required=True)
     sub.add_parser("policy-digest",allow_abbrev=False).add_argument("--policy",required=True)
+    inventory = sub.add_parser("inventory",allow_abbrev=False,
+        help="Inspect the pinned I01 catalog and export the exact signing message")
+    inventory.add_argument("--out",required=True)
     prepare = sub.add_parser("prepare-policy",allow_abbrev=False,
         help="Combine reviewed scope with independent public issuer settings offline")
     for field_name in ("requirements","expected-requirements","issuer-settings","out"):

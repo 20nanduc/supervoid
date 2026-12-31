@@ -23,7 +23,7 @@ HELP = """Supervoid local workspace · I01 development candidate
   supervoid workspace resume DIRECTORY --application-policy POLICY --policy-sha256 DIGEST
   supervoid workspace disposable
   supervoid assessment preflight --help
-  supervoid assessment application {review,connect,requirements,prepare-policy,policy-digest,plan,start,bind,status,cancel,normalize,issuer,collect,show,sync,recover-report} --help
+  supervoid assessment application {review,connect,inventory,requirements,prepare-policy,policy-digest,plan,start,bind,status,cancel,normalize,issuer,collect,show,sync,recover-report} --help
   supervoid assessment lab {connect,plan,run,status,cancel,recover,show,sync} --help
   supervoid assessment evidence {pins,register,ingest,show,sync} --help
 
