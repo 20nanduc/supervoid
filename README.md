@@ -1,13 +1,16 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc11** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc12** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 The [offline installer](docs/WORKSPACE_INSTALL.md#check-a-separate-langgraph-test-environment)
 can compare an existing test environment and install the optional LangGraph
 adapter in a new venv. A checkout alone does not include an approved dependency
 supply. Use **Connect your application** in a named draft to copy one resumable
 `supervoid assessment application review` command. It stops for the mapping,
-plan and sync decisions and reports missing records.
+plan and sync decisions and reports missing records. The CLI saves
+`requirements.json` for the independent operator. In a new application workspace,
+enter `policy` at the private portal terminal to load the reviewed policy
+without restarting or repeating the mapping.
 The installed CLI proposes mappings from selected Python or JSON contracts and
 checks the named draft, application, release, policy, measured inputs and signed
 review-status records from a developer's native test system. The CLI starts a

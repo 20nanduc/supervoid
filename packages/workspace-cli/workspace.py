@@ -23,12 +23,12 @@ HELP = """Supervoid local workspace · I01 development candidate
   supervoid workspace resume DIRECTORY --application-policy POLICY --policy-sha256 DIGEST
   supervoid workspace disposable
   supervoid assessment preflight --help
-  supervoid assessment application {review,connect,requirements,policy-digest,plan,start,bind,status,cancel,normalize,issuer,collect,show,sync} --help
+  supervoid assessment application {review,connect,requirements,prepare-policy,policy-digest,plan,start,bind,status,cancel,normalize,issuer,collect,show,sync} --help
   supervoid assessment lab {connect,plan,run,status,cancel,recover,show,sync} --help
   supervoid assessment evidence {pins,register,ingest,show,sync} --help
 
 Workspace init and resume start the local portal in a private terminal.
-Use login, open or stop at the prompt. Application reviews consume independent
+Use login, open, policy (v5 only) or stop at the prompt. Application reviews consume independent
 test records. Only the disposable lab can invoke a workflow.
 Existing companion and offline commands are available with supervoid --help.
 """

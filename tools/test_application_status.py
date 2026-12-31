@@ -90,6 +90,58 @@ class RegistrationFixture(unittest.TestCase):
         return response
 
 
+class InSessionPolicy(RegistrationFixture):
+    strict = True
+
+    def setUp(self):
+        super().setUp()
+        app = FastAPI()
+        self.activate = review_evidence.attach_reviews(app,self.portal.db,self.portal.human,self.catalog,
+            b"",None,registration_key=self.key,current_owner=self.portal.p)
+        self.client = TestClient(app,base_url="https://testserver")
+        self.addCleanup(self.client.close)
+        self.enterContext(patch.object(review_evidence,"installation",return_value=self.policy["installation_sha256"]))
+
+    def test_terminal_only_and_one_active_policy(self):
+        self.post(self.query,404)
+        self.post({"policy":self.policy},404)
+        self.assertEqual(self.activate(self.file,api._digest(self.policy)),
+                         (self.portal.pid,self.plan["assessment_id"]))
+        self.assertEqual(self.post(self.query).json()["receipt"]["state"],"pending")
+        with self.assertRaises(review_evidence.Invalid):
+            self.activate(self.file,api._digest(self.policy))
+        self.file.write_bytes(canonical(dict(self.policy,expires=self.policy["expires"]+1)))
+        self.post(self.query,400)
+
+    def test_reject_wrong_scope_and_expired_policy_before_activation(self):
+        with self.assertRaises(ValueError):
+            self.activate(self.file,"0"*64)
+        for changes in [dict(installation_sha256="f"*64),dict(principal_sha256="a"*64),
+                        dict(draft_sha256="c"*64),dict(assessment_id=str(uuid4())),
+                        dict(not_before=1,expires=2),dict(assessment_id=self.portal.pid)]:
+            packet = dict(self.policy,**changes)
+            self.file.write_bytes(canonical(packet))
+            with self.assertRaises((review_evidence.Invalid,review_evidence.Missing,ValueError)):
+                self.activate(self.file,api._digest(packet))
+            self.post(self.query,404)
+        self.file.write_bytes(canonical(self.policy))
+        self.activate(self.file,api._digest(self.policy))
+        self.post(self.query)
+
+    def test_membership_and_objective_rechecked(self):
+        with self.portal.db.connection() as db:
+            db.execute("UPDATE fixture_objective SET selectable=0")
+        with self.assertRaises(review_evidence.Missing):
+            self.activate(self.file,api._digest(self.policy))
+        with self.portal.db.connection() as db:
+            db.execute("UPDATE fixture_objective SET selectable=1")
+        self.activate(self.file,api._digest(self.policy))
+        self.post(self.query)
+        with self.portal.db.connection() as db:
+            db.execute("DELETE FROM project_member WHERE project_id=?",(self.portal.pid,))
+        self.post(self.query,404)
+
+
 class RegistrationTests(RegistrationFixture):
     def test_cancel_is_permanent_idempotent_and_preserves_the_request(self):
         status = self.post(self.query,scope="projects:read").json()["receipt"]

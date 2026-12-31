@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc11 · private development candidate · external testing pending approval**
+**0.2.1rc12 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -60,7 +60,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc11, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc12, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -147,7 +147,11 @@ cannot grant execution rights. Stop before any native test until approval.
 5. For your own application, follow APPLICATION_REVIEW.md and use the application
    panel in this draft. Copy the review command and repeat it at each decision
    or when independent records arrive. Automatic connections require the v2 passive lifecycle
-   policy. Live capture requires a version 5 workspace. For older versions 1–4 only,
+   policy. Leave this terminal open. After mapping approval, give requirements.json
+   to the operator and confirm the digest separately. In a new version 5 workspace,
+   enter `policy` at the original prompt and follow the
+   [operator instructions](APPLICATION_REVIEW.md#load-a-policy-in-the-running-portal).
+   Live capture requires a version 5 workspace. For older versions 1–4 only,
    use enable-application once and retain the private backup. The CLI binds evidence only.
    No lab result can substitute for your own records.
 6. For the fixed example choose **Run the disposable review lab**. Inspect the lab's
@@ -201,7 +205,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev18 application wheel and
-the rc11 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc12 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks
@@ -237,6 +241,10 @@ It uses a POSIX terminal and temporary data. No test workflow runs.
 ```sh
 "../Supervoid CLI/bin/python" -I -B tools/test_installed_workspace.py --setup-only
 ```
+
+To exercise operator preparation, in-session loading, plan review, registration,
+retry and cancellation with disposable public keys, use the same command with
+`--policy-only` in place of `--setup-only`. It stops before binding or execution.
 
 For the separate full synthetic harness, run the following from the checkout using the
 installed interpreter. The harness needs a POSIX pseudo-terminal and Node for the

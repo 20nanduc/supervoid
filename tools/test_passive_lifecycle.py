@@ -392,6 +392,52 @@ class ResumeChecks(BoundReview):
         self.assertTrue(all(self.policy[k]==v for k,v in required.items()))
         self.assertFalse(self.submissions)
 
+    def test_requirements_export_is_repeatable_and_never_overwrites(self):
+        self.seed(plan=False,registration=False)
+        result = self.command()
+        required = result["requirements"]
+        path = self.folder/"requirements.json"
+        self.assertEqual(path.read_bytes(),canonical(required))
+        self.assertEqual(result["requirements_sha256"],api._digest(required))
+        self.assertEqual(self.command(),result)
+        self.assertFalse(set(required)&{"keys","not_before","expires"})
+        path.write_bytes(b"other")
+        self.assertEqual(self.command(rc=2)["stage"],"requirements")
+        self.assertEqual(path.read_bytes(),b"other")
+        self.assertFalse(self.submissions)
+
+    def test_operator_prepares_only_the_approved_scope_and_public_settings(self):
+        from supervoid import application_cli as cli
+        from argparse import Namespace
+        self.seed(plan=False,registration=False)
+        result = self.command()
+        settings = {k:self.policy[k] for k in ("keys","not_before","expires")}
+        self.write("public",settings)
+        options = Namespace(action="prepare-policy",requirements=self.folder/"requirements.json",
+                            expected_requirements=result["requirements_sha256"],
+                            issuer_settings=self.folder/"public.json",out=self.folder/"prepared.json")
+        with patch.object(cli,"live",side_effect=AssertionError):
+            for invalid in (dict(settings,mode="other"),dict(settings,private_key="private"),
+                            dict(settings,keys=dict(settings["keys"],owner=settings["keys"]["examiner"])),
+                            dict(settings,not_before=1,expires=2)):
+                self.write("public",invalid)
+                with self.assertRaises(ValueError):
+                    cli.execute(options)
+                self.assertFalse(options.out.exists())
+            self.write("public",settings)
+            with patch.object(options,"expected_requirements","b"*64), self.assertRaises(ValueError):
+                cli.execute(options)
+            self.assertFalse(options.out.exists())
+            saved = cli.execute(options)
+            self.assertFalse(saved["execution_authorized"])
+            self.assertEqual(saved["policy_sha256"],api._digest(self.policy))
+            self.assertEqual(options.out.read_bytes(),canonical(self.policy))
+            self.assertEqual(cli.execute(options),saved)
+            self.write("public",dict(settings,expires=settings["expires"]+1))
+            with self.assertRaises(ValueError):
+                cli.execute(options)
+            self.assertEqual(options.out.read_bytes(),canonical(self.policy))
+
     def test_plan_never_registers_implicitly_or_accepts_changed_scope(self):
         self.seed(plan=False,registration=False)
         self.command("--policy-sha256","1"*64,rc=2)

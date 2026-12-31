@@ -57,6 +57,7 @@ class SyntheticIdentity:
     """One synthetic principal with a fresh issuer key on every start."""
     def __init__(self, actor=None):
         self.key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        self.load_policy = None
         self.kid = str(uuid4())
         self.subject = str(uuid4())
         self.actor = Binding(actor or HumanPrincipal(str(uuid4()),str(uuid4())),"developer")
@@ -108,6 +109,13 @@ def serve(assets, *, workspace=None, evidence_policy=None, application_policy=No
             from review_evidence import attach_reviews
             attach_reviews(api,projects,identity.access,catalog,cert.read_bytes(),application_policy,
                            application_pin=policy_sha256,registration_key=transport)
+        elif workspace is not None:
+            with projects.connection() as db:
+                version, = db.execute("PRAGMA user_version").fetchone()
+            if version==5:
+                from review_evidence import attach_reviews
+                identity.load_policy = attach_reviews(api,projects,identity.access,catalog,cert.read_bytes(),None,
+                    registration_key=transport,current_owner=identity.actor.principal)
         ports = []
         for tls in (False,True):
             sock = stack.enter_context(socket.socket())
@@ -193,7 +201,26 @@ def main():
         print(f"Browser http://127.0.0.1:{browser}/")
         print(f'CLI --portal-port {port} --portal-cert "{cert}"')
         while True:
-            action = input("Enter login for a temporary synthetic token, open for the local portal or stop to exit. ").strip()
+            prompt = "Enter login for a temporary synthetic token, open for the local portal"
+            if identity.load_policy:
+                prompt += ", policy to load the operator's review policy"
+            action = input(prompt+" or stop to exit. ").strip()
+            if action=="policy":
+                if not identity.load_policy:
+                    print("Policy loading unavailable. Check workspace version and active policy.")
+                    continue
+                location = Path(input("Absolute path of application-policy.json (without quotes): ").strip())
+                pin = input("Independent policy SHA-256: ").strip()
+                try:
+                    if not location.is_absolute():
+                        raise ValueError("absolute path required")
+                    project,assessment = identity.load_policy(location,pin)
+                except Exception:
+                    print("Policy refused. Check the policy file, digest, validity window and draft scope.")
+                    continue
+                identity.load_policy = None
+                print(f"Review policy loaded for project {project}, assessment {assessment}. No execution permission.")
+                continue
             if action=="open":
                 import webbrowser
                 url = f"http://127.0.0.1:{browser}/"

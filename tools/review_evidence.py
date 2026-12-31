@@ -24,19 +24,31 @@ def require(value):
         raise Invalid("review unavailable")
 
 
-def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, application_pin=None, registration_key=None):
+def _current_scope(db,p,project,assessment,instance):
+    row = db.execute("""SELECT a.assessment_id,a.project_id,a.name,a.objective_id,a.revision,a.created_at
+        FROM fixture_assessment a JOIN project_member m USING(organization_id,project_id)
+        JOIN fixture_objective o ON a.objective_id=o.objective_id AND a.revision=o.revision
+        WHERE a.organization_id=? AND a.project_id=? AND a.assessment_id=?
+        AND a.creator_id=? AND m.user_id=? AND m.role='owner' AND a.objective_id='AE-OBJ-001'
+        AND a.revision='v1' AND o.selectable=1""",
+        (p.organization_id,project,assessment,p.user_id,p.user_id)).fetchone()
+    if not row:
+        raise Missing("review unavailable")
+    return binding(Assessment(*row).public(),_digest([p.organization_id,p.user_id,project]),instance)
+
+
+def _prepare(projects, human, catalog, certificate, policy_path, *, application_pin, registration_key,
+             current_owner=None):
     """Only the explicitly provisioned, pinned profile may write to this workspace."""
     instance = installation(certificate)
     policy = _json_document(read_local(policy_path))
     application = application_pin is not None
-    path = PATH
     evaluate,validate = report,validate_request
     if application:
         require(registration_key is not None)
         from supervoid import application_review as protocol
         protocol.trusted(policy,application_pin,active=True)
         evaluate,validate = protocol.report,protocol.validate_request
-        path = PATH.replace("/evidence-reviews","/application-reviews")
     else:
         validate_policy(policy)
     strict = application and policy["profile"]==protocol.lifecycle.PROFILE
@@ -47,6 +59,11 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
         require(not strict or version>=4)
         require(db.execute("SELECT transport FROM synthetic_installation").fetchone()==(instance,))
         require(db.execute("SELECT 1 FROM project WHERE project_id=?",(policy["project_id"],)).fetchone()==(1,))
+        if current_owner is not None:
+            require(application and strict and version==5)
+            require(_digest(catalog.get("AE-OBJ-001","v1"))==CARD)
+            live = _current_scope(db,current_owner,policy["project_id"],policy["assessment_id"],instance)
+            require(all(policy[k]==value for k,value in live.items()))
 
     def transact(request, project, assessment, *, packet=None, after=None):
         control = application and packet is not None and set(packet)=={"action","request","registration"}
@@ -57,7 +74,7 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
         uuid4_text(assessment)
         if after is not None:
             uuid4_text(after)
-        if project!=policy["project_id"]:
+        if project!=policy["project_id"] or (application and assessment!=policy["assessment_id"]):
             raise Missing("review unavailable")
         require(_digest(catalog.get("AE-OBJ-001","v1"))==CARD)
         with projects.connection() as db:
@@ -66,16 +83,11 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
             require(_digest(_json_document(read_local(policy_path)))==policy_id)
             if application:
                 protocol.trusted(policy,application_pin,active=True)
-            row = db.execute("""SELECT a.assessment_id,a.project_id,a.name,a.objective_id,a.revision,a.created_at
-                FROM fixture_assessment a JOIN project_member m USING(organization_id,project_id)
-                JOIN fixture_objective o ON a.objective_id=o.objective_id AND a.revision=o.revision
-                WHERE a.organization_id=? AND a.project_id=? AND a.assessment_id=?
-                AND a.creator_id=? AND m.user_id=? AND m.role='owner' AND a.objective_id='AE-OBJ-001'
-                AND a.revision='v1' AND o.selectable=1""",
-                (p.organization_id,project,assessment,p.user_id,p.user_id)).fetchone()
-            if not row:
-                raise Missing("review unavailable")
-            scope = binding(Assessment(*row).public(),_digest([p.organization_id,p.user_id,project]),instance)
+            scope = _current_scope(db,p,project,assessment,instance)
+            if application:
+                # An original installation can display its own history. Restored
+                # copies can only replay history bound to the archived key.
+                require(all(scope[k]==policy[k] for k in protocol.SCOPE if k!="installation_sha256"))
             def registration(body):
                 run_id = body["run_id"]
                 registered = db.execute("""SELECT assessment_id,owner,policy,request_hash,registered_at
@@ -326,6 +338,37 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
                 items.append(dict(summary=summary,report_sha256=digest,prior_installation=archived!=instance))
             return dict(items=items,next_after=rows[24][0] if len(rows)>25 else None)
 
+    return transact,(policy["project_id"],policy.get("assessment_id"))
+
+
+def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, application_pin=None,
+                   registration_key=None, current_owner=None):
+    """Register routes before serving. Only the private launcher can supply a policy."""
+    deferred = current_owner is not None
+    application = deferred or application_pin is not None
+    path = PATH.replace("/evidence-reviews","/application-reviews") if application else PATH
+    active = None
+    if deferred:
+        require(policy_path is None and application_pin is None and registration_key is not None)
+    else:
+        active,_ = _prepare(projects,human,catalog,certificate,policy_path,
+                            application_pin=application_pin,registration_key=registration_key)
+
+    def activate(path, pin):
+        # The launcher is the only writer. Publish one fully validated handler.
+        # Never replace the policy for a running session, even after expiry.
+        nonlocal active
+        require(deferred and active is None and pin is not None)
+        handler,scope = _prepare(projects,human,catalog,certificate,path,application_pin=pin,
+                                 registration_key=registration_key,current_owner=current_owner)
+        active = handler
+        return scope
+
+    def transact(*args,**kwargs):
+        if active is None:
+            raise Missing("review unavailable")
+        return active(*args,**kwargs)
+
     def failure(exc):
         status = (401 if isinstance(exc,Unauthenticated) else 403 if isinstance(exc,Forbidden)
                   else 404 if isinstance(exc,Missing) else 409 if isinstance(exc,Conflict)
@@ -362,3 +405,5 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
             return transact(request,project_id,assessment_id,after=request.query_params.get("after"))
         except Exception as exc:
             return failure(exc)
+
+    return activate if deferred else None

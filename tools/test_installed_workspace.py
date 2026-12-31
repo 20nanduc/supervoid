@@ -30,7 +30,7 @@ def private_env(folder):
 
 
 @contextmanager
-def launcher(folder, action, *extras):
+def launcher(folder, action, *extras, controls=None):
     # Preserve the interactive-only launcher. Do not log the private transcript.
     import httpx
     import pty
@@ -77,6 +77,11 @@ def launcher(folder, action, *extras):
                 assert client.get(url).status_code==200
             assert client.get("/api/v1/projects").status_code==401
             assert client.post("/api/v1/session/login",headers={"Authorization":"Bearer "+token}).status_code==200
+            if controls is not None:
+                def provision(location,pin,expected):
+                    os.write(master,("policy\n"+str(location)+"\n"+pin+"\n").encode())
+                    receive(re.escape(expected))
+                controls["provision"] = provision
             yield client,port,certificate,token
             assert client.post("/api/v1/session/logout").status_code==200
             assert client.get("/api/v1/projects").status_code==401
@@ -91,8 +96,8 @@ def launcher(folder, action, *extras):
         os.close(master)
 
 
-def setup_only(tmp):
-    """Installer acceptance through scoped preflight. No test registration or execution."""
+def setup_only(tmp, *, policy_check=False):
+    """Exercise onboarding, optionally through registration and cancellation. No execution."""
     portal = tmp/"empty application workspace"
     inputs = tmp/"review inputs"
     inputs.mkdir()
@@ -104,7 +109,8 @@ def setup_only(tmp):
         "def setReviewStatus(): ...\n"
         "def read_review_status(): ...\n"
         "def getReviewAudit(): ...\n")
-    with launcher(portal,"init","--application-records") as (client,port,cert,token):
+    controls = {}
+    with launcher(portal,"init","--application-records",controls=controls) as (client,port,cert,token):
         def project():
             response = client.post("/api/v1/projects",json=dict(name="New workspace",request_id=str(uuid.uuid4())))
             assert response.status_code in (200,201)
@@ -141,6 +147,46 @@ def setup_only(tmp):
         assert requirements["requirements"]["assessment_id"]==draft["assessment_id"]
         assert requirements["next_action"]=="obtain-independent-policy"
         assert not (inputs/"application-plan.json").exists() and not (inputs/"registration.json").exists()
+        from hashlib import sha256
+        exported = inputs/"requirements.json"
+        assert json.loads(exported.read_bytes())==requirements["requirements"]
+        assert sha256(exported.read_bytes()).hexdigest()==requirements["requirements_sha256"]
+        if policy_check:
+            # Disposable public keys only. No application is started and no
+            # evidence statement or assertion of independent operation is issued.
+            import time
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            keys = {k:Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+                    for k in ("owner","examiner","isolation")}
+            now = int(time.time())
+            settings = tmp/"public issuers.json"
+            settings.write_text(json.dumps(dict(keys=keys,not_before=now-60,expires=now+3600)))
+            policy = inputs/"application-policy.json"
+            before = (inputs/"connection.json").read_bytes()
+            prepared = subprocess.run([CLI,"assessment","application","prepare-policy",
+                "--requirements",exported,"--expected-requirements",requirements["requirements_sha256"],
+                "--issuer-settings",settings,"--out",policy],cwd=tmp,env=private_env(tmp),
+                capture_output=True,timeout=30,check=True)
+            digest = json.loads(prepared.stdout)["policy_sha256"]
+            assert sha256(policy.read_bytes()).hexdigest()==digest
+            controls["provision"](policy,"0"*64,"Policy refused.")
+            controls["provision"](policy,digest,f"Review policy loaded for project {pid}, assessment "+draft["assessment_id"])
+            plan = review("--policy-sha256",digest)
+            assert plan["state"]=="plan" and not (inputs/"registration.json").exists()
+            confirm = ["--policy-sha256",digest,"--expected-plan",plan["plan_sha256"],"--confirm-review-only"]
+            registered = review(*confirm)
+            assert registered["state"]=="registered" and registered["missing"]==["owner.json","lease.json"]
+            assert review(*confirm)==registered
+            assert (inputs/"connection.json").read_bytes()==before
+            canceled = subprocess.run([CLI,"assessment","application","cancel","--project-id",pid,
+                "--assessment-id",draft["assessment_id"],"--portal-port",port,"--portal-cert",cert,
+                "--token-stdin","--policy",policy,"--policy-sha256",digest,"--expected-plan",plan["plan_sha256"],
+                "--plan","application-plan.json","--registration","registration.json","--confirm-cancel"],
+                cwd=inputs,env=private_env(tmp),input=(token+"\n").encode(),capture_output=True,timeout=30,check=True)
+            assert json.loads(canceled.stdout)["state"]=="cancelled"
+            assert review(*confirm)["state"]=="cancelled"
+            assert not (inputs/"binding.json").exists() and not (inputs/"application-report.json").exists()
+            print("In-session policy, plan, registration, retry and cancellation passed.")
         assert all(token.encode() not in f.read_bytes() for f in inputs.iterdir())
     with launcher(portal,"resume") as (client,port,cert,new):
         assert token!=new
@@ -382,10 +428,10 @@ if __name__=="__main__":
         raise SystemExit("This test driver requires a POSIX pseudo-terminal.")
     if not (__debug__ and sys.flags.isolated and sys.dont_write_bytecode and sys.prefix!=sys.base_prefix):
         raise SystemExit("Use the fresh candidate environment with -I -B and assertions enabled.")
-    if sys.argv[1:] not in ([],["--setup-only"]):
-        raise SystemExit("Use --setup-only for onboarding checks without an assessment.")
+    if sys.argv[1:] not in ([],["--setup-only"],["--policy-only"]):
+        raise SystemExit("Use --setup-only or --policy-only for checks without assessment execution.")
     with tempfile.TemporaryDirectory(prefix="supervoid installed ") as folder:
         if sys.argv[1:]:
-            setup_only(Path(folder))
+            setup_only(Path(folder),policy_check=sys.argv[1]=="--policy-only")
         else:
             exercise(Path(folder))

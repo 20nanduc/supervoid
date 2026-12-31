@@ -333,8 +333,11 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
       <ol>
         <li>Check the request, operation, readback and audit mappings. Accept the exact proposal once with
           <code> --accept-proposal PROPOSAL_SHA256</code>.</li>
-        <li>Give the requirements to the operator. After portal setup, refresh the scoped connection in a fresh folder.
-          Supply <code>--policy-sha256 POLICY_SHA256</code> from the operator to see the plan.</li>
+        <li>Send <code>requirements.json</code> to the operator and confirm its digest separately.
+          Keep this portal open. Save the approved <code>application-policy.json</code> in your review folder.</li>
+        <li>For a new application workspace, enter <code>policy</code> in the launcher terminal.
+          Supply the absolute file path and the operator’s digest. Check the project and assessment IDs.
+          Repeat the review command with <code>--policy-sha256 POLICY_SHA256</code> to see the plan.</li>
         <li>Keep the policy pin. Only after reviewing the plan, add
           <code> --expected-plan PLAN_SHA256 --confirm-review-only</code>. The CLI checks the independent
           records, lists missing files and saves the report locally.</li>
@@ -367,7 +370,7 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
         Obtain the independent policy and its POLICY_SHA256 from the operator. See APPLICATION_REVIEW.md for setup.</p>
       <ol>
         {step("Verify your connection and export the identifiers the policy owner needs.",app.requirements)}
-        {step("After enabling the policy, refresh the connection and inspect the scoped plan.",app.plan)}
+        {step("Inspect the scoped plan after loading the policy. Refresh the connection only if the portal restarted.",app.plan)}
         {step("Review the conditions. Replace PLAN_SHA256 with the exact plan digest to register the review.",app.start)}
         {mapping && step("For lifecycle v2, obtain the owner approval and isolation provider’s observation lease. Bind the two isolated instances to this draft. This grants no execution permission.",mapping.bind)}
         {mapping && step("Check the registration and missing records. Provide your local receipt files as they arrive.",mapping.status)}

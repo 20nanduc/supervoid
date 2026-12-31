@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc11 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc12 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -65,8 +65,8 @@ paths stay relative to the terminal. Use a separate folder for each new plan.
 | When | Action |
 |---|---|
 | First preview | Check the exact request, operations and resource. Resolve any gaps. Repeat once with `--accept-proposal PROPOSAL_SHA256`. |
-| Mapping accepted | Share only requirements with your operator. See section 2. Keep the policy file and independently supplied digest separate. A restart requires fresh PORT and CERT values. Repeat mapping in a fresh folder for new work. See below for existing signed records. |
-| Approved policy available | Keep application-policy.json in the review folder. Add `--policy-sha256 POLICY_SHA256`. Read the exact plan and expiry. |
+| Mapping accepted | Send requirements.json to your operator. Confirm requirements_sha256 separately. Leave the portal running. |
+| Approved policy available | Save application-policy.json in the review folder. Enter `policy` in the private portal terminal and follow section 2. Repeat the review command with `--policy-sha256 POLICY_SHA256`. Read the exact plan and expiry. |
 | Plan approved | Keep the policy pin and append `--expected-plan PLAN_SHA256 --confirm-review-only`. This registers the evidence review. It never starts the agent. |
 | Waiting for records | Repeat with the same approved plan and policy. The command lists missing files, checks owner.json and lease.json and obtains binding.json. The independent issuers supply audit.json, examiner.json and isolation.json as described below. |
 | Local report available | Check application-report.json, its control outcome, coverage, recovery and digest. The CLI stops here until you request sync. |
@@ -225,11 +225,15 @@ selected files only. Make independent checks on the full deployed release.
 
 ## 2. Have the operator provision the policy
 
-Open **Review your application’s own test records**. Run the displayed
-`supervoid assessment application requirements` command. Share its JSON with
-the policy owner through your approved channel. It contains public scope and
-commitments to the application, measured files and reviewed choices.
-No secrets or raw code are required.
+On the guided path, approving the mapping writes **requirements.json**. Give
+this file to the independent operator and confirm **requirements_sha256**
+separately. It contains the scope and fingerprints of the application, measured
+files and reviewed choices. It contains no source code, token or private key.
+An exact retry returns the same file. A conflicting file stops the review.
+
+If using the individual commands, open **Review your application’s own test
+records** and run the displayed `supervoid assessment application requirements`
+command. Supply the returned JSON through the approved channel as before.
 
 Automatic connections use **application-i01-lifecycle-v2**. This protocol revision
 does not change the I01 objective or its verdict rule. Its contract pins the adapter,
@@ -241,8 +245,8 @@ to start a new v1 registration under this version. Preserve its records and get
 a fresh policy and plan. Never remove the inferred source marker to bypass v2.
 
 The policy owner independently checks the draft, principal, installation, objective,
-application, release, mapping, resource and environment. Preserve the returned JSON
-fields and add exactly three more top-level fields to application-policy.json.
+application, release, mapping, resource and environment. On the guided path,
+the operator supplies **issuer-settings.json** containing exactly these fields.
 
 | Field | Contents |
 |---|---|
@@ -250,8 +254,19 @@ fields and add exactly three more top-level fields to application-policy.json.
 | not_before | Integer Unix time in seconds when this policy becomes valid |
 | expires | Later integer Unix time in seconds when the policy expires |
 
-The owner computes the canonical digest of the approved policy and sends the digest
-separately from the file through a trusted channel.
+In a private operator directory run the following offline command with the
+confirmed requirements digest. It checks the scope file and public settings,
+preserves the supplied commitments and refuses conflicting output. It does
+not generate keys, sign statements or grant test permission.
+
+```text
+supervoid assessment application prepare-policy --requirements "requirements.json" --expected-requirements REQUIREMENTS_SHA256 --issuer-settings "issuer-settings.json" --out "application-policy.json"
+```
+
+The operator reviews the combined file and returns it to the developer. Confirm
+the canonical policy digest through a separate trusted channel. For manually
+prepared policies, preserve all fields of the requirements and add the same three
+fields above. Recheck either kind of file with the following command.
 
 ```text
 supervoid assessment application policy-digest --policy "application-policy.json"
@@ -260,10 +275,25 @@ supervoid assessment application policy-digest --policy "application-policy.json
 Never trust a digest just because the file producing it was available. Confirm the
 owner's value and compare the project and draft. Keep this exact policy for replay.
 
-Enter `stop` at the original launcher. New workspaces initialized with
---application-records already have version 5. Skip enable-application and
-run only the resume command below. Upgrade versions 1 through 4 once for live
-capture. Choose a new private backup destination. Version 5 adds the per-role
+### Load a policy in the running portal
+
+For a version 5 workspace created with `--application-records`, keep the launcher
+running. Enter **policy** in its private terminal. Paste the absolute file path
+without quotes and then the operator's policy SHA-256. Check that the printed
+project and assessment IDs match your draft. Return to the original review folder
+and continue to section 3. Keep the policy file available at its verified path.
+No new port, certificate, login or mapping is required by this step.
+
+The prompt accepts one active lifecycle v2 policy for this session. A refusal
+leaves the prompt available for a corrected input. No browser or HTTP request can
+set the policy. The portal checks the original file and current membership again
+on each evidence request. If the session ends, reload the policy on resume.
+
+### Restart or upgrade an existing workspace
+
+Use this path for an actual restart, an earlier profile, a different approved
+policy or an upgrade. Stop the original launcher first. Skip enable-application
+for version 5. Upgrade versions 1 through 4 once for live capture. Choose a new private backup destination. Version 5 adds the per-role
 capture table in the same transaction, preserving the installation key, existing
 bindings and signed history. A version 4 workspace remains usable for the prior
 record import path. Resume version 5 directly. Use an absolute policy path if
@@ -313,7 +343,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc11 CLI and portal. An older portal
+each consumed role. Use the matching rc12 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

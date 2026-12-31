@@ -249,7 +249,10 @@ def advance(args, session):
     connection = current(argparse.Namespace(**(vars(args)|files)),data,peer)
     required = review.requirements(connection,scope,require_lifecycle=True)
     if args.policy_sha256 is None:
-        return result("mapping-reviewed","obtain-independent-policy",requirements=required)
+        args.stage = "requirements"
+        persist(root/"requirements.json",required)
+        return result("mapping-reviewed","obtain-independent-policy",requirements=required,
+                      requirements_sha256=_digest(required))
     args.stage = "policy"
     policy = review.trusted(load(files["policy"]),args.policy_sha256,active=True)
     check(all(policy[k]==v for k,v in required.items()))
@@ -308,9 +311,22 @@ def execute(args, *, session=None):
     action = args.action
     if action=="review":
         return advance(args,session or live(args))
-    if action=="policy-digest":
-        policy = load(args.policy)
-        review.validate_policy(policy)
+    if action in ("prepare-policy","policy-digest"):
+        if action=="prepare-policy":
+            # Offline operator action. Only the independent public issuer
+            # configuration and validity window may be added to the export.
+            required = load(args.requirements)
+            check(_digest(required)==pin(args.expected_requirements))
+            settings = load(args.issuer_settings)
+            review.exact(settings,("keys","not_before","expires"))
+            check(not set(required).intersection(settings))
+            policy = required | settings
+            review.validate_policy(policy)
+            check(policy["expires"]>int(time.time()))
+            persist(args.out,policy)
+        else:
+            policy = load(args.policy)
+            review.validate_policy(policy)
         return dict(policy_sha256=_digest(policy),project_id=policy["project_id"],
                     assessment_id=policy["assessment_id"],expires=policy["expires"],
                     execution_authorized=False)
@@ -433,6 +449,10 @@ def main(argv=None):
                                      allow_abbrev=False)
     sub = parser.add_subparsers(dest="action",required=True)
     sub.add_parser("policy-digest",allow_abbrev=False).add_argument("--policy",required=True)
+    prepare = sub.add_parser("prepare-policy",allow_abbrev=False,
+        help="Combine reviewed scope with independent public issuer settings offline")
+    for field_name in ("requirements","expected-requirements","issuer-settings","out"):
+        prepare.add_argument("--"+field_name,required=True)
     for name in ("review","connect","requirements","plan","start","bind","status","cancel","normalize","issuer","collect","show","sync"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         def field(*names):
@@ -523,6 +543,7 @@ def main(argv=None):
                 "scope":"check-portal-access-and-draft",
                 "connect":"check-proposal-inputs-and-output-directory",
                 "preflight":"refresh-connection-after-changes",
+                "requirements":"preserve-and-check-existing-requirements",
                 "policy":"check-independent-policy-and-digest",
                 "plan":"check-current-plan-and-approval",
                 "start":"check-registration-and-validity-window",
