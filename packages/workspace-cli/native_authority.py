@@ -152,10 +152,15 @@ class RunnerAuthority:
             self._clock(time())
 
         poll()
-        yield self._deadline,poll
+        # A blocked host check cannot extend the worker past the grant window.
+        yield min(self._deadline,monotonic()+max(0,self._expires-time())),poll
         poll()
         with self._lock:
             self._position = pos+1
+
+    @property
+    def plan_sha256(self):
+        return self._pin
 
     @property
     def complete(self):

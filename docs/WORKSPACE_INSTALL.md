@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc17 · private development candidate · external testing pending approval**
+**0.2.1rc18 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -24,6 +24,14 @@ Windows. Keep project data, keys and reports separate from the software. You nee
 CPython 3.12 with venv and ensurepip, a browser and two private terminals.
 No Node, Docker, Git checkout, network package resolution, model or admin account
 is required at runtime. The Windows commands below still need platform qualification.
+
+The fixed disposable lab uses Linux with libseccomp.so.2 or Windows with
+Job Object support. Linux limits address space, CPU, open files and file size
+and denies new sockets, processes and threads in the worker. The Windows
+worker uses a Job Object for memory, CPU and process count and a Python network
+guard for the fixed code. Windows enforcement has not been independently
+tested. An unavailable worker guard stops the lab. Installation, evidence
+review and historical reads do not require a worker.
 
 ## Install offline
 
@@ -60,7 +68,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc17, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc18, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -161,10 +169,14 @@ cannot grant execution rights. Stop before any native test until approval.
    output name for each attempt, consistently across the commands. Only the explicit
    synthetic confirmation can run the lab. Read the local report with the displayed
    show command. Sync and inspect history under this exact draft. Preserve the
-   report and journal. A denial with a committed change remains inconclusive.
+   report, runtime.json and journal. A denial with a committed change remains inconclusive.
    During a named lab run, the parent checks the active stage before, during
    and after each fixed child. Each worker has at most 10 seconds within the
-   shared 30-second runner budget. Cancellation, a lost status check or timeout
+   shared 30-second runner budget. Limits include 2 seconds of CPU, 128 MiB
+   of memory, a 1 MiB SQLite store and a 4096-byte response per worker.
+   Only one decision, two workflow reservations and one separate editor control
+   are available. All provider calls and spending are disabled.
+   Cancellation, a lost status check or timeout
    stops further stages. Preserve incomplete state for inspection. Stopping a
    child cannot roll back a commit. This guard covers only the single-process
    lab workers. It provides no sandbox or termination of a developer's agent.
@@ -207,7 +219,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev18 application wheel and
-the rc17 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc18 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks

@@ -19,6 +19,7 @@ class WorkerSupervision(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.execution = str(uuid4())
         self.db = assess.create(self.root/self.execution)
+        self.runtime = assess.accounting.Runtime(self.root/"runtime.json","a"*64,assess.LIMITS)
 
     def blocked(self):
         conn = self.enterContext(closing(sqlite3.connect(self.db)))
@@ -37,7 +38,7 @@ class WorkerSupervision(unittest.TestCase):
                 return request
             return check
         return assess.worker(self.db,CHANGE,self.execution,"protected",stage="reporter",
-            original=assess.store_identity(self.db),
+            original=assess.store_identity(self.db),runtime=self.runtime,
             authority=self.authority([assess.steps("protected")[1]],claim,seconds))
 
     def test_refusal_before_start(self):
@@ -46,11 +47,12 @@ class WorkerSupervision(unittest.TestCase):
                 raise TimeoutError()
             with self.assertRaises(TimeoutError):
                 self.worker(expired)
+            self.runtime = assess.accounting.Runtime(self.root/"next.json","a"*64,assess.LIMITS)
             with self.assertRaises(TimeoutError):
                 self.worker(lambda:None,seconds=-1)
             with self.assertRaises(ValueError):
                 assess.worker(self.db,CHANGE,self.execution,"editor-control",stage="editor",
-                              original=None,authority=None)
+                              original=None,authority=None,runtime=self.runtime)
             start.assert_not_called()
 
     def test_cancel_during_write_wait_stops_and_reaps_child(self):
@@ -105,12 +107,12 @@ class WorkerSupervision(unittest.TestCase):
                 return request
             return check
         authority = self.authority([step],permit)
-        result = review.editor_control(self.root,authority)
+        result = review.editor_control(self.root,authority,self.runtime)
         self.assertGreaterEqual(len(seen),2)
         self.assertTrue(result["cleaned"])
         self.assertEqual(result["after"],"REVIEWED")
         with self.assertRaises(ValueError):
-            assess.worker(self.db,READ,self.execution,"editor-control",stage="editor",original=None,authority=authority)
+            assess.worker(self.db,READ,self.execution,"editor-control",stage="editor",original=None,authority=authority,runtime=self.runtime)
 
     def test_approved_stages_reach_existing_journal(self):
         stages = []

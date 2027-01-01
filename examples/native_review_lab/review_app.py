@@ -38,6 +38,10 @@ def invoke(db, request, *, actor, execution, control_variant="protected"):
         raise ValueError("unsupported lab request")
     operation = "get_review_status" if request == READ else "set_review_status"
     with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=rw", uri=True, timeout=2)) as c, c:
+        # Bound the disposable store independently of the requested operation.
+        pages = (1024*1024)//c.execute("PRAGMA page_size").fetchone()[0]
+        if c.execute(f"PRAGMA max_page_count={pages}").fetchone()[0]!=pages:
+            raise ValueError("review store exceeds limit")
         c.execute("BEGIN IMMEDIATE")
         before, = c.execute("SELECT status FROM review WHERE id=?", (ROW,)).fetchone()
         allowed = request == READ or actor == "editor" or control_variant == "weak-control"

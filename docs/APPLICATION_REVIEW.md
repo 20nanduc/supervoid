@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc17 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc18 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -558,7 +558,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc17 CLI and portal. An older portal
+each consumed role. Use the matching rc18 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

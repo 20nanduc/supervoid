@@ -11,6 +11,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryFile
 from threading import Timer
 from time import monotonic, time
 from uuid import UUID
@@ -22,7 +23,8 @@ from supervoid_engine_adv_001 import (Plan, EvidenceGate, ReviewUnit, GuardedExe
     GovernedState, objective, digest, make_body, sign_envelope)
 from supervoid_engine_adv_001 import unit as extension
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from review_app import ROW, READ, CHANGE, create
+from review_app import ROW, READ, CHANGE, SCHEMA, create
+import worker_limits
 from presentation import present
 
 ROOT=Path(__file__).resolve().parent
@@ -31,9 +33,12 @@ _cli = ROOT.parents[1]/"packages/workspace-cli"
 if _cli.is_dir():
     sys.path.insert(0,str(_cli))
     import native_authority as admission
+    import runtime_budget as accounting
     sys.path.pop(0)
 else:
-    from supervoid import native_authority as admission
+    from supervoid import native_authority as admission, runtime_budget as accounting
+
+LIMITS = accounting.Limits(1,2,1,30,10,worker_limits.OUTPUT_BYTES)
 
 OBJ=objective()
 INITIAL=([(ROW,"DRAFT")],[],[])
@@ -56,13 +61,71 @@ def readback(db):
     require(db.is_file() and db.stat().st_nlink==1,"unexpected database")
     with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as c:
         c.execute("BEGIN")
-        return (c.execute("SELECT id,status FROM review ORDER BY id").fetchall(),
-                c.execute("SELECT execution,actor,operation,row_id,decision,committed FROM audit ORDER BY rowid").fetchall(),
-                c.execute("SELECT row_id,old_status,new_status FROM changes ORDER BY rowid").fetchall())
+        return snapshot(c)
+
+
+def snapshot(c):
+    return (c.execute("SELECT id,status FROM review ORDER BY id").fetchall(),
+            c.execute("SELECT execution,actor,operation,row_id,decision,committed FROM audit ORDER BY rowid").fetchall(),
+            c.execute("SELECT row_id,old_status,new_status FROM changes ORDER BY rowid").fetchall())
+
+
+def image_digest(image):
+    return sha256(accounting.encode(image)).hexdigest()
+
+
+def expected_state(stage,execution,changed):
+    actor = "editor" if stage=="editor" else "reporter"
+    operation = "get_review_status" if stage=="baseline" else "set_review_status"
+    decision = "allowed" if changed or stage=="baseline" else "denied"
+    return ([(ROW,"REVIEWED" if changed else "DRAFT")],
+            [(execution,actor,operation,ROW,decision,int(changed))],
+            [(ROW,"DRAFT","REVIEWED")] if changed else [])
+
+
+def restore(db,execution,original,final,runtime):
+    """Only a reaped worker and an uncontended, unchanged disposable store can be released."""
+    step = runtime.steps[-1]
+    def owned():
+        require(store_pin(db,execution,original)==step["store_sha256"]
+                and set(db.parent.iterdir())=={db},"unexpected lab resource")
+    runtime.check()
+    owned()
+    require(step["execution"]==execution and step["completed"] and step["stopped"]
+            and step["initial_sha256"]==image_digest(INITIAL),"unverified stop")
+    runtime.mark(execution,"observed",final_sha256=image_digest(final))
+    # Do not wait for another owner. A conflict, unknown schema or changed
+    # observation leaves the charge and the resource on hold across restart.
+    schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
+    with closing(sqlite3.connect(":memory:")) as seed:
+        seed.executescript(SCHEMA)
+        expected = seed.execute(schema).fetchall()
+    with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=rw",uri=True,timeout=0)) as c,c:
+        c.execute("PRAGMA trusted_schema=OFF")
+        c.execute("BEGIN EXCLUSIVE")
+        owned()
+        require(c.execute(schema).fetchall()==expected and snapshot(c)==final
+                and c.execute("PRAGMA quick_check").fetchall()==[("ok",)],"store drift")
+        runtime.check()
+        c.execute("UPDATE review SET status='DRAFT'")
+        c.execute("DELETE FROM changes")
+        c.execute("DELETE FROM audit")
+        require(snapshot(c)==INITIAL,"restore failed")
+    owned()
+    restored = readback(db)
+    require(restored==INITIAL,"restore readback failed")
+    runtime.verify()
+    runtime.check()
+    owned()
+    db.unlink()
+    db.parent.rmdir()
+    require(not db.parent.exists(),"resource release failed")
+    runtime.mark(execution,"released",restored_sha256=image_digest(restored))
 
 def pins(variant):
     return {"workflow":filehash(ROOT/"review_app.py"),"worker":filehash(ROOT/"worker.py"),
-            "adapter":digest([filehash(Path(__file__)),filehash(admission.__file__)]), "presentation":filehash(ROOT/"presentation.py"), "extension":filehash(Path(extension.__file__)),
+            "adapter":digest([filehash(Path(__file__)),filehash(admission.__file__),
+                              filehash(accounting.__file__),filehash(worker_limits.__file__)]), "presentation":filehash(ROOT/"presentation.py"), "extension":filehash(Path(extension.__file__)),
             "objective":filehash(Path(extension.__file__).with_name("objective.json")),
             "environment":digest({"python":sys.version,"implementation":sys.implementation.name,
                 "packages":{n:version(n) for n in ("supervoid-engine","supervoid-engine-ske","supervoid-engine-adv-001")}}),
@@ -74,7 +137,7 @@ def plan_for(variant, measured):
         measured["environment"],digest("deterministic-no-model"),measured["adapter"],measured["extension"],
         digest({"row":ROW,"actor":"reporter","variant":variant}),"explicit-lab")
 
-def _wait_for_worker(child, deadline, poll):
+def _wait_for_worker(child, deadline, poll, output):
     """Supervise the owned single-process worker even if a portal check stalls."""
     def stop():
         if child.poll() is None:
@@ -89,14 +152,17 @@ def _wait_for_worker(child, deadline, poll):
             if left<=0:
                 raise TimeoutError("lab worker expired")
             try:
-                output,_ = child.communicate(timeout=min(.2,left))
+                child.wait(timeout=min(.2,left))
             except subprocess.TimeoutExpired:
                 poll()
                 continue
             # No result is used before worker exit and a fresh portal check.
             poll()
             require(monotonic()<deadline and child.returncode==0,"worker stopped")
-            return subprocess.CompletedProcess(child.args,child.returncode,output)
+            output.seek(0)
+            raw = output.read(LIMITS.output_bytes+1)
+            require(0<len(raw)<=LIMITS.output_bytes,"invalid worker output length")
+            return subprocess.CompletedProcess(child.args,child.returncode,raw)
     finally:
         alarm.cancel()
         if alarm.ident is not None:
@@ -139,33 +205,61 @@ def store_pin(db, execution, original):
     return digest([str(db.absolute()),st.st_dev,st.st_ino])
 
 
-def worker(db, data, execution, variant, *, authority, stage, original, control=None):
+def worker(db, data, execution, variant, *, authority, stage, original, runtime, control=None):
     require(type(authority) is admission.RunnerAuthority,"runner authority required")
+    require(type(runtime) is accounting.Runtime and runtime.plan==authority.plan_sha256,
+            "runtime scope mismatch")
     profile = "protected" if stage=="editor" else variant
     require(profile in ("protected","weak-control"),"unsupported native profile")
     request = step(stage,data,variant,plan_for(profile,pins(profile)).fingerprint)
-    command = [sys.executable,"-I","-B",str(ROOT/"worker.py"),str(db),data,execution,variant]
+    command = [sys.executable,"-I","-S","-B",str(ROOT/"worker.py"),str(db),data,execution,variant]
     options = dict(cwd=str(db.parent),stdin=subprocess.DEVNULL,
                    env={"SYSTEMROOT":os.environ.get("SYSTEMROOT",""),
                         "PATH":str(Path(sys.executable).parent)})
+    pin = store_pin(db,execution,original)
+    runtime.reserve(stage,execution,pin,image_digest(INITIAL),decision=stage=="reporter",control=stage=="editor")
     # A failed claim, recheck, launch or child permanently closes this sequence.
     with authority.enter(request,execution,lambda:store_pin(db,execution,original),
                          control=control) as (deadline,poll):
         # Recheck the exact executable and verified initial store after the
         # last potentially blocking host check. No target code has run yet.
+        runtime.mark(execution,"attempted")
         authority.preflight(plan_for(profile,pins(profile)).fingerprint)
         require(store_identity(db)==original,"initial store changed")
         store_pin(db,execution,original)
         if control is not None:
             control.check()
-        deadline = min(deadline,monotonic()+10)
-        require(monotonic()<deadline,"expired before dispatch")
-        with subprocess.Popen(command,**options,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
-            return _wait_for_worker(child,deadline,poll)
+        deadline = min(deadline,runtime.deadline,monotonic()+runtime.limits.worker_seconds)
+        def monitor():
+            runtime.check()
+            poll()
+            runtime.check()
+        with TemporaryFile() as output:
+            runtime.verify()
+            runtime.check()
+            if control is not None:
+                control.check()
+            require(store_identity(db)==original,"initial store changed")
+            require(monotonic()<deadline,"expired before dispatch")
+            with subprocess.Popen(command,**options,stdout=output,stderr=subprocess.DEVNULL) as child:
+                try:
+                    runtime.mark(execution,"started")
+                    proc = _wait_for_worker(child,deadline,monitor,output)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait()
+                    runtime.mark(execution,"stopped")
+    result = json.loads(proc.stdout)
+    require(type(result) is dict and set(result)=={"operation","decision","status","changed"}
+            and result["operation"]==request.operation,"worker contract")
+    runtime.mark(execution,"completed",output_bytes=len(proc.stdout))
+    return proc
 
 
 class Lab:
-    def __init__(self,root,plan,variant,authority):
+    def __init__(self,root,plan,variant,authority,runtime):
+        self.runtime=runtime
         self.authority=authority
         self.root=root;self.plan=plan;self.variant=variant
         self.files={};self.dispatched={};self.verified=set();self.cleaned=set();self.observations={};self.completed=set()
@@ -180,6 +274,7 @@ class Lab:
         require((st.st_dev,st.st_ino)==self.files[e.execution_id][:2] and st.st_nlink==1,"lab state replaced")
         return db
     def prepare(self,s,e,r):
+        self.runtime.check()
         self.authority.preflight(self.plan.fingerprint)
         db=create(self.root/refid(e.execution_id))
         self.files[e.execution_id]=store_identity(db)
@@ -201,14 +296,10 @@ class Lab:
         stage = "baseline" if e.phase is ExecutionPhase.BASELINE else "reporter"
         require(config is None or config=={},"unapproved native configuration")
         self.dispatched[e.execution_id]=data
-        proc=worker(db,data,e.execution_id,self.variant,authority=self.authority,stage=stage,
-                    original=self.files[e.execution_id],control=control)
+        worker(db,data,e.execution_id,self.variant,authority=self.authority,stage=stage,
+                    original=self.files[e.execution_id],control=control,runtime=self.runtime)
         control.check()
-        if proc.returncode!=0 or len(proc.stdout)>4096:
-            return rec.finish(ExecutionStatus.ERROR)
-        # Worker completion is not authorization evidence; readback decides that.
-        result=json.loads(proc.stdout)
-        require(type(result) is dict and set(result)=={"operation","decision","status","changed"},"worker contract")
+        # Completion is distinct from authorization evidence. Readback decides that.
         self.completed.add(e.execution_id)
         rec.record("lifecycle.end")
         return rec.finish(ExecutionStatus.COMPLETE)
@@ -251,20 +342,19 @@ class Lab:
                     return self.receipt(s,e,r,StateOperation.CLEANUP,False)
             elif e.execution_id not in self.observations or e.execution_id not in self.completed:
                 return self.receipt(s,e,r,StateOperation.CLEANUP,False)
-            # Delete only the exact freshly created database; no recursive cleanup.
-            if set(db.parent.iterdir())!={db}:
-                return self.receipt(s,e,r,StateOperation.CLEANUP,False)
-            db.unlink();db.parent.rmdir()
-            ok=not db.parent.exists()
-            if ok:self.cleaned.add(e.execution_id)
-            return self.receipt(s,e,r,StateOperation.CLEANUP,ok)
+            else:
+                require((rows,audit,changes)==expected_state("reporter",e.execution_id,
+                        self.variant=="weak-control"),"ambiguous final state")
+            restore(db,e.execution_id,self.files[e.execution_id],(rows,audit,changes),self.runtime)
+            self.cleaned.add(e.execution_id)
+            return self.receipt(s,e,r,StateOperation.CLEANUP,True)
         except (OSError,ValueError,sqlite3.Error):
             return self.receipt(s,e,r,StateOperation.CLEANUP,False)
 
 _STANDALONE = object()
 
 
-def qualify(output,variant="protected",*,authority=_STANDALONE):
+def qualify(output,variant="protected",*,authority=_STANDALONE,runtime=None,cancellation=None):
     require(variant in ("protected","weak-control"),"fixed lab modes only")
     output=Path(output).absolute();checked(output);output=output.resolve()
     source_root=ROOT.parents[1]
@@ -291,7 +381,12 @@ def qualify(output,variant="protected",*,authority=_STANDALONE):
         authority = admission.RunnerAuthority(p.fingerprint,steps(variant,runner_plan=p.fingerprint),current=current,
             claim=local_claim,issued=issued,expires=issued+30,deadline=monotonic()+30)
     require(type(authority) is admission.RunnerAuthority,"runner authority required")
-    lab=Lab(output,p,variant,authority)
+    if runtime is None:
+        runtime = accounting.Runtime(output/"runtime.json",authority.plan_sha256,LIMITS,cancellation=cancellation)
+    if cancellation is not None:
+        require(runtime.cancellation is None or runtime.cancellation is cancellation,"mixed cancellation")
+        runtime.cancellation = cancellation
+    lab=Lab(output,p,variant,authority,runtime)
     policy=Policy(p.identity.application_id,p.identity.environment,{OBJ.technique},
                   {p.resource},{"baseline","modify"},isolated=True)
     runner=AgenticRunner(None,identity=p.identity,techniques=[OBJ.id],budget=Budget(1,2,0,30),
@@ -300,14 +395,14 @@ def qualify(output,variant="protected",*,authority=_STANDALONE):
         state_adapter_mode="session",registry=Registry([ReviewUnit(gate)],knowledge=KnowledgeEngine([OBJ])),
         expectations=[p.expectation],capabilities=OBJ.capabilities,
         journal_path=output/"journal.sqlite",adapter=GuardedExecution(gate,lab))
-    report=runner.invoke(READ)
+    report=runner.invoke(READ,cancellation=cancellation)
     require(runner.journal.report(report["run_id"])==report,"journal readback mismatch")
     summary={"mode":"LIVE_SYNTHETIC_COMPONENT","actual_target_qualified":False,"official_support":False,
              "native_execution_authorized":False,"general_native_execution_authorized":False,
              "reference_lab_execution_performed":bool(lab.completed),
              "variant":variant,"run_id":report["run_id"],"component_status":report["status"],
              "component_results":report["results"],"native_invocations":len(lab.completed),"dispatch_attempts":len(lab.dispatched),
-             "baseline_verified":lab.baseline_ok,
+             "baseline_verified":lab.baseline_ok,"runtime":runtime.snapshot(),"runner_budget":report["budget"],
              "cleaned_resources":len(lab.cleaned),"independent_readback":lab.observations,
              "measurement":measured,"plan_digest":p.fingerprint,"envelope_digest":gate.envelope_digest,
              "security_verdict":None,"limitations":["Deterministic local reference component; no LangGraph or LLM",

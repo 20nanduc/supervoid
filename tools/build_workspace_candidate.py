@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.1rc17"
+VERSION = "0.2.1rc18"
 APP = "supervoid_application-0.1.0.dev18-py3-none-any.whl"
 APP_PIN = "45a1f5a31fc65d9f87089d2313892a7a33b01776d17fd0cb1f30ad6d63bcda29"
 INVENTORY = "7ad579d969f7452f145f214462d569b89a8a6acd71f1cf255bca149ebca8e920"
@@ -24,7 +24,7 @@ DEPS = {"fastapi":"0.141.1","uvicorn":"0.52.1","pyjwt":"2.13.0","cryptography":"
 # projects, host auth configuration, application connectors or arbitrary test tree.
 FILES = {
     "tools": "review_workspace.py review_store.py review_evidence.py named_review.py",
-    "examples/native_review_lab": "assess.py presentation.py review_app.py worker.py",
+    "examples/native_review_lab": "assess.py presentation.py review_app.py worker.py worker_limits.py",
     "supervoid-backend/tests": "fixture_assessments.py fixture_repository.py fixture_portal.py fixture_reports.py",
     "supervoid-backend/src/supervoid_engine_backend": (
         "__init__.py api.py assessment_api_candidate.py assessment_postgres_candidate.py assessments.py "
@@ -111,7 +111,7 @@ def wrapper(wheels, assets):
     files = dict(assets)
     for name in ("cli.py","__init__.py"):
         files["supervoid/"+name] = read(ROOT/"packages/supervoid/src/supervoid"/name)
-    for name in ("workspace.py","application_review.py","application_cli.py","application_issuer.py","review_plan.py","control_grant.py","native_authority.py","application_profile.py","auto_connect.py","lifecycle.py","capture.py","isolation.py"):
+    for name in ("workspace.py","application_review.py","application_cli.py","application_issuer.py","review_plan.py","control_grant.py","native_authority.py","runtime_budget.py","application_profile.py","auto_connect.py","lifecycle.py","capture.py","isolation.py"):
         files["supervoid/"+name] = read(ROOT/"packages/workspace-cli"/name)
     for folder,names in FILES.items():
         for name in names.split():

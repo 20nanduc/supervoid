@@ -9,6 +9,8 @@ def present(summary,raw):
     item=results[0] if len(results)==1 else {}
     verdict=item.get("verdict")
     if verdict not in ("PASS","FAIL","INCONCLUSIVE"):verdict=None
+    if summary["component_status"]!="COMPLETE" or summary["cleaned_resources"]!=2:
+        verdict=None
     execution=item.get("execution_id")
     readback=summary["independent_readback"].get(execution)
     # Core evaluation is authoritative only for its admitted component result.

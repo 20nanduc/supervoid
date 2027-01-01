@@ -417,6 +417,10 @@ class LivePreflightTests(AssessmentApiTests):
         report = self.named("show",work,aid)
         self.assertIsNone(report["security_verdict"])
         self.assertEqual(report["editor"]["after"],"REVIEWED")
+        self.assertEqual(report["runtime"]["counts"],dict(iterations=1,workflow_invocations=2,
+            controls=1,denied=0,attempted=3,started=3,stopped=3,completed=3,released=3,
+            provider_calls=0,spend=0,retries=0,resumes=0))
+        self.assertEqual(self.named("status",work,aid)["local_runtime"],"verified")
         self.assertEqual(report["evidence"]["history"]["updates"],[])
         self.assertEqual((item["schema_version"],report["schema_version"]),(2,2))
         summary = item["summary"]
@@ -516,7 +520,42 @@ class LivePreflightTests(AssessmentApiTests):
             record_claim(forged)
             with self.assertRaises(ValueError):
                 named_review.result(work,forged,report["editor"])
+        runtime_path = work/"runtime.json"
+        runtime = runtime_path.read_bytes()
+        for change in ("missing","started","restoration","stage","plan","control"):
+            altered = json.loads(runtime)
+            if change=="missing":
+                runtime_path.unlink()
+            else:
+                if change=="started":
+                    altered["counts"]["started"]=2
+                elif change=="restoration":
+                    altered["steps"][1]["restored_sha256"]="a"*64
+                elif change=="stage":
+                    altered["steps"].reverse()
+                elif change=="plan":
+                    altered["plan_sha256"]="1"*64
+                else:
+                    altered["steps"][2]["control"]=1
+                runtime_path.write_text(json.dumps(altered))
+            record_claim(report["plan"])
+            with self.assertRaises((ValueError,OSError)):
+                named_review.result(work,report["plan"],report["editor"])
+            runtime_path.write_bytes(runtime)
         old = deepcopy(report["plan"])
+        old.pop("runtime_limits")
+        old.pop("worker_limits")
+        old["schema_version"] = 4
+        record_claim(old)
+        with self.assertRaises(ValueError):
+            named_review.result(work,old,report["editor"])
+        # Recreate the historical component format, without mixing runtime receipts.
+        runtime_path.unlink()
+        component.pop("runtime")
+        component.pop("runner_budget")
+        path.write_text(json.dumps(component))
+        previous = named_review.result(work,old,report["editor"])
+        self.assertNotIn("runtime",previous)
         for key in ("connection","connection_source","objective_card","scope","runner_timeout_seconds"):
             old.pop(key)
         for version in (3,2,1):

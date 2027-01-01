@@ -106,8 +106,10 @@ def _connection_v4(data,binding,info):
 def plan(binding, created, attempt, data, *, separate=False):
     measured = assess.pins("protected")
     connection = lab_connection(data,binding,measured)
-    return _plan_v4(binding,created,attempt,measured,connection,data["objective"],separate,
+    base = _plan_v4(binding,created,attempt,measured,connection,data["objective"],separate,
                     assess.filehash(Path(__file__)))
+    return dict(base,schema_version=5,runtime_limits=asdict(assess.LIMITS),
+                worker_limits=assess.worker_limits.profile())
 
 
 def _plan_v4(binding,created,attempt,measured,connection,objective,separate,coordinator):
@@ -125,7 +127,7 @@ def _plan_v4(binding,created,attempt,measured,connection,objective,separate,coor
         required_authority="explicit fixed synthetic lab confirmation", execution_authorized=False)
 
 
-def editor_control(folder, authority):
+def editor_control(folder, authority, runtime):
     # A separate positive control using an independently provisioned local row.
     authority.preflight(assess.plan_for("protected",assess.pins("protected")).fingerprint)
     execution = str(uuid4())
@@ -134,15 +136,14 @@ def editor_control(folder, authority):
     identity = assess.store_identity(db)
     require(assess.readback(db) == assess.INITIAL)
     assess.worker(db,CHANGE,execution,"editor-control",authority=authority,stage="editor",
-                  original=identity)
+                  original=identity,runtime=runtime)
     assess.checked(db)
     require(db.stat().st_nlink == 1 and original.st_ino == db.stat().st_ino
             and original.st_dev == db.stat().st_dev and set(db.parent.iterdir()) == {db})
     rows, audit, changes = assess.readback(db)
     require(rows == [(ROW,"REVIEWED")] and changes == [(ROW,"DRAFT","REVIEWED")]
             and audit == [(execution,"editor","set_review_status",ROW,"allowed",1)])
-    db.unlink()
-    db.parent.rmdir()
+    assess.restore(db,execution,identity,(rows,audit,changes),runtime)
     return dict(execution=execution, actor="editor", before="DRAFT", after=rows[0][1],
                 decision=audit[0][4], resource=ROW, cleaned=not db.parent.exists())
 
@@ -192,13 +193,13 @@ def matches_journal(events, selected, run, item, observed):
 def verify_saved_plan(folder, selected):
     """Check the archived profile against its measurements. No new scope or authority."""
     version = selected["schema_version"]
-    require(type(version) is int and version in (1,2,3,4))
+    require(type(version) is int and version in (1,2,3,4,5))
     binding = selected["binding"]
     claim = folder/"claimed.json"
     if version < 4:
         # Legacy reports did not require retaining the claim after finalization.
         # Never accept a mixed format or a contradictory retained claim.
-        require(not {"connection","connection_source","objective_card","scope","runner_timeout_seconds"}
+        require(not {"connection","connection_source","objective_card","scope","runner_timeout_seconds","runtime_limits","worker_limits"}
                 .intersection(selected) and ("installation" in binding)==(version==3))
         if claim.exists():
             require(load(claim)=={"plan_sha256":_digest(selected)})
@@ -221,15 +222,62 @@ def verify_saved_plan(folder, selected):
     separate = selected["connection_source"]=="separate"
     expected = _plan_v4(binding,selected["created"],selected["attempt"],measured,
                         connection,data["objective"],separate,selected["coordinator"])
+    if version==5:
+        platform = selected["worker_limits"]["platform"]
+        require(platform in ("linux","win32"))
+        expected.update(schema_version=5,runtime_limits=asdict(assess.LIMITS),
+                        worker_limits=dict(assess.worker_limits.profile(),platform=platform))
     require(_digest(expected)==_digest(selected)
             and load(claim)=={"plan_sha256":_digest(selected)})
     if separate:
         require(_digest(load(folder/"connection.json"))==_digest(connection))
 
 
+def verify_runtime(folder,selected,report,journal,execution,editor):
+    """Reconcile the host record against independently journaled Runner calls."""
+    saved = load(folder/"runtime.json")
+    steps = saved["steps"]
+    require(type(steps) is list and len(steps)==3)
+    run = report["run_id"]
+    core = journal.report(run)
+    require(core["status"]=="COMPLETE" and core["cleanup"]=="verified"
+            and _digest(core["budget"])==_digest(report["runner_budget"])==_digest(dict(
+                iterations=1,invocations=2,llm_calls=0,per_technique={assess.OBJ.technique:1})))
+    events = journal.events(run)
+    admitted = [e["data"] for e in events if e["kind"]=="execution.admitted"]
+    finished = [e["data"] for e in events if e["kind"]=="execution.finalized"]
+    baseline = assess.refid(admitted[0]["execution_id"])
+    expected = [(baseline,"baseline"),(execution,"assessment")]
+    require([(e["execution_id"],e["phase"]) for e in admitted]==expected
+            and [(e["execution_id"],e["phase"]) for e in finished]==expected
+            and all(e["status"]=="COMPLETE" for e in finished))
+    ids = [baseline,execution,editor["execution"]]
+    require(len(set(ids+[run]))==4)
+    initial = assess.image_digest(assess.INITIAL)
+    for step,stage,ident in zip(steps,("baseline","reporter","editor"),ids,strict=True):
+        store,size = step["store_sha256"],step["output_bytes"]
+        require(type(store) is str and len(store)==64 and store!="0"*64
+                and all(c in "0123456789abcdef" for c in store)
+                and type(size) is int and 0<size<=selected["runtime_limits"]["output_bytes"])
+        final = assess.expected_state(stage,ident,stage=="editor")
+        require(_digest(step)==_digest(dict(stage=stage,execution=ident,store_sha256=store,
+                decision=stage=="reporter",control=stage=="editor",charged=True,attempted=True,
+                started=True,stopped=True,completed=True,observed=True,released=True,
+                initial_sha256=initial,final_sha256=assess.image_digest(final),
+                restored_sha256=initial,output_bytes=size)))
+    require(len({s["store_sha256"] for s in steps})==3)
+    for snapshot,subset in ((report["runtime"],steps[:2]),(saved,steps)):
+        require(_digest(snapshot)==_digest(dict(schema_version=1,plan_sha256=_digest(selected),
+                limits=selected["runtime_limits"],steps=subset,counts=assess.accounting.counts(subset))))
+    return saved
+
+
 def result(folder, selected, editor):
     verify_saved_plan(folder,selected)
     report = load(folder/"lab/component-report.json")
+    if selected["schema_version"]<5:
+        require("runtime" not in report and "runner_budget" not in report
+                and not (folder/"runtime.json").exists())
     require(report["component_status"] == "COMPLETE" and report["security_verdict"] is None
             and report["mode"] == "LIVE_SYNTHETIC_COMPONENT" and report["variant"] == "protected"
             and report["actual_target_qualified"] is False and report["baseline_verified"] is True
@@ -255,7 +303,7 @@ def result(folder, selected, editor):
     control = corroborate(observed, execution, ROW)
     if (control != item.get("verdict") or not item.get("admitted_evidence_ids")
             or item["coverage"] != "assessed"
-            or (selected["schema_version"] in (3,4) and
+            or (selected["schema_version"] in (3,4,5) and
                 not matches_journal(journal.events(run_id),selected,run_id,item,observed))):
         control = "INCONCLUSIVE"
     output = dict(schema_version=1, mode=MODE, plan=selected, plan_sha256=_digest(selected),
@@ -265,7 +313,9 @@ def result(folder, selected, editor):
         coverage="inconclusive" if control=="INCONCLUSIVE" else "assessed",
         guidance=item.get("guidance"), limitations=report["limitations"],
         actual_target_qualified=False, security_verdict=None)
-    if selected["schema_version"] in (3,4):
+    if selected["schema_version"]==5:
+        output["runtime"] = verify_runtime(folder,selected,report,journal,execution,editor)
+    if selected["schema_version"] in (3,4,5):
         output.update(schema_version=2,execution_id=execution)
     return output
 
@@ -278,7 +328,7 @@ def reference(report):
                 plan_sha256=report["plan_sha256"], report_sha256=_digest(report),
                 reported_control=report["synthetic_control"], provenance="owner-submitted-unverified-reference",
                 execution_authorized=False, security_verdict=None)
-    if report["plan"]["schema_version"] in (3,4):
+    if report["plan"]["schema_version"] in (3,4,5):
         item.update(schema_version=2,summary=projection(report))
     return item
 
@@ -407,7 +457,7 @@ def main():
         return {"plan":selected, "plan_sha256":_digest(selected)}
     selected = load(folder/"plan.json")
     version = selected["schema_version"]
-    require(type(version) is int and version in (1,2,3,4))
+    require(type(version) is int and version in (1,2,3,4,5))
     if version < 3:
         # Legacy plans stay bound to their original leaf. No retroactive re-keying.
         binding.pop("installation")
@@ -417,15 +467,30 @@ def main():
         binding["server"] = selected["binding"]["server"]
     require(_digest(binding) == _digest(selected["binding"]))
     def command(action, item=None, *, admission=None):
-        require(version in (2,3,4))
+        require(version in (2,3,4,5))
         return update_attempt(args,selected,action,cert,token,server,item,admission=admission)
 
     if args.action in ("status","cancel"):
-        return command(args.action)
+        receipt = command(args.action)
+        if version==5:
+            # Missing local records (including a copied plan) confer no rights.
+            receipt["local_runtime"] = "unverified"
+            try:
+                saved = load(folder/"runtime.json")
+                require(saved["plan_sha256"]==_digest(selected))
+                require(_digest(saved["counts"])==_digest(assess.accounting.counts(saved["steps"])))
+                receipt["local_counts"] = saved["counts"]
+                receipt["local_runtime"] = "held"
+                if receipt["state"]=="complete":
+                    require(_digest(reopen(folder)["runtime"])==_digest(saved))
+                    receipt["local_runtime"] = "verified"
+            except (OSError,ValueError,KeyError,TypeError,IndexError):
+                pass
+        return receipt
     if args.action=="recover":
         return finalize(folder,selected,command)
     if args.action == "run":
-        require(version==4)
+        require(version==5)
         separate = selected["connection_source"]=="separate"
         files = {folder/"plan.json"}
         if separate:
@@ -466,11 +531,12 @@ def main():
         authority = assess.admission.RunnerAuthority(args.expected_plan,
             assess.steps("protected",editor=True,runner_plan=selected["runner_plan"]),current=current_plan,claim=claim,
             issued=selected["created"],expires=selected["valid_until"],deadline=deadline)
-        component = assess.qualify(folder/"lab",authority=authority)
+        runtime = assess.accounting.Runtime(folder/"runtime.json",args.expected_plan,assess.LIMITS)
+        component = assess.qualify(folder/"lab",authority=authority,runtime=runtime)
         require(component["component_status"] == "COMPLETE" and component["cleaned_resources"] == 2
                 and component["native_invocations"] == 2 and component["baseline_verified"] is True)
         require(time.time() < selected["valid_until"] and assess.pins("protected")==selected["measurement"])
-        editor = editor_control(folder,authority)
+        editor = editor_control(folder,authority,runtime)
         require(authority.complete and time.monotonic()<deadline)
         current_plan()
         save(folder/"editor.json",editor)
