@@ -161,6 +161,7 @@ class LabAttempt:
     created: int
     action: str
     reference_sha256: str | None = None
+    admission_sha256: str | None = None
 
     def __post_init__(self):
         uuid4_text(self.attempt_id)
@@ -169,6 +170,11 @@ class LabAttempt:
                                        "complete","cancel","status")
                 or (self.action == "complete") != (self.reference_sha256 is not None)):
             raise Invalid("invalid lab step")
+        if self.admission_sha256 is not None:
+            if (self.action not in ("baseline","reporter","editor","status")
+                    or type(self.admission_sha256) is not str or self.admission_sha256=="0"*64
+                    or not re.fullmatch("[0-9a-f]{64}",self.admission_sha256)):
+                raise Invalid("invalid admission")
         for value in (self.plan_sha256, self.draft_sha256, self.plan_sha256 if self.reference_sha256 is None else self.reference_sha256):
             if type(value) is not str or not re.fullmatch("[0-9a-f]{64}",value):
                 raise Invalid("invalid digest")
@@ -180,6 +186,8 @@ class LabAttempt:
             raise Invalid()
         if body.get("action") == "complete":
             fields.add("reference_sha256")
+        if body.get("admission_sha256") is not None:
+            fields.add("admission_sha256")
         if set(body) != fields:
             raise Invalid()
         return cls(**body)
@@ -187,5 +195,6 @@ class LabAttempt:
     def receipt(self, state):
         if state not in ("registered","claimed","baseline","reporter","editor","complete","cancelled","expired"):
             raise Invalid("invalid attempt state")
-        return {"attempt_id":self.attempt_id, "plan_sha256":self.plan_sha256,
+        extra = {} if self.admission_sha256 is None else {"admission_sha256":self.admission_sha256}
+        return {**extra,"attempt_id":self.attempt_id, "plan_sha256":self.plan_sha256,
                 "state":state, "valid_until":self.created+300, "execution_authorized":False}

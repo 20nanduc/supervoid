@@ -81,7 +81,7 @@ class NativeLabTests(unittest.TestCase):
         self.assertEqual(r["dispatch_attempts"],0)
         self.assertFalse(any(x.get("verdict") in ("PASS","FAIL") for x in r["component_results"]))
     def test_worker_failure_preserves_state(self):
-        with patch.object(assess.subprocess,"run",return_value=subprocess.CompletedProcess([],1,b"",b"")):
+        with patch.object(assess.subprocess,"Popen",side_effect=OSError("launch refused")):
             r=assess.qualify(self.root/"failed")
         self.assertNotEqual(r["component_status"],"COMPLETE")
         self.assertEqual(r["native_invocations"],0)

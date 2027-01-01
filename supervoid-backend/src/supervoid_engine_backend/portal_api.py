@@ -199,7 +199,16 @@ def build_portal_app(*,human=None,projects=None,reports=None,portal=None,objecti
                             if (command.draft_sha256 != digest(draft.public())
                                     or command.attempt_id in (project_id,assessment_id)):
                                 raise Invalid()
-                            state = repository.lab_attempt(principal,draft,command)
+                            if command.admission_sha256 is None:
+                                state = repository.lab_attempt(principal,draft,command)
+                            else:
+                                # A legacy store must never merely echo the caller's digest.
+                                guarded = getattr(repository,"lab_admission",None)
+                                if not callable(guarded):
+                                    raise Invalid()
+                                state,stored = guarded(principal,draft,command)
+                                if stored!=command.admission_sha256:
+                                    raise Conflict()
                             return {"challenge":challenges[0], "attempt":command.receipt(state)}
                         item = validate_reference(body,draft)
                         if repository.submit_lab(principal,draft,item) != item:

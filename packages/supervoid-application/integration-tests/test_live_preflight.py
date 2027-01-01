@@ -748,6 +748,36 @@ class LivePreflightTests(AssessmentApiTests):
                 self.assertEqual(client.post("/api/v1/session/logout").status_code,200)
                 self.assertEqual(client.get(history).status_code,401)
 
+    def test_native_stage_is_bound_to_the_claimed_request(self):
+        record = self.create_draft()
+        path = self.path+"/"+record["assessment_id"]+"/lab-attempts"
+        body = dict(attempt_id=str(uuid4()),created=int(time.time()),plan_sha256="1"*64,
+                    draft_sha256=portal_preflight._digest(record))
+        headers = self.headers() | {"X-Supervoid-Challenge":"a"*64}
+        with closing(TestClient(self.gate(),base_url=ORIGIN.replace("http:","https:"))) as client:
+            def send(action,code=200,**fields):
+                response = client.post(path,json=dict(body,action=action,**fields),headers=headers)
+                self.assertEqual(response.status_code,code,response.text)
+                if code==200:
+                    result = response.json()["attempt"]
+                    self.assertIs(result["execution_authorized"],False)
+                    self.assertEqual(result.get("admission_sha256"),fields.get("admission_sha256"))
+            send("register")
+            send("claim",400,admission_sha256="a"*64)
+            send("claim")
+            for bad in (False,None,"0"*64,"bad"):
+                send("baseline",400,admission_sha256=bad)
+            send("baseline",admission_sha256="a"*64)
+            send("baseline",409,admission_sha256="a"*64)
+            send("status",409,admission_sha256="b"*64)
+            send("status",admission_sha256="a"*64)
+            send("reporter",409)
+            send("reporter",admission_sha256="b"*64)
+            send("status",409,admission_sha256="a"*64)
+            send("cancel")
+            send("status",409,admission_sha256="b"*64)
+            send("editor",409,admission_sha256="c"*64)
+
     def test_attempt_owner_access_revocation_and_order(self):
         record = self.create_draft()
         aid = record["assessment_id"]

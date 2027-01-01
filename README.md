@@ -1,6 +1,6 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc16** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc17** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 The [offline installer](docs/WORKSPACE_INSTALL.md#check-a-separate-langgraph-test-environment)
 can compare an existing test environment and install the optional LangGraph

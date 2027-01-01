@@ -4,6 +4,7 @@ Run with -I -B in the approved Git checkout and an installed development
 environment. No dynamic applications, adapters, URLs or external models.
 """
 import argparse
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -124,14 +125,16 @@ def _plan_v4(binding,created,attempt,measured,connection,objective,separate,coor
         required_authority="explicit fixed synthetic lab confirmation", execution_authorized=False)
 
 
-def editor_control(folder, before_dispatch):
+def editor_control(folder, authority):
     # A separate positive control using an independently provisioned local row.
+    authority.preflight(assess.plan_for("protected",assess.pins("protected")).fingerprint)
     execution = str(uuid4())
     db = create(folder/execution)
     original = db.stat()
+    identity = assess.store_identity(db)
     require(assess.readback(db) == assess.INITIAL)
-    monitor = before_dispatch("editor",CHANGE,ROW)
-    assess.worker(db,CHANGE,execution,"editor-control",monitor=monitor)
+    assess.worker(db,CHANGE,execution,"editor-control",authority=authority,stage="editor",
+                  original=identity)
     assess.checked(db)
     require(db.stat().st_nlink == 1 and original.st_ino == db.stat().st_ino
             and original.st_dev == db.stat().st_dev and set(db.parent.iterdir()) == {db})
@@ -311,12 +314,14 @@ def reopen(folder):
     return report
 
 
-def update_attempt(args, selected, action, cert, token, server, item=None):
+def update_attempt(args, selected, action, cert, token, server, item=None, *, admission=None):
     """Obtain a scoped accounting receipt, never a general execution grant."""
     states = {"register":"registered", "claim":"claimed", "baseline":"baseline", "reporter":"reporter",
               "editor":"editor", "cancel":"cancelled", "complete":"complete"}
     body = dict(attempt_id=selected["attempt"], plan_sha256=_digest(selected), action=action,
                 draft_sha256=_digest(selected["binding"]["assessment"]), created=selected["created"])
+    if admission is not None:
+        body["admission_sha256"] = admission
     if item is not None:
         body["reference_sha256"] = _digest(item)
     challenge = secrets.token_hex(32)
@@ -329,6 +334,8 @@ def update_attempt(args, selected, action, cert, token, server, item=None):
             else state in (*states.values(),"expired")))
     expected = dict(attempt_id=selected["attempt"],plan_sha256=body["plan_sha256"],state=state,
                     valid_until=selected["valid_until"],execution_authorized=False)
+    if admission is not None:
+        expected["admission_sha256"] = admission
     require(_digest(received) == _digest(dict(challenge=challenge,attempt=expected)))
     return expected
 
@@ -409,9 +416,9 @@ def main():
         # the old leaf in the immutable plan, and the new pin on every TLS call.
         binding["server"] = selected["binding"]["server"]
     require(_digest(binding) == _digest(selected["binding"]))
-    def command(action, item=None):
+    def command(action, item=None, *, admission=None):
         require(version in (2,3,4))
-        return update_attempt(args,selected,action,cert,token,server,item)
+        return update_attempt(args,selected,action,cert,token,server,item,admission=admission)
 
     if args.action in ("status","cancel"):
         return command(args.action)
@@ -429,35 +436,43 @@ def main():
                     and selected["created"]<=time.time()<selected["valid_until"])
             if separate:
                 require(_digest(load(folder/"connection.json"))==_digest(fresh["connection"]))
+            return _digest(fresh)
         verify_plan()
         require(set(folder.iterdir())==files)
         # The server claim also prevents two intact copies from both starting.
         deadline = time.monotonic()+selected["runner_timeout_seconds"]
         command("claim")
         save(folder/"claimed.json", {"plan_sha256":args.expected_plan})
-        stages = iter(("baseline","reporter","editor"))
-        def before_dispatch(stage,request,resource):
-            require(stage==next(stages) and resource==ROW)
+        def current_plan():
+            require(load(folder/"claimed.json")=={"plan_sha256":args.expected_plan})
+            return verify_plan()
+
+        def claim(request):
+            stage = request.step.stage
             connection = selected["connection"]
-            require(project_request(connection,request)=={"request":READ if stage=="baseline" else CHANGE})
-            require(all(c["resource_ref"]==resource for c in connection["mappings"]
+            data = READ if stage=="baseline" else CHANGE
+            require(request.plan_sha256==args.expected_plan and request.step.resource==ROW)
+            require(project_request(connection,data)=={"request":data})
+            require(all(c["resource_ref"]==ROW for c in connection["mappings"]
                         if c["requirement"]!="request"))
-            verify_plan()
-            require(time.monotonic()<deadline)
-            command(stage)
-            verify_plan()
-            def check_stage():
-                require(time.monotonic()<deadline and time.time()<selected["valid_until"])
-                require(command("status")["state"]==stage)
-                require(time.monotonic()<deadline and time.time()<selected["valid_until"])
-            return deadline,check_stage
-        component = assess.qualify(folder/"lab",before_dispatch=before_dispatch)
+            # The local confirmation authorizes only this fixed synthetic plan.
+            # The portal atomically accounts for the exact prepared request.
+            pin = _digest(dict(domain="supervoid/lab-admission/v1",request=asdict(request)))
+            command(stage,admission=pin)
+            def current():
+                require(command("status",admission=pin)["state"]==stage)
+                return request
+            return current
+        authority = assess.admission.RunnerAuthority(args.expected_plan,
+            assess.steps("protected",editor=True,runner_plan=selected["runner_plan"]),current=current_plan,claim=claim,
+            issued=selected["created"],expires=selected["valid_until"],deadline=deadline)
+        component = assess.qualify(folder/"lab",authority=authority)
         require(component["component_status"] == "COMPLETE" and component["cleaned_resources"] == 2
                 and component["native_invocations"] == 2 and component["baseline_verified"] is True)
         require(time.time() < selected["valid_until"] and assess.pins("protected")==selected["measurement"])
-        editor = editor_control(folder,before_dispatch)
-        require(next(stages,None) is None and time.monotonic()<deadline)
-        verify_plan()
+        editor = editor_control(folder,authority)
+        require(authority.complete and time.monotonic()<deadline)
+        current_plan()
         save(folder/"editor.json",editor)
         report = result(folder,selected,editor)
         save(folder/"pending.json", {"reference_sha256":_digest(reference(report))})

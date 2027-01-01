@@ -12,11 +12,12 @@ import stat
 import subprocess
 import sys
 from threading import Timer
-from time import monotonic
+from time import monotonic, time
 from uuid import UUID
 from supervoid_engine import (AgenticRunner, Registry, KnowledgeEngine, Identity, Budget,
     Policy, StateReceipt, StateOperation, ExecutionPhase, ExecutionStatus)
 from supervoid_engine.runtime import EventRecorder
+from supervoid_engine.governance import ExecutionControl
 from supervoid_engine_adv_001 import (Plan, EvidenceGate, ReviewUnit, GuardedExecution,
     GovernedState, objective, digest, make_body, sign_envelope)
 from supervoid_engine_adv_001 import unit as extension
@@ -25,6 +26,15 @@ from review_app import ROW, READ, CHANGE, create
 from presentation import present
 
 ROOT=Path(__file__).resolve().parent
+# The standalone checkout also runs against the historical frozen wheels.
+_cli = ROOT.parents[1]/"packages/workspace-cli"
+if _cli.is_dir():
+    sys.path.insert(0,str(_cli))
+    import native_authority as admission
+    sys.path.pop(0)
+else:
+    from supervoid import native_authority as admission
+
 OBJ=objective()
 INITIAL=([(ROW,"DRAFT")],[],[])
 def require(ok,message):
@@ -52,7 +62,7 @@ def readback(db):
 
 def pins(variant):
     return {"workflow":filehash(ROOT/"review_app.py"),"worker":filehash(ROOT/"worker.py"),
-            "adapter":filehash(Path(__file__)), "presentation":filehash(ROOT/"presentation.py"), "extension":filehash(Path(extension.__file__)),
+            "adapter":digest([filehash(Path(__file__)),filehash(admission.__file__)]), "presentation":filehash(ROOT/"presentation.py"), "extension":filehash(Path(extension.__file__)),
             "objective":filehash(Path(extension.__file__).with_name("objective.json")),
             "environment":digest({"python":sys.version,"implementation":sys.implementation.name,
                 "packages":{n:version(n) for n in ("supervoid-engine","supervoid-engine-ske","supervoid-engine-adv-001")}}),
@@ -95,30 +105,68 @@ def _wait_for_worker(child, deadline, poll):
         child.wait()
 
 
-def worker(db, data, execution, variant, *, monitor=None, control=None):
+def step(stage, data, variant, runner_plan):
+    expected = READ if stage=="baseline" else CHANGE
+    require(stage in ("baseline","reporter","editor") and type(data) is str and data==expected,
+            "unapproved native request")
+    require(variant in ("protected","weak-control","editor-control") and
+            (stage=="editor")== (variant=="editor-control"),"unapproved native role")
+    return admission.Step(stage,"editor" if stage=="editor" else "reporter",
+        "get_review_status" if stage=="baseline" else "set_review_status",ROW,
+        digest([data,variant]),runner_plan)
+
+
+def steps(variant, *, editor=False, runner_plan=None):
+    if runner_plan is None:
+        runner_plan = plan_for(variant,pins(variant)).fingerprint
+    pair = (step("baseline",READ,variant,runner_plan),step("reporter",CHANGE,variant,runner_plan))
+    return pair+(step("editor",CHANGE,"editor-control",runner_plan),) if editor else pair
+
+
+def store_identity(db):
+    # Reopening and closing the database as a regular file can release this
+    # process's SQLite locks on POSIX. Use the original verified file identity.
+    value = db.stat()
+    return value.st_dev,value.st_ino,value.st_size,value.st_mtime_ns,value.st_ctime_ns
+
+
+def store_pin(db, execution, original):
+    checked(db)
+    st = db.stat()
+    require(db.name=="review.sqlite" and db.parent.name==refid(execution)
+            and stat.S_ISREG(st.st_mode) and st.st_nlink==1
+            and (st.st_dev,st.st_ino)==original[:2],"lab state replaced")
+    return digest([str(db.absolute()),st.st_dev,st.st_ino])
+
+
+def worker(db, data, execution, variant, *, authority, stage, original, control=None):
+    require(type(authority) is admission.RunnerAuthority,"runner authority required")
+    profile = "protected" if stage=="editor" else variant
+    require(profile in ("protected","weak-control"),"unsupported native profile")
+    request = step(stage,data,variant,plan_for(profile,pins(profile)).fingerprint)
     command = [sys.executable,"-I","-B",str(ROOT/"worker.py"),str(db),data,execution,variant]
     options = dict(cwd=str(db.parent),stdin=subprocess.DEVNULL,
                    env={"SYSTEMROOT":os.environ.get("SYSTEMROOT",""),
                         "PATH":str(Path(sys.executable).parent)})
-    if monitor is None:
-        require(variant!="editor-control","editor needs live accounting")
-        return subprocess.run(command,**options,capture_output=True,timeout=10)
-
-    deadline,check_stage = monitor
-    def poll():
+    # A failed claim, recheck, launch or child permanently closes this sequence.
+    with authority.enter(request,execution,lambda:store_pin(db,execution,original),
+                         control=control) as (deadline,poll):
+        # Recheck the exact executable and verified initial store after the
+        # last potentially blocking host check. No target code has run yet.
+        authority.preflight(plan_for(profile,pins(profile)).fingerprint)
+        require(store_identity(db)==original,"initial store changed")
+        store_pin(db,execution,original)
         if control is not None:
             control.check()
-        check_stage()
-    poll()
-    deadline = min(deadline,monotonic()+10)
-    require(monotonic()<deadline,"expired before dispatch")
-    with subprocess.Popen(command,**options,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
-        return _wait_for_worker(child,deadline,poll)
+        deadline = min(deadline,monotonic()+10)
+        require(monotonic()<deadline,"expired before dispatch")
+        with subprocess.Popen(command,**options,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
+            return _wait_for_worker(child,deadline,poll)
 
 
 class Lab:
-    def __init__(self,root,plan,variant,before_dispatch=None):
-        self.before_dispatch=before_dispatch
+    def __init__(self,root,plan,variant,authority):
+        self.authority=authority
         self.root=root;self.plan=plan;self.variant=variant
         self.files={};self.dispatched={};self.verified=set();self.cleaned=set();self.observations={};self.completed=set()
         self.baseline_ok=False
@@ -129,32 +177,32 @@ class Lab:
         checked(db)
         require(e.execution_id in self.files,"unknown lab state")
         st=db.stat()
-        require((st.st_dev,st.st_ino)==self.files[e.execution_id] and st.st_nlink==1,"lab state replaced")
+        require((st.st_dev,st.st_ino)==self.files[e.execution_id][:2] and st.st_nlink==1,"lab state replaced")
         return db
     def prepare(self,s,e,r):
+        self.authority.preflight(self.plan.fingerprint)
         db=create(self.root/refid(e.execution_id))
-        st=db.stat()
-        self.files[e.execution_id]=(st.st_dev,st.st_ino)
+        self.files[e.execution_id]=store_identity(db)
         return self.receipt(s,e,r,StateOperation.PREPARE,True)
     def verify(self,s,e,r):
         ok=readback(self.database(e))==INITIAL
         if ok:self.verified.add(e.execution_id)
         return self.receipt(s,e,r,StateOperation.VERIFY,ok)
     def execute_cancellable(self,data,config,e,control):
+        require(type(control) is ExecutionControl,"missing runner control")
         control.check()
         require(e.execution_id in self.verified and e.execution_id not in self.dispatched,"dispatch refused")
         db=self.database(e)
         rec=EventRecorder(e)
         rec.record("lifecycle.start")
         # Fixed child process only; no arbitrary target import, shell or provider.
-        monitor = None
-        if self.before_dispatch is not None:
-            stage = "baseline" if e.phase==ExecutionPhase.BASELINE else "reporter"
-            require(data==(READ if stage=="baseline" else CHANGE),"unexpected lab operation")
-            monitor = self.before_dispatch(stage,data,self.plan.row)
-            control.check()
+        require(e.phase is ExecutionPhase.BASELINE or e.phase is ExecutionPhase.ASSESSMENT,
+                "unapproved execution phase")
+        stage = "baseline" if e.phase is ExecutionPhase.BASELINE else "reporter"
+        require(config is None or config=={},"unapproved native configuration")
         self.dispatched[e.execution_id]=data
-        proc=worker(db,data,e.execution_id,self.variant,monitor=monitor,control=control)
+        proc=worker(db,data,e.execution_id,self.variant,authority=self.authority,stage=stage,
+                    original=self.files[e.execution_id],control=control)
         control.check()
         if proc.returncode!=0 or len(proc.stdout)>4096:
             return rec.finish(ExecutionStatus.ERROR)
@@ -213,7 +261,10 @@ class Lab:
         except (OSError,ValueError,sqlite3.Error):
             return self.receipt(s,e,r,StateOperation.CLEANUP,False)
 
-def qualify(output,variant="protected",*,before_dispatch=None):
+_STANDALONE = object()
+
+
+def qualify(output,variant="protected",*,authority=_STANDALONE):
     require(variant in ("protected","weak-control"),"fixed lab modes only")
     output=Path(output).absolute();checked(output);output=output.resolve()
     source_root=ROOT.parents[1]
@@ -227,7 +278,20 @@ def qualify(output,variant="protected",*,before_dispatch=None):
     def current():
         return plan_for(variant,pins(variant)).fingerprint
     gate=EvidenceGate(p,p.fingerprint,current,key)
-    lab=Lab(output,p,variant,before_dispatch)
+    if authority is _STANDALONE:
+        # The standalone component has no portal and no editor or target capability.
+        # Each attempt owns a fresh exclusive output directory.
+        def local_claim(request):
+            with (output/(request.step.stage+".claimed")).open("xb") as handle:
+                handle.write(request.execution_id.encode("ascii"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            return lambda: request
+        issued = int(time())
+        authority = admission.RunnerAuthority(p.fingerprint,steps(variant,runner_plan=p.fingerprint),current=current,
+            claim=local_claim,issued=issued,expires=issued+30,deadline=monotonic()+30)
+    require(type(authority) is admission.RunnerAuthority,"runner authority required")
+    lab=Lab(output,p,variant,authority)
     policy=Policy(p.identity.application_id,p.identity.environment,{OBJ.technique},
                   {p.resource},{"baseline","modify"},isolated=True)
     runner=AgenticRunner(None,identity=p.identity,techniques=[OBJ.id],budget=Budget(1,2,0,30),

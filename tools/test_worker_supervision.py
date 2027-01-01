@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -25,9 +25,20 @@ class WorkerSupervision(unittest.TestCase):
         conn.execute("BEGIN EXCLUSIVE")
         return conn
 
+    def authority(self,steps,claim,seconds=5):
+        now = int(time())
+        return assess.admission.RunnerAuthority("a"*64,steps,current=lambda:"a"*64,
+            claim=claim,issued=now,expires=now+30,deadline=monotonic()+seconds)
+
     def worker(self,poll,seconds=5):
-        return assess.worker(self.db,CHANGE,self.execution,"protected",
-                             monitor=(monotonic()+seconds,poll))
+        def claim(request):
+            def check():
+                poll()
+                return request
+            return check
+        return assess.worker(self.db,CHANGE,self.execution,"protected",stage="reporter",
+            original=assess.store_identity(self.db),
+            authority=self.authority([assess.steps("protected")[1]],claim,seconds))
 
     def test_refusal_before_start(self):
         with patch.object(assess.subprocess,"Popen") as start:
@@ -35,10 +46,11 @@ class WorkerSupervision(unittest.TestCase):
                 raise TimeoutError()
             with self.assertRaises(TimeoutError):
                 self.worker(expired)
-            with self.assertRaises(ValueError):
+            with self.assertRaises(TimeoutError):
                 self.worker(lambda:None,seconds=-1)
             with self.assertRaises(ValueError):
-                assess.worker(self.db,CHANGE,self.execution,"editor-control")
+                assess.worker(self.db,CHANGE,self.execution,"editor-control",stage="editor",
+                              original=None,authority=None)
             start.assert_not_called()
 
     def test_cancel_during_write_wait_stops_and_reaps_child(self):
@@ -85,22 +97,27 @@ class WorkerSupervision(unittest.TestCase):
 
     def test_editor_control_is_separate_and_accounted_for(self):
         seen = []
-        def permit(stage,data,resource):
-            self.assertEqual((stage,data,resource),("editor",CHANGE,review.ROW))
-            return monotonic()+8,lambda:seen.append(1)
-        result = review.editor_control(self.root,permit)
+        step = assess.steps("protected",editor=True)[2]
+        def permit(request):
+            self.assertEqual(request.step,step)
+            def check():
+                seen.append(1)
+                return request
+            return check
+        authority = self.authority([step],permit)
+        result = review.editor_control(self.root,authority)
         self.assertGreaterEqual(len(seen),2)
         self.assertTrue(result["cleaned"])
         self.assertEqual(result["after"],"REVIEWED")
         with self.assertRaises(ValueError):
-            assess.worker(self.db,READ,self.execution,"editor-control",monitor=(monotonic()+5,lambda:None))
+            assess.worker(self.db,READ,self.execution,"editor-control",stage="editor",original=None,authority=authority)
 
     def test_approved_stages_reach_existing_journal(self):
         stages = []
-        def before(stage,data,resource):
-            stages.append(stage)
-            return monotonic()+8,lambda:None
-        result = assess.qualify(self.root/"qualification",before_dispatch=before)
+        def before(request):
+            stages.append(request.step.stage)
+            return lambda:request
+        result = assess.qualify(self.root/"qualification",authority=self.authority(assess.steps("protected"),before))
         self.assertEqual(stages,["baseline","reporter"])
         self.assertEqual(result["native_invocations"],2)
         self.assertEqual(result["cleaned_resources"],2)
@@ -108,12 +125,12 @@ class WorkerSupervision(unittest.TestCase):
 
     def test_interrupted_worker_keeps_state_and_stops_following_stage(self):
         stages = []
-        def before(stage,data,resource):
-            stages.append(stage)
+        def before(request):
+            stages.append(request.step.stage)
             def revoked():
                 raise PermissionError()
-            return monotonic()+5,revoked
-        result = assess.qualify(self.root/"interrupted",before_dispatch=before)
+            return revoked
+        result = assess.qualify(self.root/"interrupted",authority=self.authority(assess.steps("protected"),before))
         self.assertEqual(stages,["baseline"])
         self.assertEqual(result["native_invocations"],0)
         self.assertEqual(result["cleaned_resources"],0)

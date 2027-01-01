@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 import venv
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.2.1rc16"
+VERSION = "0.2.1rc17"
 INTERNAL = {"supervoid","supervoid_engine","supervoid_engine_ske","supervoid_engine_adv_001",
             "supervoid_engine_integration","supervoid_engine_admission","supervoid_engine_offline",
             "supervoid_engine_dev","supervoid_application"}

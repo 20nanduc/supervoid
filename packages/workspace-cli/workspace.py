@@ -28,7 +28,7 @@ HELP = """Supervoid local workspace · I01 development candidate
   supervoid assessment evidence {pins,register,ingest,show,sync} --help
 
 Workspace init and resume start the local portal in a private terminal.
-Use login, open, policy (v5 only) or stop at the prompt. Application reviews consume independent
+Use login, open, policy (v5 or v6) or stop at the prompt. Application reviews consume independent
 test records. Only the disposable lab can invoke a workflow.
 Existing companion and offline commands are available with supervoid --help.
 """

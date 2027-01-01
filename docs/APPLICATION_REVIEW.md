@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc16 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc17 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -454,6 +454,27 @@ The portal relies on the operator's protected files and local clock. An offline
 client cannot claim a slot. Trusted runtime measurements, independent resource
 enforcement and authorization at the point of use remain release gates.
 
+### Native Runner authorization boundary
+
+Only the disposable review lab has a worker in this candidate. It requires local
+confirmation and a fresh portal check for each named step. Application records,
+passive observations, registration and control reservations cannot start a worker.
+
+The installed `supervoid.native_authority.RunnerAuthority.signed` interface lets
+a trusted host verify a separate decision for each prepared request. The operator
+pins the issuer key, plan and scope independently. The scope must cover the
+principal, current policy revision, isolation lease, resource and limits. The host
+must remeasure the plan in `current()`, consume the exact request atomically in
+`claim(request)` and return a live check that refuses on revocation or uncertainty.
+The check supplies an Ed25519 signature over the canonical
+`supervoid/native-admission/v1` statement with explicit permission, scope,
+request and validity window. Missing or wrong evidence closes the attempt.
+
+The guard trusts the host process. It cannot independently establish the lease,
+protect against changes by a hostile host or reconcile external charges. The
+installed CLI has no developer application launcher. Keep those applications
+disabled until independent host enforcement and qualification are complete.
+
 ### Restart or upgrade an existing workspace
 
 Use this path for an actual restart, an earlier profile, a different approved
@@ -537,7 +558,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc16 CLI and portal. An older portal
+each consumed role. Use the matching rc17 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

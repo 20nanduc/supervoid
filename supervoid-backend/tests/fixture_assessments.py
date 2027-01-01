@@ -113,7 +113,17 @@ class FixtureAssessments:
             raise Missing()
         return row[0],row[5]
 
+    def lab_admission(self, principal, draft, command):
+        if command.admission_sha256 is None:
+            raise Conflict()
+        return self._attempt(principal,draft,command)
+
     def lab_attempt(self, principal, draft, command):
+        if command.admission_sha256 is not None:
+            raise Conflict()
+        return self._attempt(principal,draft,command)
+
+    def _attempt(self, principal, draft, command):
         # The lock is shared across connections and independent of the CLI directory.
         with self.projects.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -138,11 +148,17 @@ class FixtureAssessments:
                 raise Missing()
             state, receipt = record[5:]
             if state not in ("cancelled","complete") and not command.created <= now < command.created+300:
-                if action != "status":
+                if action != "status" or command.admission_sha256 is not None:
                     raise Conflict()
                 return "expired"
+            # A tagged value exists only during a live stage. Complete reports
+            # retain the original 64-character reference format.
+            admission = "native:"+command.admission_sha256 if command.admission_sha256 else None
+            if action=="status" and admission is not None and (state not in
+                    ("baseline","reporter","editor") or receipt!=admission):
+                raise Conflict()
             if action == "status" or (action=="register" and state=="registered"):
-                return state
+                return (state,receipt.removeprefix("native:")) if admission else state
             if action == "complete" and state == "complete" and receipt == command.reference_sha256:
                 return state
             if action=="cancel" and state!="complete":
@@ -154,10 +170,18 @@ class FixtureAssessments:
                 new = transitions.get((state,action))
                 if not new:
                     raise Conflict()
+            if action in ("reporter","editor") and (receipt is not None)!=(admission is not None):
+                raise Conflict()
             changed = db.execute("""UPDATE OR IGNORE fixture_lab_attempt SET state=?,reference=?
-                WHERE attempt=? AND state=?""",(new,command.reference_sha256,command.attempt_id,state))
+                WHERE attempt=? AND state=?""",(new,admission or command.reference_sha256,command.attempt_id,state))
             if changed.rowcount != 1:
                 raise Conflict()
+            if admission:
+                saved, = db.execute("SELECT reference FROM fixture_lab_attempt WHERE attempt=?",
+                                    (command.attempt_id,)).fetchone()
+                if saved!=admission:
+                    raise Conflict()
+                return new,saved.removeprefix("native:")
             return new
 
     def submit_lab(self, principal, draft, item):
