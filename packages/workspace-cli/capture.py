@@ -160,6 +160,14 @@ def capture(directory, role, native_input, *, policy_sha256, expected_plan,
     """
     pins = (directory,role,policy_sha256,expected_plan)
     context = lifecycle._context(*pins)
+    portal = (portal_port,portal_cert,token_stdin)
+    with _capture(pins,context,native_input,config,portal=portal) as instrument:
+        yield instrument
+
+
+@contextmanager
+def _capture(pins,context,native_input,config,submit=None,*,portal=None):
+    directory,role,_,_ = pins
     path = _destination(directory,role)
     check(not path.exists() and not path.is_symlink())
     connection = context["connection"]
@@ -177,7 +185,9 @@ def capture(directory, role, native_input, *, policy_sha256, expected_plan,
     else:
         check(config is None)
         observer = instrument = recorder
-    submit = _session(context,portal_port,portal_cert,token_stdin)
+    # Reject invalid local artifacts, inputs and callbacks before asking for credentials.
+    if submit is None:
+        submit = _session(context,*portal)
     _transition(submit,context,"open-capture")
 
     def finish(status):

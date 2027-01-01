@@ -80,6 +80,8 @@ class RegistrationFixture(unittest.TestCase):
                 setup.keys["owner"] = profile.key
                 self.policy["keys"]["owner"] = bridge.args.owner_key
                 self.policy["authority_key"] = self.authority.public_key().public_bytes_raw().hex()
+                if hasattr(self,"runtime_keys"):
+                    self.policy["runtime_keys"] = self.runtime_keys
             self.connection = bridge.accept()
             self.policy.update(api.requirements(self.connection,binding(draft.public(),principal,public)))
             self.assertEqual(self.policy["profile"],api.lifecycle.PROFILE)

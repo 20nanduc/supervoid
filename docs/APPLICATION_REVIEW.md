@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc18 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc19 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -454,6 +454,90 @@ The portal relies on the operator's protected files and local clock. An offline
 client cannot claim a slot. Trusted runtime measurements, independent resource
 enforcement and authorization at the point of use remain release gates.
 
+### Request a disposable hosted test
+
+This optional path requires an **independently provisioned test host**. It is
+for isolated, offline development. The CLI queues a signed request for a named
+review. The operator supplies the trusted adapter for an already approved
+native test. No path, source file, command, URL or model in a draft becomes
+an executable. Use the record-only flow when this host is unavailable.
+
+1. Use a version 6 store and the signed application profile above. The operator
+   provisions `authority_key` and a `runtime_keys` object containing `native`,
+   `host` and `provider` in the public policy settings. All are distinct
+   Ed25519 public keys in lowercase hex. Independent provisioning, custody,
+   process containment and network restrictions are operator responsibilities.
+   Keep the app outside the review directory and away from keys and portal tokens.
+2. Review the plan's `hosted_test` section and bind the owner and lease as
+   above. The operator prepares two distinct SQLiteControl instances from a
+   single disposable in-memory seed before issuing the lease. Use the same
+   instances for execution. A model configuration or durable store is unsupported.
+3. Follow steps 2 and 3 of the reservation procedure with the hosted policy
+   and role-specific grant. Check the domain `supervoid/i01/hosted-test-request/v1`.
+   Run `supervoid assessment application run --help`. Supply the same inputs
+   as for `reserve-control` and add `--confirm-hosted-test`. A `requested`
+   response means the portal recorded one request. No call has been proven.
+   The operator must still approve and consume each exact invocation. The
+   grant is live for at most 60 seconds, including capture and restoration.
+4. In the trusted host, create one `supervoid.host_runtime.HostedRun` with
+   the private review directory, operator, independently pinned policy and
+   plan digests, port and certificate. The host authenticates separately
+   in the same project and principal scope. The following calls show the
+   ordering for a provisioned integration. Use the same host session.
+
+```python
+from supervoid.host_runtime import HostedRun
+
+host = HostedRun(directory, operator, policy_sha256=policy_pin,
+                 expected_plan=plan_pin, portal_port=port, portal_cert=certificate)
+host.run("reporter", reporter_store, change_input, baseline_input=read_input)
+# Wait for verified restoration and a separately approved CLI request for editor.
+host.run("editor", editor_store, change_input)
+```
+
+5. The reporter request covers a read-only baseline on a separate copy
+   and one reporter control. Only after both releases, repeat step 3 for
+   editor. Use the reviewed native input contract for each stage. The editor
+   control has its own budget. The application keeps its original entry point.
+6. Preserve `host-runtime.json` and all evidence. The isolation controller
+   independently verifies the three stages and includes the exact content
+   of `host-proof.json` as `runtime` in its isolation claims alongside
+   `lifecycle`. Obtain the normal signed examiner audit and isolation envelope.
+   Resume `application review` to collect, inspect and explicitly sync.
+   The local report verifies the signatures offline. The portal also compares
+   both request digests, times and observation windows to its stored claims.
+   A recorded control outcome is scoped to these test records.
+
+#### Operator interface
+
+The host owns access to independent services. Never implement a signer that
+blindly signs proposed bytes. A signature proves who attested a statement
+only to the extent the key and its custody can be trusted.
+
+| Host callback | Required result and refusal conditions |
+| --- | --- |
+| `measure(stage)` | Remeasure the actual application, configuration, policy, actor, lease and resource. Return `plan_sha256`, the profile's logical `store_sha256`, the initial serialized image's `before_sha256`, `storage` equal to `disposable-sqlite` and `model` equal to null. Refuse drift. |
+| `consume(decision_bytes)` | Independently reconstruct the native decision including the input digest and authorized operation. Durably consume the unique slot. Return a zero-argument live check that refuses revocation, replay, stale state or scope changes and otherwise returns the native Ed25519 signature in hex. |
+| `attest(issuer, message_bytes, record_bytes)` | Verify the canonical record digest against the message and corroborate it independently before signing the exact message in hex. The host checks isolation, identity, invocation counts and quiescence. The provider verifies denied egress and zero calls, input and output tokens, cost in micros and unsettled calls. The examiner signs the pre-restoration readback. |
+| `invoke(stage, db, value, instrument, poll, until)` | Operate only the approved disposable native test. Use the supplied isolated store and detached input. The observer is absent for the baseline, an event recorder for native controls or a callback configuration for LangGraph. Poll at boundaries and enforce the monotonic deadline independently. Return only after all activity has stopped. |
+| `readback(stage, execution_id, final_sha256)` | Supply the examiner's independent role audit object before restoration. For the baseline supply `before` and `after` equal to `DRAFT` and `writes` equal to zero. Retain these records for comparison with the signed final audit. |
+
+The session allows 900 seconds, one decision, two workflow calls and one
+editor control. The per-call limit is 10 seconds. The ledger counts up to
+4096 bytes of stage evidence per call. The host must independently bound
+all application output, memory, child processes and elapsed time. A Python
+callback cannot terminate an uncooperative application. No paid or online
+provider is supported. Key separation alone cannot establish real operating
+system isolation, independent custody or meter accuracy.
+
+For a stop, withdraw the grant, cancel the portal registration and stop the
+test at the independent supervisor. A portal cancellation alone cannot stop
+a running process. Preserve the workspace and any held stores on interruption.
+Inspect the host before closing a quarantined copy. Never retry a spent
+request, treat an open window as a completed call or recreate missing proof.
+A new attempt requires fresh resources and approvals. Keep external tests on
+hold pending independent qualification and owner permission.
+
 ### Native Runner authorization boundary
 
 Only the disposable review lab has a worker in this candidate. It requires local
@@ -558,7 +642,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc18 CLI and portal. An older portal
+each consumed role. Use the matching rc19 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

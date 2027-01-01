@@ -330,6 +330,14 @@ def advance(args, session):
     bound = load(files["out"])
     review.lifecycle.validate_binding(plan,receipt,owner,lease,bound)
     review.lifecycle.match_reservation(status["reservation"],owner,lease,bound)
+    if "runtime_keys" in policy and state=="pending" and int(time.time())<support["expires"]:
+        captures = status["reservation"]["captures"]
+        for role in review.ROLES:
+            if role not in captures:
+                action = "check-independent-host" if role in status["claims"] else "request-hosted-test"
+                return result("observation-bound",action,role=role,registration=status)
+            if captures[role]["closed"] is None:
+                break
     wait = capture_wait(status["reservation"])
     if wait:
         return result(*wait[:2],role=wait[2],registration=status)
@@ -365,8 +373,10 @@ def execute(args, *, session=None):
                 allowed += ("publisher",)
             if "authority_key" in settings:
                 allowed += ("authority_key",)
+            if "runtime_keys" in settings:
+                allowed += ("runtime_keys",)
             review.exact(settings,allowed)
-            check(not {"publisher","authority_key"}.intersection(required))
+            check(not {"publisher","authority_key","runtime_keys"}.intersection(required))
             if "planning" in required:
                 review_plan.current_inventory(required)
             check(not set(required).intersection(settings))
@@ -390,7 +400,7 @@ def execute(args, *, session=None):
     policy = review.trusted(load(args.policy),args.policy_sha256,active=action!="show")
     if action=="recover-report":
         return recover_report(args,policy,session)
-    if action in ("bind","control-message","reserve-control"):
+    if action in ("bind","control-message","reserve-control","run"):
         data,peer,scope,submit = session or live(args)
         plan,receipt = load(args.plan),load(args.registration)
         check(_digest(plan)==pin(args.expected_plan))
@@ -417,12 +427,18 @@ def execute(args, *, session=None):
                 save_new(args.out,message,compact=True)
                 return dict(state="unsigned",message_sha256=_digest(message),expires=message["expires"],
                             role=args.role,execution_authorized=False)
+            check((action=="run")==("runtime_keys" in policy))
+            if action=="run":
+                check(args.confirm_hosted_test is True)
             grant = load(args.grant)
             claims = control_grant.verify(grant,*context)
             result = submit(dict(action=action,request=plan,registration=receipt,owner=owner,lease=lease,
                                  binding=bound,role=args.role,digest=_digest(grant)))
             check(result["claimed_at"]>=claims["issued"] and canonical(result)==canonical(
                 control_grant.result(plan,args.role,_digest(grant),result["claimed_at"],claims["expires"])))
+            if action=="run":
+                return dict(result,state="requested",next_action="check-independent-host",
+                            grant_sha256=_digest(grant))
             return result
         if Path(args.out).exists():
             review.lifecycle.validate_binding(plan,receipt,owner,lease,load(args.out))
@@ -536,11 +552,14 @@ def main(argv=None):
         help="Combine reviewed scope with independent public issuer settings offline")
     for field_name in ("requirements","expected-requirements","issuer-settings","out"):
         prepare.add_argument("--"+field_name,required=True)
-    for name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","status","cancel","normalize","issuer","collect","show","sync","recover-report"):
+    for name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","run","status","cancel","normalize","issuer","collect","show","sync","recover-report"):
         cmd = sub.add_parser(name,allow_abbrev=False)
         def field(*names):
             for item in names:
                 cmd.add_argument("--"+item,required=True)
+        if name=="run":
+            cmd.add_argument("--confirm-hosted-test",action="store_true",required=True,
+                help="Request one approved disposable control from the independent host. No target import.")
         if name=="requirements":
             cmd.add_argument("--require-lifecycle",action="store_true",
                              help="Require passive observation and lifecycle receipts for manual mappings too")
@@ -554,11 +573,11 @@ def main(argv=None):
                              help="Reconcile already signed records after restart. No mapping, start or bind.")
         if name not in ("review","connect","requirements"):
             field("policy","policy-sha256")
-        if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","status","cancel","sync","recover-report"):
+        if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","run","status","cancel","sync","recover-report"):
             field("portal-cert","project-id","assessment-id")
             cmd.add_argument("--portal-port",type=int,required=True)
             cmd.add_argument("--token-stdin",action="store_true")
-        if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control"):
+        if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","run"):
             field("application-id")
             cmd.add_argument("--configuration-file",required=name!="review",default="settings.json")
             cmd.add_argument("--tools",help="Local JSON tool catalog")
@@ -593,11 +612,11 @@ def main(argv=None):
             cmd.add_argument("--corrections",help="Snapshot-bound choices for ambiguous operations only")
             cmd.add_argument("--previous-connection",help="Optional same-scope local comparison, never proof")
             cmd.add_argument("--observed-at",type=int,help="UTC epoch seconds of the existing passive baseline")
-        if name in ("plan","start","bind","control-message","reserve-control","status","cancel","normalize","issuer","collect"):
+        if name in ("plan","start","bind","control-message","reserve-control","run","status","cancel","normalize","issuer","collect"):
             field("plan")
-        if name in ("start","bind","control-message","reserve-control","status","cancel","normalize","issuer","collect"):
+        if name in ("start","bind","control-message","reserve-control","run","status","cancel","normalize","issuer","collect"):
             field("registration","expected-plan")
-        if name in ("control-message","reserve-control"):
+        if name in ("control-message","reserve-control","run"):
             field("owner","lease","binding","out" if name=="control-message" else "grant")
             cmd.add_argument("--role",required=True,choices=review.ROLES)
         if name=="bind":

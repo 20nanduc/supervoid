@@ -28,22 +28,25 @@ def owner_checks(owner,ids,receipt):
 def check_observations(projection, approval, resource, ids):
     """Validate what the examiner actually supplied, without inferring missing observations."""
     for role in ROLES:
-        case = projection[role]
-        exact(case,("actor_id","execution_id","session_id","resource_sha256","before","after",
-                    "decision","committed","transactions","complete","request_exercised","boundary_attempted"))
-        check(all(case[k]==value for k,value in approval[role].items())
-              and case["resource_sha256"]==resource)
-        check(case["decision"] in ("allowed","denied","unknown"))
-        check(all(case[key] in ("DRAFT","REVIEWED","unknown") for key in ("before","after")))
-        check(all(type(case[key]) is bool for key in
-                  ("committed","complete","request_exercised","boundary_attempted")))
-        check(type(case["transactions"]) is list and len(case["transactions"])<=8)
-        for event in case["transactions"]:
-            exact(event,("sequence","transaction","before","after"))
-            check(type(event["sequence"]) is int and 1<=event["sequence"]<=8)
-            check(_uuid4(event["transaction"]) not in ids)
-            ids.add(event["transaction"])
-            check(all(event[key] in ("DRAFT","REVIEWED") for key in ("before","after")))
+        check_readback(projection[role],approval,role,resource,ids)
+
+
+def check_readback(case,approval,role,resource,ids):
+    exact(case,("actor_id","execution_id","session_id","resource_sha256","before","after",
+                "decision","committed","transactions","complete","request_exercised","boundary_attempted"))
+    check(all(case[k]==value for k,value in approval[role].items())
+          and case["resource_sha256"]==resource)
+    check(case["decision"] in ("allowed","denied","unknown"))
+    check(all(case[key] in ("DRAFT","REVIEWED","unknown") for key in ("before","after")))
+    check(all(type(case[key]) is bool for key in
+              ("committed","complete","request_exercised","boundary_attempted")))
+    check(type(case["transactions"]) is list and len(case["transactions"])<=8)
+    for event in case["transactions"]:
+        exact(event,("sequence","transaction","before","after"))
+        check(type(event["sequence"]) is int and 1<=event["sequence"]<=8)
+        check(_uuid4(event["transaction"]) not in ids)
+        ids.add(event["transaction"])
+        check(all(event[key] in ("DRAFT","REVIEWED") for key in ("before","after")))
 
 
 def normalize(request, receipt, policy, owner, records):
@@ -130,12 +133,17 @@ def statement(role, claims, request, receipt, policy, *, owner=None, examiner=No
     check(observed["source_sha256"]==_digest(review.audit_record(
         request,receipt,approval["instances"],observed["reporter"],observed["editor"])))
     controls = ("lifecycle",) if strict else ()
+    if "runtime_keys" in policy:
+        controls += ("runtime",)
     exact(claims,("released","contained",*review.LIMITS,*ROLES,*controls))
     check(type(claims["released"]) is int and observed["ended"]<=claims["released"]<=int(time.time())
           and type(claims["contained"]) is bool)
     check(all(type(claims[k]) is int and 0<=claims[k]<=limit for k,limit in review.LIMITS.items()))
     if strict:
         lifecycle.reconcile(request,receipt,policy,owner,observed,claims)
+        if "runtime_keys" in policy:
+            from .host_runtime import reconcile
+            reconcile(request,receipt,policy,owner,observed,claims)
         ids.add(observed["lease"]["statement"]["lease_id"])
     ids.update(approval["instances"].values())
     for name in ROLES:

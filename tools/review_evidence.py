@@ -168,13 +168,20 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
                         try:
                             current = reservation(document["request"],issued)
                             protocol.lifecycle.match_records(current,document,historical=historical)
+                            if "runtime_keys" in policy:
+                                from supervoid.host_runtime import match_claims
+                                claims = {role:(digest,start,end) for role,digest,start,end in db.execute(
+                                    "SELECT role,grant_hash,claimed,expires FROM control_claim WHERE run_id=?",
+                                    (document["request"]["run_id"],))}
+                                match_claims(document,current,claims)
                         except ValueError:
                             raise Conflict("incomplete or changed capture") from None
 
             if strict and version>=5 and writing and set(packet)=={
                     "action","request","registration","owner","lease","binding","role","digest"}:
                 action,role,digest = packet["action"],packet["role"],packet["digest"]
-                require(role in protocol.ROLES and action in ("open-capture","close-capture","reserve-control"))
+                require(role in protocol.ROLES and action in
+                        ("open-capture","close-capture","reserve-control","run","check-host"))
                 body,receipt,owner,lease,bound = (packet[k] for k in
                     ("request","registration","owner","lease","binding"))
                 validate(body,policy,scope=scope)
@@ -191,7 +198,26 @@ def _prepare(projects, human, catalog, certificate, policy_path, *, application_
                     raise Conflict("completed review")
                 rows = {r:(opened,closed,saved) for r,opened,closed,saved in db.execute(
                     "SELECT role,opened,closed,digest FROM observation_capture WHERE run_id=?",(run,))}
-                if action=="reserve-control":
+                hosted = "runtime_keys" in policy
+                if action=="check-host" or (hosted and action=="open-capture"):
+                    from supervoid import control_grant
+                    require(hosted and "origin" not in request.headers and "cookie" not in request.headers)
+                    active = db.execute("SELECT grant_hash,claimed,expires FROM control_claim WHERE run_id=? AND role=?",
+                                        (run,role)).fetchone()
+                    require(active and active[1]<=now<active[2])
+                    try:
+                        grant = _json_document(read_local(Path(str(policy_path)+"."+role+".grant.json")))
+                    except FileNotFoundError:
+                        raise Invalid("review unavailable") from None
+                    require(_digest(grant)==active[0])
+                    control_grant.verify(grant,body,receipt,policy,owner,lease,bound,role)
+                    if action=="check-host":
+                        require(role in rows and rows[role][2]==digest
+                                and (rows[role][1] is None)==(digest is None))
+                        require(human.authenticate(request.headers.getlist("authorization"),"projects:write")==p)
+                        return control_grant.result(body,role,*active)
+                if action in ("reserve-control","run"):
+                    require((action=="run")==hosted)
                     from supervoid import control_grant
                     require(version==6 and "authority_key" in policy and "origin" not in request.headers
                             and "cookie" not in request.headers and protocol.pin(digest)!="0"*64)

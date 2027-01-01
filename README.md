@@ -1,6 +1,6 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc18** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc19** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 The [offline installer](docs/WORKSPACE_INSTALL.md#check-a-separate-langgraph-test-environment)
 can compare an existing test environment and install the optional LangGraph
@@ -27,8 +27,10 @@ replacing the caller's thread, checkpoint or callbacks. It accepts a single
 human text message in a supported LangGraph messages channel. Operators can
 verify restoration of disposable in-memory SQLite copies with the
 [SQLite state adapter](docs/APPLICATION_REVIEW.md#disposable-sqlite-state).
-The separate disposable
-lab monitors cancellation and stops its own worker. This candidate still requires
+An independent operator can accept a
+[disposable hosted test request](docs/APPLICATION_REVIEW.md#request-a-disposable-hosted-test)
+and supply signed native admission, isolation, zero-use metering and examiner
+evidence. The separate disposable lab monitors cancellation and stops its own worker. This candidate still requires
 qualification before external testing or release.
 
 For the previous checkout-based workflow see the [I01 walkthrough](docs/I01.md).

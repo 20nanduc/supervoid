@@ -27,7 +27,9 @@ def statement(request, receipt, policy, owner, lease, binding, role, *, issued=N
     approval = owner["statement"]
     check(_uuid4(nonce) not in {request["run_id"],request["project_id"],request["assessment_id"],
           details["lease_id"],*approval["instances"].values(),*(approval[r]["execution_id"] for r in ROLES)})
-    return dict(domain="supervoid/i01/synthetic-control-reservation/v1",nonce=nonce,
+    domain = ("supervoid/i01/hosted-test-request/v1" if "runtime_keys" in policy
+              else "supervoid/i01/synthetic-control-reservation/v1")
+    return dict(domain=domain,nonce=nonce,
                 issued=issued,expires=expires,issuer_sha256=_digest(policy["authority_key"]),
                 plan_sha256=_digest(request),binding_sha256=_digest(binding),role=role,
                 subject_sha256=_digest(approval[role]),attempt=approval[role]["execution_id"],

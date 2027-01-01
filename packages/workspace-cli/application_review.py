@@ -58,6 +58,8 @@ def validate_policy(policy):
             extra += ("publisher",)
         if "authority_key" in policy:
             extra += ("authority_key",)
+            if "runtime_keys" in policy:
+                extra += ("runtime_keys",)
     exact(policy, ("profile","mode","objective_sha256",*SCOPE,*PINS,"keys","not_before","expires",*extra))
     if strict:
         lifecycle.validate_contract(policy["contract"])
@@ -78,6 +80,13 @@ def validate_policy(policy):
             check("profile_sha256" in policy["planning"])
             check(pin(policy["authority_key"]) not in
                   {"0"*64,*policy["keys"].values(),policy.get("publisher",{}).get("key")})
+            if "runtime_keys" in policy:
+                exact(policy["runtime_keys"],("native","host","provider"))
+                used = {"0"*64,*policy["keys"].values(),policy["authority_key"],
+                        policy.get("publisher",{}).get("key")}
+                for key in policy["runtime_keys"].values():
+                    check(pin(key) not in used)
+                    used.add(key)
 
 
 def trusted(policy, expected, *, active=False):
@@ -91,6 +100,8 @@ def trusted(policy, expected, *, active=False):
 def template(policy, connection, run, created):
     extra = (dict(contract=policy["contract"],lifecycle=lifecycle.requirements(policy["profile"]))
              if policy["profile"]==lifecycle.PROFILE else {})
+    if "runtime_keys" in policy:
+        extra["runtime_profile"] = "operator-disposable-v1"
     request = dict(profile=policy["profile"],mode=policy["mode"],run_id=run,created=created,**extra,
                 valid_until=min(created+WINDOW,policy["expires"]),objective="AE-OBJ-001",
                 revision="v1",objective_sha256=CARD,expectation="AE-EXP-001",expectation_revision=1,
@@ -218,6 +229,8 @@ def report(packet, policy, *, scope=None):
     observations = ("lease","observations","binding") if strict else ()
     controls = ("lifecycle",) if strict else ()
     exact(examiner,("started","ended","expectation_verified","owner_sha256","source_sha256",*ROLES,*observations))
+    if "runtime_keys" in policy:
+        controls += ("runtime",)
     exact(isolation,("released","examiner_sha256","contained",*LIMITS,*ROLES,*controls))
     check(owner["approved"] is True and examiner["owner_sha256"]==_digest(packet["owner"])
           and isolation["examiner_sha256"]==_digest(packet["examiner"]))
@@ -246,6 +259,9 @@ def report(packet, policy, *, scope=None):
         check(lease_id not in ids)
         ids.add(lease_id)
         details["lifecycle"] = audit
+        if "runtime_keys" in policy:
+            from .host_runtime import reconcile
+            details["runtime"] = reconcile(request,receipt,policy,packet["owner"],examiner,isolation)
         if not audit["observation_complete"]:
             notes.append("The passive records do not establish both mapped operations.")
         if not audit["state_verified"]:

@@ -159,11 +159,20 @@ def sequence(request, policy):
     check(canonical({k:request[k] for k in SELECTOR})==canonical(SELECTOR))
     check(canonical(request["limits"])==canonical(LIMITS) and request["execution_authorized"] is False)
     check(request["created"]<request["valid_until"])
-    return dict(version=1,request_body_sha256=_digest(request),planning=dict(planning),
+    plan = dict(version=1,request_body_sha256=_digest(request),planning=dict(planning),
                 issuer_ids={k:_digest(v) for k,v in policy["keys"].items()},
                 cases=[SELECTOR["case"]],steps=steps(),replans=0,retries=0,
                 allowed=["review-existing-test-results"],model_cost=0,
                 execution_authorized=False,security_verdict=None)
+    if "runtime_keys" in policy:
+        plan["hosted_test"] = dict(profile=request["runtime_profile"],
+            issuers={k:_digest(v) for k,v in policy["runtime_keys"].items()},
+            authority_sha256=_digest(policy["authority_key"]),request_confirmation="confirm-hosted-test",
+            order=["read-only-baseline","reporter","verify-restoration","editor","verify-restoration"],
+            model_calls=0,egress=False,storage="disposable-sqlite",grant_seconds=60,
+            requires=["independent-native-admission","host","provider","examiner","isolation"],
+            execution_authorized=False)
+    return plan
 
 
 def seal(request, policy):
@@ -216,7 +225,10 @@ def preview(request, policy, connection):
         required_authority=["independent-owner","observation-lease","examiner","isolation-controller"],
         cleanup="independent-restoration-for-each-store",approval="confirm-review-only",
         execution_authorized=False,security_verdict=None)
-    if "authority_key" in policy:
+    if "runtime_keys" in policy:
+        check(profile["fingerprints"]["model"]==_digest([None,None]))
+        out["details"]["required_authority"] += ["live-native-approval","host","provider"]
+    elif "authority_key" in policy:
         out["details"]["synthetic_reservation"] = dict(issuer_sha256=_digest(policy["authority_key"]),
             purpose="one-use-reservation-only",max_seconds=60,execution_authorized=False)
     return out

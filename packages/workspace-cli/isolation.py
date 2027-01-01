@@ -154,6 +154,10 @@ class SQLiteControl:
         self._stage = "quarantined" if revoked else "closed"
         return record
 
+    def quarantine(self):
+        """Block reuse without discarding a live copy needed for investigation."""
+        self._stage = "quarantined"
+
     def close(self):
         """Discard this private connection. Closing alone never emits a state record."""
         self._db.close()
