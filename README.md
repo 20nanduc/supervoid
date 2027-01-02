@@ -1,12 +1,13 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc20** · [Install the workspace](docs/WORKSPACE_INSTALL.md) · [Windows trial](release/rc20/README.md) · [Check application compatibility](docs/APPLICATION_REVIEW.md#check-compatibility-before-accepting-a-mapping)
+**Current development candidate 0.2.1rc21** · [Install the workspace](docs/WORKSPACE_INSTALL.md) · [Windows trial](release/rc21/README.md) · [Check application compatibility](docs/APPLICATION_REVIEW.md#check-compatibility-before-accepting-a-mapping)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 The [offline installer](docs/WORKSPACE_INSTALL.md#check-a-separate-langgraph-test-environment)
 can compare an existing test environment and install the optional LangGraph
 adapter in a new venv. A checkout alone does not include an approved dependency
-supply. Use **Connect your application** in a named draft to copy one resumable
-`supervoid assessment application review` command. It stops for the mapping,
+supply. Open **Assessments**, select the review status objective and save a named draft.
+Under **Agent integration**, choose the adapter and copy the guided command.
+It prompts for local details privately. Summary sharing is optional. It stops for the mapping,
 plan and sync decisions and reports missing records. The
 [review plan](docs/APPLICATION_REVIEW.md#3-review-and-register) shows the ordered
 evidence checks, limits, expiry and separate approvals. The CLI saves

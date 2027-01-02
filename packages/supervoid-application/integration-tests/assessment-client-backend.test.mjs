@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {createPortalClient,PortalError,matchesLocalReport,reviewCommands,applicationCommands,connectionCommands} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
+import {createPortalClient,PortalError,matchesLocalReport,reviewCommands,applicationCommands,connectionCommands,guidedReviewCommand} from '../../../supervoid-frontend/src/supervoid/portal-client.ts'
 
 const fixture=JSON.parse(readFileSync(process.env.SUPERVOID_ASSESSMENT_FIXTURE,'utf8'))
 assert.equal(fixture.fixture_only,true)
@@ -262,4 +262,19 @@ test('compatibility summary stays private, current and bound to the selected dra
   for(const edit of [{security_verdict:"PASS"},{execution_authorized:true},{missing:["bad"]},
                     {unexpected:"source"},{applicability:"applicable"},{snapshot:"short"}])
     await assert.rejects(check({...summary,...edit}),PortalError)
+})
+
+test('guided copy is scoped, ready to paste and never grants authority or sync',()=>{
+  const command=(adapter='native',share=false,draft=record,card=fixture.objective)=>
+    guidedReviewCommand(record.project_id,draft,card,adapter,share)
+  assert.equal(command(), 'supervoid assessment application review --guided --project-id '+record.project_id+
+    ' --assessment-id '+record.assessment_id+' --adapter-id native')
+  assert.equal(command('native',false,{...record,name:'unsafe-user-text'}),command())
+  assert.equal(command('langgraph-v1',true),command('native').replace('native','langgraph-v1')+' --share-compatibility')
+  assert.equal(command('native --accept-proposal bad'),null)
+  assert.equal(command('native','true'),null)
+  assert.equal(command('native',false,{...record,project_id:record.assessment_id}),null)
+  assert.equal(command('native',true,{...record,execution_authorized:true}),null)
+  assert.equal(command('native',false,record,{...fixture.objective,source_digest:'0'.repeat(64)}),null)
+  assert.equal(command('native',false,record,{...fixture.objective,revision:'candidate-v0.1.1'}),null)
 })

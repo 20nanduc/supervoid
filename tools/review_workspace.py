@@ -202,8 +202,12 @@ def main():
             print("Private synthetic workspace. History persists. Use fresh credentials and the current certificate.")
         print(f"Browser http://127.0.0.1:{browser}/")
         print(f'CLI --portal-port {port} --portal-cert "{cert}"')
+        print("1. Enter open to launch the browser, then login for a temporary token.")
+        print("2. Sign in locally. Open a project, choose Assessments and save a draft.")
+        print("3. Keep this window open. Run the Agent integration command in a second terminal.")
+        print("Keep tokens private. Use the CLI port and certificate above for terminal prompts.")
         while True:
-            prompt = "Enter login for a temporary synthetic token, open for the local portal"
+            prompt = "Enter open for the browser, login for a fresh token"
             if identity.load_policy:
                 prompt += ", policy to load the operator's review policy"
             action = input(prompt+" or stop to exit. ").strip()
@@ -237,6 +241,8 @@ def main():
                 return
             if action=="login":
                 print(identity.issue())
+                continue
+            print("Unknown command. Choose a command from the prompt.")
 
 
 if __name__=="__main__":

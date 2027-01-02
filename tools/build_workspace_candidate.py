@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.1rc20"
+VERSION = "0.2.1rc21"
 APP = "supervoid_application-0.1.0.dev18-py3-none-any.whl"
 APP_PIN = "45a1f5a31fc65d9f87089d2313892a7a33b01776d17fd0cb1f30ad6d63bcda29"
 INVENTORY = "7ad579d969f7452f145f214462d569b89a8a6acd71f1cf255bca149ebca8e920"
@@ -111,7 +111,7 @@ def wrapper(wheels, assets):
     files = dict(assets)
     for name in ("cli.py","__init__.py"):
         files["supervoid/"+name] = read(ROOT/"packages/supervoid/src/supervoid"/name)
-    for name in ("workspace.py","application_review.py","application_cli.py","application_issuer.py","review_plan.py","control_grant.py","native_authority.py","runtime_budget.py","host_runtime.py","application_profile.py","compatibility.py","client_advice.py","auto_connect.py","lifecycle.py","capture.py","isolation.py"):
+    for name in ("workspace.py","review_terminal.py","application_review.py","application_cli.py","application_issuer.py","review_plan.py","control_grant.py","native_authority.py","runtime_budget.py","host_runtime.py","application_profile.py","compatibility.py","client_advice.py","auto_connect.py","lifecycle.py","capture.py","isolation.py"):
         files["supervoid/"+name] = read(ROOT/"packages/workspace-cli"/name)
     for folder,names in FILES.items():
         for name in names.split():

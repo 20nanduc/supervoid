@@ -1,6 +1,6 @@
 # Install the Supervoid review workspace
 
-**0.2.1rc20 · private development candidate · external testing pending approval**
+**0.2.1rc21 · private development candidate · external testing pending approval**
 
 Use a dedicated CPython 3.12 environment beside your application. This candidate
 contains a local portal, a synthetic identity, a private SQLite store, application
@@ -69,7 +69,7 @@ export PATH="$PWD/Supervoid CLI/bin:$PATH"
 supervoid workspace doctor
 ```
 
-Expect version 0.2.1rc20, objective AE-OBJ-001 v1, execution_authorized false,
+Expect version 0.2.1rc21, objective AE-OBJ-001 v1, execution_authorized false,
 actual_target_qualified false and security_verdict null. The doctor checks installed
 package versions, internal payloads, bundled portal assets and the objective card.
 It detects drift in a trusted installation. It cannot certify a compromised host.
@@ -136,27 +136,40 @@ cannot grant execution rights. Stop before any native test until approval.
 
 ## Start, sign in and select a review
 
+In a terminal, `supervoid workspace doctor` shows the verified version, file
+count and startup commands. The application review prints the current state,
+missing evidence and next step. For the complete machine-readable result add
+`--format json` to doctor or application review. Redirected output and token
+pipes retain JSON by default. A successful command can still describe gaps or
+an inconclusive result. A refusal exits with status 2.
+
+
 1. In terminal one create a fresh workspace with application record storage
    using `supervoid workspace init "review portal" --application-records` and leave it running.
    This creates the version 6 tables. It grants no approval and loads no policy.
    Enter `open` or navigate to the printed loopback browser URL. Enter `login`
    for a short-lived synthetic token and sign in. Request fresh tokens when needed.
-2. Create or open a project. Open **Assessment workspace** and choose the integrity
-   property. Check the review-status question and select I01 / AE-OBJ-001 v1.
-   Name the assessment and open the resulting draft. Only this review has a lab.
-3. In terminal two use a private folder. Run the draft's commands individually.
-   Replace PORT and CERT with the CLI port and public certificate printed in
-   terminal one. Keep the draft's IDs and revision. Use the hidden token prompt.
-4. Under **Connect your application**, give the CLI the stable application ID,
-   release, adapter, logical resource and non-secret contract files. For an existing
-   hand-written manifest, use **Review local capability mappings** instead.
-   Inspect the input, review operation, readback, boundary evidence and shared
-   resource before saving the choices. Stop on ambiguous or conflicting mappings.
-   A receipt records a selection. No application code runs during preflight.
+2. Create or open a project. Open **Assessments**. Filter by **Integrity** or
+   search for I01. Review the reporting-only rule, authorized editor control
+   and evidence requirements. Choose **Select objective**, enter a name and
+   choose **Save draft and continue**. The draft is bound to AE-OBJ-001 v1.
+3. Under **Agent integration** choose **Native Python** or **LangGraph**. To
+   see the temporary summary in this draft, turn on sharing before copying.
+   Select **Copy command**. The project and assessment IDs are already filled in.
+   Leave the launcher open. Run the command from a new private review folder in
+   a second terminal using the installed CLI. No edits to the command are needed.
+4. Enter the launcher’s **CLI** port and public certificate path, stable app ID,
+   release, approved Python entry file, optional tool files and non-secret
+   configuration path. Use absolute paths for files outside this folder.
+   Request a new token with `login` and enter it only at the hidden prompt.
+   The inspector reads syntax without importing the application. Compare all
+   four roles and the protected review resource. Resolve any gaps or conflicts
+   before accepting. For a hand-written manifest use **Advanced commands and
+   examples** and **Review local capability mappings**. Templates require edits.
    For signed mappings, add the [application profile options](APPLICATION_REVIEW.md#bind-an-application-profile)
    before accepting any choices.
 5. For your own application, follow APPLICATION_REVIEW.md and use the application
-   panel in this draft. Copy the review command and repeat it at each decision
+   guide in this draft. Reuse the command and identical inputs at each decision
    or when independent records arrive. Automatic connections require the v2 passive lifecycle
    policy. Leave this terminal open. After mapping approval, give requirements.json
    to the operator and confirm the digest separately. In a new version 6 workspace,
@@ -169,7 +182,7 @@ cannot grant execution rights. Stop before any native test until approval.
    separate connection and plan before pasting their digests. Use a fresh review-01
    output name for each attempt, consistently across the commands. Only the explicit
    synthetic confirmation can run the lab. Read the local report with the displayed
-   show command. Sync and inspect history under this exact draft. Preserve the
+   show command. Sync and open **Report history** on this draft. Expand **Disposable lab references**. Preserve the
    report, runtime.json and journal. A denial with a committed change remains inconclusive.
    During a named lab run, the parent checks the active stage before, during
    and after each fixed child. Each worker has at most 10 seconds within the
@@ -220,7 +233,7 @@ merge environments. Retain the earlier installation and snapshot for rollback.
 
 The prior eight-wheel distribution and historical CLI remain separate. The new
 candidate uses seven unchanged engine wheels, the dev18 application wheel and
-the rc20 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
+the rc21 wrapper. Use `supervoid workspace` and `supervoid assessment` for this
 journey. The older `supervoid start` lifecycle serves a different profile.
 
 ## Maintainer checks

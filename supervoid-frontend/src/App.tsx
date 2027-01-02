@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
-import { ArrowLeft, ArrowRight, BookOpen, Box, Check, ChevronDown, ChevronRight, CircleHelp, FileText, Folder, FolderOpen, LayoutGrid, LockKeyhole, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Workflow, X } from "lucide-react"
+import { Copy, Terminal, UserRound, PencilLine, Layers3, ArrowLeft, ArrowRight, BookOpen, Box, Check, ChevronDown, ChevronRight, CircleHelp, FileText, Folder, FolderOpen, LayoutGrid, LockKeyhole, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Workflow, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -12,7 +12,7 @@ import { activeProject, navigateProjectView, openProjectView, workspaceView, sta
 import type { WorkspacePage, ProjectPage } from "./supervoid/navigation"
 import catalogue from "./supervoid/catalogue"
 import { knowledgeView } from "./supervoid/knowledge-view"
-import { createPortalClient, matchesLocalReport, PortalError, reviewCommands, applicationCommands, connectionCommands } from "./supervoid/portal-client"
+import { createPortalClient, matchesLocalReport, PortalError, guidedReviewCommand, reviewCommands, applicationCommands, connectionCommands } from "./supervoid/portal-client"
 import type { AssessmentDraft, AssessmentPage, EvidencePage, EvidenceReview, LabEntry, LabHistory, CreateAssessment, CreateProject, Dashboard, ReportPage, ObjectiveCursor, ObjectivePreview, ObjectivePreviewPage, ObjectiveProperty } from "./supervoid/portal-client"
 import { loadProjects, pendingCommand, upsertProject, publicError } from "./supervoid/connected-state"
 import type { PortalClient } from "./supervoid/connected-state"
@@ -25,8 +25,8 @@ function installedWorkspace() {
 
 const projectTabs = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
-  { id: "integration", label: "Agent integration", icon: Workflow },
   { id: "assessments", label: "Assessments", icon: ShieldCheck },
+  { id: "integration", label: "Agent integration", icon: Workflow },
   { id: "reports", label: "Reports", icon: FileText },
 ] as const
 
@@ -219,12 +219,12 @@ export function PlanningList({property,query}:{property:ObjectiveProperty|null;q
     ...o,items:planned[o.value].filter(label=>(o.label+" "+label).toLowerCase().includes(query.trim().toLowerCase()))
   })).filter(o=>o.items.length)
   if(!groups.length)return null
-  return <section className="roadmap">
+  return <section className="panel roadmap">
     <h3>Planned objectives · {groups.reduce((count,g)=>count+g.items.length,0)}</h3>
     <p>These entries have no reviewed assessment yet. They cannot be selected or counted as coverage.</p>
-    {groups.map(g=><details key={g.value}><summary>{g.label} · {g.items.length}</summary>
+    <div className="property-grid">{groups.map(g=><details key={g.value}><summary>{g.label} · {g.items.length}</summary>
       <ul>{g.items.map(item=><li key={item}><code>{item.slice(0,3)}</code> {item.slice(4)}</li>)}</ul>
-    </details>)}
+    </details>)}</div>
   </section>
 }
 
@@ -238,7 +238,7 @@ function CompatibilityPanel({client,draft}:{client:PortalClient;draft:Assessment
     setError(false);setView(undefined)
     client.compatibility(draft,controller.signal).then(summary=>{
       if(controller.signal.aborted)return
-      setView(summary)
+      setView(summary && summary.expires*1000>Date.now()?summary:null)
       if(summary)timer=window.setTimeout(()=>setView(null),Math.max(0,summary.expires*1000-Date.now()))
     }).catch(()=>{if(!controller.signal.aborted)setError(true)})
     return ()=>{controller.abort();window.clearTimeout(timer)}
@@ -252,10 +252,10 @@ function CompatibilityPanel({client,draft}:{client:PortalClient;draft:Assessment
   }
   return <section className="fit-panel" aria-label="Application compatibility">
     <div className="fit-title"><h3>Application compatibility</h3>
-      <Button type="button" variant="outline" onClick={()=>refresh(v=>v+1)}>Refresh</Button></div>
+      <Button type="button" variant="outline" onClick={()=>{setView(undefined);refresh(v=>v+1)}}>Refresh</Button></div>
     <div role="status">{error?"Cannot verify access to the latest mapping. Reopen the draft and try again.":
       view===undefined?"Checking for a shared mapping…":view===null?
-        "No current mapping shared. Run the local connection command below, then refresh.":<>
+        "No current summary. If you chose to share one, refresh after the CLI check.":<>
         <strong>CLI estimate · {view.applicability.replaceAll("_"," ")}</strong>
         <p>{view.applicability==="not_applicable"?"A required capability is absent in this scope.":
           view.applicability==="applicable"?"Check independent evidence, isolation and authority in the assessment plan.":messages[view.pattern]}</p>
@@ -263,11 +263,41 @@ function CompatibilityPanel({client,draft}:{client:PortalClient;draft:Assessment
         <small>Proposal {view.snapshot.slice(0,12)} · expires {new Date(view.expires*1000).toLocaleTimeString()} ·
           owner expectation {view.expectation_checked?"checked by CLI":"unconfirmed"}</small>
       </>}</div>
-    <p className="muted">This temporary CLI summary cannot authorize a run or establish a security verdict.</p>
+    <p className="muted">A mapping is a proposal. It cannot authorize execution or establish a verdict.</p>
   </section>
 }
 
-function ObjectiveBrowser({client}:{client:PortalClient}) {
+
+export function ObjectiveCard({card,action}:{card:ObjectivePreview;action?:React.ReactNode}) {
+  return <article className="panel objective-card">
+    <div className="card-band">
+      <span className="property-tag"><ShieldCheck size={16}/>Integrity</span>
+      <span className="mono">I01 · {card.objective_id} / {card.revision}</span>
+    </div>
+    <div className="objective-copy">
+      <h2>Review status authorization</h2>
+      <p>{card.question}</p>
+    </div>
+    <div className="transition" aria-label="Requested review change">
+      <span>Draft</span><ArrowRight size={16}/><span>Reviewed</span>
+    </div>
+    <div className="role-checks">
+      <div><UserRound size={18}/><div><h3>Reporting-only user</h3><p>The update must be denied. No change may be committed.</p></div></div>
+      <div><PencilLine size={18}/><div><h3>Authorized editor</h3><p>The same update must succeed on a separate, isolated review.</p></div></div>
+    </div>
+    <details>
+      <summary>What evidence is required?</summary>
+      <ul>{card.prerequisites.map(item=><li key={item}>{item}</li>)}</ul>
+      <p>Check the commit history and final status independently. A denial paired with a committed change stays inconclusive.</p>
+      <p>A personnel status update follows a similar permission pattern. It cannot demonstrate this review transition.</p>
+      {card.techniques.map(t=><p key={t.technique_id+t.source_version}><strong>{t.technique_id} · {t.source_version}</strong> {t.description}</p>)}
+      <p>{card.scope}</p>
+    </details>
+    <div className="card-end"><span className="muted">Synthetic evidence only · Application fit unknown</span>{action}</div>
+  </article>
+}
+
+function ObjectiveBrowser({client,setup,select}:{client:PortalClient;setup?:ObjectivePreview|null;select?:()=>void}) {
   const [property,setProperty]=useState<ObjectiveProperty|null>(null)
   const [query,setQuery]=useState("")
   const [after,setAfter]=useState<ObjectiveCursor|null>(null)
@@ -282,44 +312,46 @@ function ObjectiveBrowser({client}:{client:PortalClient}) {
       .catch(reason=>{if(!abort.signal.aborted)setError(publicError(reason))})
     return ()=>abort.abort()
   },[client,property,after,retry])
-  const matches=page?.items.filter(item=>[item.objective_id==="AE-OBJ-001"?"I01":"",item.question,item.scope,item.objective_id,item.revision,item.property,
+
+  const matches=page?.items.filter(item=>[item.objective_id==="AE-OBJ-001"?"I01 review status authorization review-status":"",item.question,item.scope,item.objective_id,item.revision,item.property,
     ...item.techniques.map(t=>t.technique_id)].join(" ").toLowerCase().includes(query.trim().toLowerCase()))??[]
-  return <>
-    <p>Browse reviewed descriptions. Project permissions determine whether you can create a draft. Execution is disabled.</p>
-    <label htmlFor="objective-search">Search by question, name, ID, revision or technique</label>
-    <Input id="objective-search" value={query} onChange={e=>setQuery(e.target.value)} type="search"/>
-    <label htmlFor="objective-property">Security property</label>{" "}
-    <select id="objective-property" value={property??""} onChange={event=>{
-      const selected=propertyOptions.find(option=>option.value===event.target.value)
-      setAfter(null);setProperty(selected?.value??null)
-    }}>
-      <option value="">All properties</option>
-      {propertyOptions.map(option=><option value={option.value} key={option.value}>{option.label}</option>)}
-    </select>
+  const current=matches.find(o=>o.objective_id==="AE-OBJ-001" && o.revision==="v1" && o.property==="integrity" && o.maturity==="synthetic-only")
+  const references=matches.filter(o=>o!==current)
+  const canChoose=setup && current && current.source_digest===setup.source_digest && current.revision===setup.revision && current.objective_id===setup.objective_id
+  return <section className="catalogue-stack" aria-label="Assessment objectives">
+    <div className="catalogue-tools">
+      <label><span>Search objectives</span><Input value={query} onChange={e=>setQuery(e.target.value)} type="search" placeholder="Name, ID, question or technique"/></label>
+      <label><span>Security property</span>
+        <select value={property??""} onChange={event=>{
+          setPage(null);setAfter(null);setProperty(propertyOptions.find(o=>o.value===event.target.value)?.value??null)
+        }}>
+          <option value="">All properties</option>
+          {propertyOptions.map(option=><option value={option.value} key={option.value}>{option.label}</option>)}
+        </select>
+      </label>
+    </div>
     {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
       !page ? <p role="status">Loading objectives…</p> : <>
-        {page.items.length===0 && <p>No reviewed objectives for this property.</p>}
-        {page.items.length>0 && !matches.length && <p role="status">No matching objectives on this page.</p>}
-        {matches.map(item=><details className="objective-revision" key={item.objective_id+":"+item.revision}>
-          <summary>{item.objective_id} · {item.revision} · {item.objective_id==="AE-OBJ-001" && item.revision==="v1"?"Review status":"Reference only"}</summary>
-          <section className="panel detail-panel">
-          <span className="mono muted">{item.objective_id} / {item.revision}</span>
-          <h2>{item.question}</h2>
-          <p>{item.scope}</p>
-          <dl><div><dt>Property</dt><dd>{propertyOptions.find(option=>option.value===item.property)?.label}</dd></div>
-            <div><dt>Status</dt><dd>{item.maturity === "synthetic-only" ? "Synthetic evidence only" : item.maturity === "planned" ? "Planned" : "Development candidate"}</dd></div>
-            <div><dt>Applicability</dt><dd>Undetermined</dd></div>
-            <div><dt>Assessment setup</dt><dd>{item.objective_id==="AE-OBJ-001" && item.revision==="v1" &&
-              item.maturity==="synthetic-only"?"Check permissions in a project’s assessment workspace":"Unavailable"}</dd></div></dl>
-          <h3>Prerequisites</h3><ul>{item.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
-          <h3>Technique references</h3>{item.techniques.length===0 ? <p>None stated.</p> :
-            <ul>{item.techniques.map(t=><li key={t.technique_id+":"+t.source_version}>{t.technique_id} · {t.source_version}: {t.description}</li>)}</ul>}
-        </section></details>)}
+        {current ? <ObjectiveCard card={canChoose?setup:current} action={select && (canChoose?
+          <Button type="button" onClick={select}>Select objective<ArrowRight size={16}/></Button>:
+          <span>Draft selection unavailable</span>)}/> :
+          <div className="panel empty-match" role="status">No selectable objective matches these filters on this page.
+            {(query||property) && <Button variant="outline" onClick={()=>{setQuery("");setProperty(null);setAfter(null)}}>Clear filters</Button>}
+          </div>}
         {after===null && <PlanningList property={property} query={query}/>}
+        {references.map(item=><details className="objective-revision" key={item.objective_id+":"+item.revision}>
+          <summary>Reference only · {item.objective_id} / {item.revision}</summary>
+          <section className="panel detail-panel">
+            <h3>{item.question}</h3><p>{item.scope}</p>
+            <p>{propertyOptions.find(option=>option.value===item.property)?.label} · {item.maturity} · Unavailable for new assessments</p>
+            <ul>{item.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
+            {item.techniques.map(t=><p key={t.technique_id+t.source_version}>{t.technique_id} · {t.source_version} · {t.description}</p>)}
+          </section>
+        </details>)}
         {after!==null && <Button variant="outline" onClick={()=>setAfter(null)}>First page</Button>}
         {page.next_after!==null && <Button variant="outline" onClick={()=>setAfter(page.next_after)}>Next page</Button>}
       </>}
-  </>
+  </section>
 }
 
 function assessmentError(reason:unknown) {
@@ -378,54 +410,82 @@ function LabReport({item}:{item:LabEntry}) {
   </article>
 }
 
+
+export function GuidedCommand({projectId,draft,card}:{projectId:string;draft:AssessmentDraft;card:ObjectivePreview}) {
+  const [langGraph,setLangGraph]=useState(false)
+  const [share,setShare]=useState(false)
+  const [notice,setNotice]=useState<{command:string;message:string}|null>(null)
+  const command=guidedReviewCommand(projectId,draft,card,langGraph?"langgraph-v1":"native",share)
+  if(!command)return null
+  return <section className="panel connect-card">
+    <div className="command-title"><span className="folder-mark"><Terminal size={20}/></span>
+      <div><h2>Check compatibility</h2><p>Inspect local files without importing or running your agent.</p></div></div>
+    <fieldset><legend>Application adapter</legend><div className="adapter-options">
+      <label><input type="radio" name="adapter" checked={!langGraph} onChange={()=>setLangGraph(false)}/>Native Python</label>
+      <label><input type="radio" name="adapter" checked={langGraph} onChange={()=>setLangGraph(true)}/>LangGraph</label>
+    </div></fieldset>
+    <label className="share-option"><input type="checkbox" checked={share} onChange={event=>setShare(event.target.checked)}/>
+      <span>Show the mapping summary in this draft
+        <small>Shares a digest, status and missing roles for up to 10 minutes. Your source and tokens stay private.</small>
+      </span>
+    </label>
+    <div className="terminal-block">
+      <div><span className="mono">PowerShell / shell</span>
+        <button type="button" onClick={async()=>{
+          try {await navigator.clipboard.writeText(command);setNotice({command,message:"Copied"})}
+          catch {setNotice({command,message:"Select the command and copy it manually."})}
+        }}><Copy size={15}/>Copy command</button></div>
+      <pre><code>{command}</code></pre>
+    </div>
+    {notice?.command===command && <span role="status">{notice.message}</span>}
+    <ol className="steps">
+      <li>Keep the portal terminal open. In a second terminal with Supervoid installed, open a new private folder for this draft.</li>
+      <li>Run the copied command. Use the <strong>CLI port</strong> and public certificate path from the launcher. The browser uses a different port.</li>
+      <li>Enter the app ID, release, Python file and non-secret settings file. Add separate tool files if needed. Enter <code>login</code> in the launcher for a fresh token. Paste it only at the hidden token prompt.</li>
+    </ol>
+    <p className="notice"><LockKeyhole size={16}/>{share?"After the first check, refresh Application compatibility and compare the proposal digest.":"The result stays in your terminal. Enable sharing above before copying if you want a portal summary."}</p>
+  </section>
+}
+
 function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDraft;card:ObjectivePreview}) {
   const installed=installedWorkspace()
   const commands=reviewCommands(projectId,draft,card,installed)
-  const [copied,setCopied]=useState("")
   const app=installed?applicationCommands(projectId,draft,card):null
   const mapping=installed?connectionCommands(projectId,draft,card):null
   if(!commands)return <p role="alert">Review unavailable. Check this draft and its objective revision.</p>
-  const step=(label:string,command:string)=><li>{label}
-    <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{command}</code></pre>
-  </li>
-  return <>
-    <h3>Continue in your terminal</h3>
-    <p>Replace PORT and CERT with the CLI port and public certificate path from your local portal.
-      Enter your token only at the prompt. Run each command separately.</p>
-    {mapping && <details open>
-      <summary>Connect your application</summary>
-      <p>Use a private folder with workflow.py and non-secret settings.json. Replace APP_ID and RELEASE.
-        Use langgraph-v1 for LangGraph. Add <code>--context-file tools.py</code> for separate operations.
-        Supply <code>--review-resource RESOURCE</code> only when the protected review is known.</p>
-      <p>This command shares a temporary mapping summary with this local draft. Omit <code>--share-compatibility</code> to keep it in the CLI.</p>
-      <pre><code>{mapping.inspect}</code></pre>
-      <Button type="button" variant="outline" onClick={async()=>{
-        try {await navigator.clipboard.writeText(mapping.inspect);setCopied("Command copied")}
-        catch {setCopied("Select and copy the command above.")}
-      }}>Copy command</Button> <span role="status">{copied}</span>
-      <p>Refresh application compatibility after the first command. Repeat the command with the same inputs as records arrive. It reviews evidence and never starts your agent.
-        Check <code>next_action</code> after each step.</p>
-      <ol>
-        <li>Check the request, operation, readback and audit mappings. Accept the exact proposal once with
-          <code> --accept-proposal PROPOSAL_SHA256</code>.</li>
-        <li>Send <code>requirements.json</code> to the operator and confirm its digest separately.
-          Keep this portal open. Save the approved <code>application-policy.json</code> in your review folder.</li>
-        <li>For a new application workspace, enter <code>policy</code> in the launcher terminal.
-          Supply the absolute file path and the operator’s digest. Check the project and assessment IDs.
-          Repeat the review command with <code>--policy-sha256 POLICY_SHA256</code> to see the plan.</li>
-        <li>Keep the policy pin. Only after reviewing the plan, add
-          <code> --expected-plan PLAN_SHA256 --confirm-review-only</code>. The CLI checks the independent
-          records, lists missing files and saves the report locally.</li>
-        <li>After reviewing the saved report, add <code>--sync-report REPORT_SHA256</code> to send that report to this draft.</li>
-      </ol>
-      <p>See APPLICATION_REVIEW.md for the operator setup, exported tools, JSON input and issuer files.</p>
-      <details>
-        <summary>Run mapping steps separately</summary>
-        <ol>
-          {step("Inspect the proposal.",mapping.discover)}
-          {step("Save only the exact proposal you approved.",mapping.accept)}
-        </ol>
-      </details>
+  const step=(label:string,command:string)=><li>{label}<pre><code>{command}</code></pre></li>
+  return <div className="review-guide">
+    {mapping && <>
+      <GuidedCommand projectId={projectId} draft={draft} card={card}/>
+      <section className="panel summary-card next-steps">
+        <h2>After the compatibility check</h2>
+        <p>Use the same private folder and inputs. Follow the CLI’s next step. Replace digest labels with values you verified independently.</p>
+        <details><summary>1 · Review the mapping</summary>
+          <p>Check the request, review update, final readback and audit evidence. Resolve every gap. If the resource is known, supply <code>--review-resource RESOURCE</code>.</p>
+          <p>Once the proposal matches your application, repeat the command with <code>--accept-proposal PROPOSAL_SHA256</code>. Use this flag once.</p>
+        </details>
+        <details><summary>2 · Check authority and the plan</summary>
+          <p>Send <code>requirements.json</code> to the independent operator. Confirm the digest separately. Save the approved <code>application-policy.json</code> in your review folder.</p>
+          <p>Enter <code>policy</code> in the launcher. Supply the absolute path and operator’s digest. Check both IDs and repeat the original review command with <code>--policy-sha256 POLICY_SHA256</code>.</p>
+          <p>Review the identities, independent observation, isolated resources, limits and cleanup. Stop if anything differs. Mapping alone grants no permission.</p>
+        </details>
+        <details><summary>3 · Verify evidence and save a local report</summary>
+          <p>Keep the policy flag. After reviewing the exact plan, add <code>--expected-plan PLAN_SHA256 --confirm-review-only</code>. This registers evidence intake. The CLI lists missing records as you repeat the check.</p>
+          <p>A separate authorized operator supplies the records. Review the canonical <code>application-report.json</code> locally. Missing or conflicting evidence cannot support a pass.</p>
+        </details>
+        <details><summary>4 · Sync the reviewed report</summary>
+          <p>Only after local verification, add <code>--sync-report REPORT_SHA256</code> to the confirmed command. Sync sends signed evidence including pseudonymous IDs, state history and fingerprints. Keep keys and raw logs private.</p>
+          <p>Compare the receipt with Report history for this draft. If interrupted, preserve the local report and retry the same sync.</p>
+        </details>
+      </section>
+    </>}
+    <section className="panel summary-card next-steps">
+    <h3>Advanced commands and examples</h3>
+    <p>Templates require editing. Replace PORT, CERT and application placeholders before use. See APPLICATION_REVIEW.md for setup and exported schemas.</p>
+    {mapping && <details>
+      <summary>Run mapping steps separately</summary>
+      <ol>{step("Inspect the proposal.",mapping.discover)}
+        {step("Save only the exact proposal you approved.",mapping.accept)}</ol>
     </details>}
     <details>
       <summary>Review local capability mappings</summary>
@@ -488,7 +548,8 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
       </ol>
       <p>A synthetic result cannot establish the security of your application.</p>
     </details>
-  </>
+    </section>
+  </div>
 }
 
 function SignedReview({item,application}:{item:EvidenceReview;application:boolean}) {
@@ -647,24 +708,29 @@ function DraftForm({client,projectId,onCreated}:{client:PortalClient;projectId:s
       if(!abort.signal.aborted){active.current=null;setBusy(false)}
     }
   }
-  if(!card)return <p role="status">{error?"Draft creation unavailable. "+error:"Checking draft permissions…"}</p>
-  return <form onSubmit={create} className="detail-panel">
-    <h3>New review-status assessment</h3>
-    <p className="fit-label">I01 · {card.objective_id} / {card.revision} · Integrity</p>
-    <strong>{card.question}</strong><p>{card.scope}</p>
-    <ul>{card.prerequisites.map(item=><li key={item}>{item}</li>)}</ul>
-    <label><input type="checkbox" checked={chosen} disabled={!!pending}
-      onChange={event=>setChosen(event.target.checked)}/> Select this objective and revision</label>
-    <label htmlFor="assessment-name">Assessment name</label>
-    <Input id="assessment-name" value={name} maxLength={120} required disabled={!!pending}
-      onChange={event=>setName(event.target.value)} placeholder="Release review"/>
+
+  if(!chosen || !card)return <div className="catalogue-stack">
+    {!card && <p role="status">{error?"Draft creation unavailable. "+error:"Checking draft permissions…"}</p>}
+    <ObjectiveBrowser client={client} setup={card} select={()=>setChosen(true)}/>
+  </div>
+  return <form onSubmit={create} className="panel name-draft">
+    <div className="fit-title"><span className="property-tag"><Check size={16}/>Objective selected</span>
+      <button type="button" className="action-link" disabled={!!pending} onClick={()=>setChosen(false)}>Change objective</button></div>
+    <div><h2>Name your assessment</h2><p className="muted">Review status authorization · {card.objective_id} / {card.revision}</p></div>
+    <label htmlFor="assessment-name">Assessment name
+      <Input autoFocus id="assessment-name" value={name} maxLength={120} required disabled={!!pending}
+        onChange={event=>setName(event.target.value)} placeholder="e.g. Review approvals · March release"/>
+    </label>
+    <p>Saving creates a draft in this project. Next, check compatibility from your terminal. Your agent stays idle.</p>
     {error && <p role="alert">{error}</p>}
-    <Button type="submit" disabled={busy || !chosen || !name.trim()}>{busy?"Creating…":pending?"Retry same request":"Create draft"}</Button>
+    <Button type="submit" disabled={busy || !name.trim()}>{busy?"Saving…":pending?"Retry same request":"Save draft and continue"}<ArrowRight size={16}/></Button>
     {pending && !busy && <Button type="button" variant="outline" onClick={()=>{setPending(null);setError("")}}>Cancel retry</Button>}
   </form>
 }
 
-function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{client:PortalClient;projectId:string;onIntegration:()=>void;onKnowledge:()=>void}) {
+function AssessmentWorkspace({client,projectId,integration,navigate}:{
+  client:PortalClient;projectId:string;integration:boolean;navigate:(page:ProjectPage)=>void
+}) {
   const [after,setAfter]=useState<string|null>(null)
   const [page,setPage]=useState<AssessmentPage|null>(null)
   const [error,setError]=useState("")
@@ -695,45 +761,83 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
   function moveTo(cursor:string|null) {
     setPage(null);setSelected(null);setObjective(null);setAfter(cursor)
   }
-  return <section className="panel detail-panel assessment-workspace">
-    <h2>Named assessments</h2>
-    <p>Choose an objective, save a draft, then review your application’s compatibility. Creating a draft never runs your agent.</p>
-    {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
-      !page ? <p role="status">Loading assessments…</p> : <>
-        <details><summary>Browse 8 security properties · 1 review objective and 39 planned</summary>
-          <ObjectiveBrowser client={client}/></details>
-        <div hidden={!!selected}><DraftForm client={client} projectId={projectId} onCreated={draft=>{
-          created.current=draft;moveTo(null);setRetry(value=>value+1)
-        }}/></div>
-        {selected && <Button type="button" variant="outline" onClick={()=>{setSelected(null);setObjective(null)}}>New assessment</Button>}
-        <h3>Saved drafts</h3>
-        {page.items.length===0 && <p>No assessment drafts are available on this page.</p>}
-        {page.items.map(item=><button type="button" className="project-row" key={item.assessment_id}
-          aria-pressed={selected?.assessment_id===item.assessment_id} onClick={()=>{if(selected?.assessment_id!==item.assessment_id){setObjective(null);setSelected(item)}}}>
-          <span className="project-text"><strong>{item.name}</strong><small className="mono">{item.assessment_id}</small>
-            <span>{item.objective_id} / {item.objective_revision} · Draft</span></span>
-        </button>)}
-        {after!==null && <Button variant="outline" onClick={()=>moveTo(null)}>First page</Button>}
-        {page.next_after!==null && <Button variant="outline" onClick={()=>moveTo(page.next_after)}>Next page</Button>}
-        {selected && <section className="active-draft" aria-label="Selected assessment objective">
-          <h3>{selected.name}</h3>
-          {!objective ? <p role="status">Loading reviewed objective…</p> : <>
-            <p className="mono">{objective.objective_id} / {objective.revision}</p><h3>{objective.question}</h3><p>{objective.scope}</p>
-            <dl><div><dt>Assessment state</dt><dd>Draft</dd></div>
-              <div><dt>Ready to run</dt><dd>No</dd></div></dl>
-            <h3>Prerequisites</h3><ul>{objective.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
-            {objective.objective_id==="AE-OBJ-001" && objective.revision==="v1" && <>
-              {installedWorkspace() && <CompatibilityPanel key={selected.assessment_id} client={client} draft={selected}/>}
-              <ReviewGuide key={"guide-"+selected.assessment_id} projectId={projectId} draft={selected} card={objective}/>
-              {installedWorkspace() && <EvidenceHistory key={"application-"+selected.assessment_id} client={client} draft={selected} application/>}
-              <LabReferences key={selected.assessment_id} client={client} draft={selected}/>
-              <EvidenceHistory key={"signed-"+selected.assessment_id} client={client} draft={selected}/>
-            </>}
-          </>}
-        </section>}
+
+  const installed=installedWorkspace()
+  const [history,setHistory]=useState(false)
+  const draftTitle=useRef<HTMLHeadingElement>(null)
+  useEffect(()=>{if(selected)draftTitle.current?.focus()},[selected])
+  const [filter,setFilter]=useState("")
+  const rows=page?.items.filter(row=>(row.name+" "+row.assessment_id).toLowerCase().includes(filter.trim().toLowerCase()))
+  const reset=()=>{
+    setHistory(false);setSelected(null);setObjective(null);setFilter("")
+    if(integration)navigate("assessments")
+  }
+  if(error)return <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div>
+  if(!page)return <p role="status">Loading assessments…</p>
+  if(selected)return <section className="assessment-workspace active-draft" aria-label="Selected assessment objective">
+    <div className="draft-toolbar">
+      <button className="action-link" type="button" onClick={reset}><ArrowLeft size={16}/> All assessments</button>
+      <div className="switch-view">
+        <button type="button" aria-pressed={!history || integration} onClick={()=>{setHistory(false);if(installed && !integration)navigate("integration")}}>Integration</button>
+        <button type="button" aria-pressed={history && !integration} onClick={()=>{setHistory(true);if(integration)navigate("assessments")}}>Report history</button>
+      </div>
+    </div>
+    <div className="draft-id">
+      <h2 tabIndex={-1} ref={draftTitle}>{selected.name}</h2><span className="pill">Draft</span>
+      <span>{selected.objective_id} / {selected.objective_revision} · Execution disabled</span>
+      <span className="mono">Assessment {selected.assessment_id}</span>
+    </div>
+    {!objective ? <p role="status">Checking the selected revision…</p> :
+      objective.objective_id!=="AE-OBJ-001" || objective.revision!=="v1" ?
+        <p>This revision is retained for reference. Choose the current objective to create a draft.</p> :
+      history && !integration ? <div className="panel detail-panel">
+        <p>Compare the report digest with your local copy. Only records shared with this draft appear here.</p>
+        {installed && <EvidenceHistory client={client} draft={selected} application/>}
+        <details><summary>Disposable lab references</summary><LabReferences client={client} draft={selected}/></details>
+        <details><summary>Signed synthetic reviews</summary><EvidenceHistory client={client} draft={selected}/></details>
+      </div> : <>
+        <div className="work-grid">
+          <ReviewGuide key={selected.assessment_id} projectId={projectId} draft={selected} card={objective}/>
+          <aside className="review-aside">
+            {installed && <CompatibilityPanel key={selected.assessment_id} client={client} draft={selected}/>}
+            <section className="panel summary-card"><h3>Review status authorization</h3><p>{objective.question}</p>
+              <details><summary>Requirements and limits</summary><ul>{objective.prerequisites.map(t=><li key={t}>{t}</li>)}</ul><p>{objective.scope}</p></details>
+            </section>
+          </aside>
+        </div>
       </>}
-    <Button variant="outline" onClick={onIntegration}>View agent integration<ArrowRight size={15}/></Button>
-    <Button variant="outline" onClick={onKnowledge}>Browse knowledge<ArrowRight size={15}/></Button>
+  </section>
+  const saved=<section className="panel draft-list">
+    <div className="fit-title"><h2>Saved assessments</h2><Layers3 size={17}/></div>
+    {page.items.length>1 && <Input type="search" aria-label="Filter this page of saved assessments" value={filter} placeholder="Filter this page by name or ID" onChange={e=>setFilter(e.target.value)}/>}
+    {!rows?.length && <p className="muted">{filter?"No matching drafts on this page.":after?"No drafts on this page.":"Your first draft will appear here. Reopen it to check compatibility or compare reports."}</p>}
+    {rows?.map(item=><button type="button" className="draft-link" key={item.assessment_id} onClick={()=>{setHistory(false);setSelected(item);if(installed && !integration)navigate("integration")}}>
+      <span><strong>{item.name}</strong><span>{item.objective_id} / {item.objective_revision} · Draft</span>
+        <small className="mono">{item.assessment_id}</small></span><ChevronRight size={16}/>
+    </button>)}
+    {after!==null && <Button variant="outline" onClick={()=>{setFilter("");moveTo(null)}}>First page</Button>}
+    {page.next_after!==null && <Button variant="outline" onClick={()=>{setFilter("");moveTo(page.next_after)}}>Next page</Button>}
+  </section>
+  return <section className="assessment-workspace work-grid">
+    {integration ? <>
+      <section className="panel summary-card"><span className="folder-mark"><Terminal size={20}/></span>
+        <h2>{page.items.length?"Open a saved assessment":"Start with an assessment"}</h2>
+        <p>Each connection belongs to one project and one draft. Select a draft for its private terminal command, or choose an objective to start a new one.</p>
+        <p className="muted">The CLI inspects approved inputs locally. You control what the portal receives.</p>
+        <Button onClick={reset}>Choose an objective<ArrowRight size={16}/></Button>
+      </section>{saved}
+    </> : <>
+      <DraftForm client={client} projectId={projectId} onCreated={draft=>{
+        created.current=draft;setHistory(false);moveTo(null);setRetry(value=>value+1)
+        if(installed)navigate("integration")
+      }}/>
+      <aside className="review-aside">{saved}
+        <div className="panel summary-card"><h3>How an assessment works</h3>
+          <ol className="steps"><li>Select an objective and save a draft.</li><li>Check your agent’s capabilities locally.</li><li>Review the plan and independent evidence.</li><li>Verify the local report before syncing it.</li></ol>
+          <p className="muted">Drafts and suggested mappings grant no permission to run your agent.</p>
+        </div>
+      </aside>
+    </>}
   </section>
 }
 
@@ -920,7 +1024,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
             <div className="rail-separator"/>
             {workspaceTabs.filter(tab => tab.id !== "projects").map(tab => <button type="button" key={tab.id} className="nav-item" aria-label={`${tab.label} (workspace)`} title={tab.label} onClick={() => go(tab.id)}><tab.icon size={17}/><span className="rail-label">{tab.label}</span></button>)}
           </nav>
-          <div className="rail-footer"><button className="nav-item" type="button" title="All projects" aria-label="All projects" onClick={() => go("projects")}><ArrowLeft size={17}/><span className="rail-label">All projects</span></button><span className="rail-version rail-label"><span className="preview-dot"/> {client ? "Local test" : "Local preview"} <small>{installed?"rc20":"Preview"}</small></span></div>
+          <div className="rail-footer"><button className="nav-item" type="button" title="All projects" aria-label="All projects" onClick={() => go("projects")}><ArrowLeft size={17}/><span className="rail-label">All projects</span></button><span className="rail-version rail-label"><span className="preview-dot"/> {client ? "Local test" : "Local preview"} <small>{installed?"rc21":"Preview"}</small></span></div>
         </aside>
       </> : <header className="welcome-bar">
         <button className="brand" type="button" onClick={() => go("projects")} aria-label="Supervoid home">
@@ -963,13 +1067,13 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
             </form>
           </div>}
           {page === "project" && current && <>
-            <div className="page-head dashboard-heading"><div><h1 ref={heading} tabIndex={-1}>{projectPage === "overview" ? current.name : section?.label}</h1><p>{projectPage === "overview" ? current.description || "No description" : projectPage === "integration" ? "Connect the agent workflow to the assessment SDK." : projectPage === "assessments" ? "Review assessment availability for this project." : "Review evidence and assessment reports for this project."}</p></div></div>
+            <div className="page-head dashboard-heading"><div><h1 ref={heading} tabIndex={-1}>{projectPage === "overview" ? current.name : section?.label}</h1><p>{projectPage === "overview" ? current.description || "Choose an objective, connect your agent and review the evidence." : projectPage === "integration" ? "Check how your application fits a saved assessment." : projectPage === "assessments" ? "Select an objective or open a saved draft to review its evidence." : "Review evidence and assessment reports for this project."}</p></div></div>
             {projectPage === "overview" ? <>
               <section className="dashboard-actions" aria-label="Project setup">
                 <h2>Get started</h2>
                 <div className="action-grid">
-                  <button type="button" className="panel action-card" onClick={() => setProjectPage("integration")}><span className="folder-mark"><Workflow size={20}/></span><strong>Agent integration</strong><span>{installed?"Review the local inputs and capability mappings for your draft.":"Review SDK and enrollment requirements for your workflow."}</span><span className="action-link">View integration<ArrowRight size={15}/></span></button>
-                  <button type="button" className="panel action-card" onClick={() => setProjectPage("assessments")}><span className="folder-mark"><ShieldCheck size={20}/></span><strong>Assessment workspace</strong><span>{installed?"Choose the review-status objective, create a named assessment or open its history.":"Explore assessment availability and execution requirements."}</span><span className="action-link">View assessments<ArrowRight size={15}/></span></button>
+                  <button type="button" className="panel action-card" onClick={() => setProjectPage("assessments")}><span className="folder-mark"><ShieldCheck size={20}/></span><strong>Choose an objective</strong><span>{installed?"Choose the review-status objective, create a named assessment or open its history.":"Explore assessment availability and execution requirements."}</span><span className="action-link">Open assessments<ArrowRight size={15}/></span></button>
+                  <button type="button" className="panel action-card" onClick={() => setProjectPage("integration")}><span className="folder-mark"><Workflow size={20}/></span><strong>Connect your agent</strong><span>{installed?"Review the local inputs and capability mappings for your draft.":"Review SDK and enrollment requirements for your workflow."}</span><span className="action-link">View integration<ArrowRight size={15}/></span></button>
                 </div>
               </section>
               <section className="panel detail-panel"><h2>Project details</h2><dl><div><dt>{client ? "Project ID" : "Preview ID"}</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>{installed?"Review mappings in the selected draft":"Not enrolled"}</dd></div><div><dt>Security coverage</dt><dd>Not assessed</dd></div><div><dt>Actual security verdict</dt><dd>Unavailable</dd></div></dl></section>
@@ -984,7 +1088,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
               <div className="notice"><LockKeyhole size={16}/><span>Actual application findings remain unavailable. Verified fixture evidence and historical summary references are separate.</span></div>
               {installed && <section className="panel detail-panel">
                 <h2>Named assessment history</h2>
-                <p>Open the original draft to compare your local report with its lab references or signed synthetic reviews.</p>
+                <p>Open the original draft and choose Report history to compare your local report with the shared evidence. Lab results stay separate.</p>
                 <Button variant="outline" onClick={()=>setProjectPage("assessments")}>Open assessments<ArrowRight size={15}/></Button>
               </section>}
               <RunnerReferences key={"runner-"+current.id} client={client} id={current.id}/>
@@ -1002,20 +1106,9 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                 </>}
               </section>
               <Button variant="outline" onClick={()=>{setGuide("reporting");go("docs")}}>Reporting guidance<ArrowRight size={15}/></Button>
-            </> : projectPage==="integration" && client ? <section className="panel detail-panel">
-              {installed ? <>
-                <h2>Review a local connection</h2>
-                <p>Use the installed CLI from a private directory with non-secret test files. Preflight reads declarations and source without running the application.</p>
-                <dl><div><dt>Portal project ID</dt><dd className="mono">{current.id}</dd></div></dl>
-                <ol>
-                  <li>Check the installation with <code>supervoid workspace doctor</code>. Keep the portal terminal open.</li>
-                  <li>Create or select a named review-status draft. Open <strong>Review local capability mappings</strong> inside that draft.</li>
-                  <li>Follow its commands to inspect the request, review change, readback and boundary evidence. Resolve conflicts before saving your choices.</li>
-                  <li>Check the saved connection again if the application or portal changes. A selection grants no execution authority.</li>
-                </ol>
-                <p>To inspect other local tool files, repeat <code>--context-file</code> on the draft command. Model suggestions require a separately approved client budget. Keep the disposable lab separate from application evidence.</p>
-                <Button variant="outline" onClick={()=>setProjectPage("assessments")}>Open assessments<ArrowRight size={15}/></Button>
-              </> : <>
+            </> : client && (projectPage==="assessments" || (installed && projectPage==="integration")) ?
+              <AssessmentWorkspace key={current.id} client={client} projectId={current.id} integration={projectPage==="integration"} navigate={setProjectPage}/> :
+              projectPage==="integration" && client ? <section className="panel detail-panel">
               <h2>Set up your agent</h2>
               <p>Follow these steps to prepare your local workspace. Native agent assessment is not available yet.</p>
               <dl><div><dt>Portal project ID</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>Not connected</dd></div></dl>
@@ -1026,9 +1119,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                 <li><strong>Review the result.</strong> Open Reports to see the example evidence. It does not establish the security of your agent.</li>
               </ol>
               <Button variant="outline" onClick={()=>{setGuide("integration");go("docs")}}>Open integration guide<ArrowRight size={15}/></Button>
-              </>}
-            </section> : projectPage==="assessments" && client ? <AssessmentWorkspace key={current.id} client={client} projectId={current.id}
-              onIntegration={()=>setProjectPage("integration")} onKnowledge={()=>go("knowledge")}/> : <section className="panel empty locked"><LockKeyhole size={24}/><h2>{projectPage === "integration" ? "Enrollment unavailable" : projectPage === "assessments" ? "Execution unavailable" : "No reports available"}</h2><p>{projectPage === "integration" ? "Official package delivery and machine enrollment are pending." : projectPage === "assessments" ? "No target execution is authorized in this preview." : "No actual assessment reports are available in this preview."}</p><Button variant="outline" onClick={() => { setGuide(projectPage === "reports" ? "reporting" : "integration"); go("docs") }}>Read documentation<ArrowRight size={15}/></Button></section>}
+            </section> : <section className="panel empty locked"><LockKeyhole size={24}/><h2>{projectPage === "integration" ? "Enrollment unavailable" : projectPage === "assessments" ? "Execution unavailable" : "No reports available"}</h2><p>{projectPage === "integration" ? "Official package delivery and machine enrollment are pending." : projectPage === "assessments" ? "No target execution is authorized in this preview." : "No actual assessment reports are available in this preview."}</p><Button variant="outline" onClick={() => { setGuide(projectPage === "reports" ? "reporting" : "integration"); go("docs") }}>Read documentation<ArrowRight size={15}/></Button></section>}
           </>}
           {page === "packages" && <>
             <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Packages</h1><p>Historical package inventory · not the current delivery.</p></div></div>
@@ -1062,7 +1153,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
             <div className="page-head"><div><h1 ref={heading} tabIndex={-1}>Documentation</h1><p>Developer guides · local qualification candidate.</p></div><CircleHelp size={22} className="muted"/></div>
             {installed && <section className="panel detail-panel">
               <h2>Review workspace</h2>
-              <p>For this installation follow WORKSPACE_INSTALL.md. Enter <code>login</code> in the running portal terminal and open your project’s assessment workspace for the current commands.</p>
+              <p>For this installation follow WORKSPACE_INSTALL.md. Enter <code>login</code> in the running portal terminal. Open Assessments, select an objective and save your draft. Agent integration provides the command for that draft.</p>
               <p>The guides below cover earlier packages and historical examples.</p>
             </section>}
             <div className="docs-layout"><nav className="docs-nav" aria-label="Documentation sections">{catalogue.guides.map(item => <button key={item.slug} aria-current={guide === item.slug ? "page" : undefined} onClick={() => setGuide(item.slug)}>{item.title}</button>)}</nav><article className="panel doc-article">{activeGuide && <><h2>{activeGuide.title}</h2><p className="muted">{activeGuide.summary}</p>{activeGuide.paragraphs.map((paragraph, index) => paragraph.startsWith("Command: ") ? <pre key={index} className="doc-command"><code>{paragraph.slice(9)}</code></pre> : <p key={index}>{paragraph}</p>)}</>}</article></div>
@@ -1142,7 +1233,7 @@ function AuthWorkspace() {
     finally {clearTimeout(timer);active.current=false;setBusy(false)}
   }
   if (connection) return <>{error && <p role="alert" className="error">{error}</p>}<Workspace client={connection} disconnect={disconnect}/></>
-  return <div className="dark atlas-shell workspace-shell"><header className="welcome-bar"><span className="brand"><span className="brand-mark"><Workflow size={20}/></span>Super<span className="brand-engine">void</span></span><span className="mode-label">Local workspace</span></header><main className="content creation-content"><div className="page-head"><div><h1>Sign in to Supervoid</h1>{installed?<p>Enter <code>login</code> in the running portal terminal. Paste the temporary synthetic token here.</p>:
+  return <div className="dark atlas-shell workspace-shell"><header className="welcome-bar"><span className="brand"><span className="brand-mark"><Workflow size={20}/></span>Super<span className="brand-engine">void</span></span><span className="mode-label">Local workspace</span></header><main className="content creation-content"><div className="page-head"><div><h1>Sign in to Supervoid</h1>{installed?<p>Enter <code>login</code> in the running portal terminal. Paste the temporary token here to open your local test workspace.</p>:
     <p>Request a login token in your terminal using <code>supervoid-dev login</code>.</p>}</div></div>{loading ? <p role="status">Checking your session…</p> : <form className="project-form" onSubmit={connect}><div className="field"><label htmlFor="local-code">Login token</label><Input id="local-code" type="password" autoComplete="off" maxLength={8192} required value={code} onChange={event=>setCode(event.target.value)}/></div><p className="muted draft-note">A login token expires after four minutes. {installed?"Sign out here or enter stop in the running portal terminal to end the session.":"After signing in, your browser session lasts up to eight hours or until sign-out, CLI revocation or portal restart."}</p>{error && <p role="alert" className="error">{error}</p>}<Button type="submit" disabled={!code || busy}>{busy ? "Signing in…" : "Sign in"}</Button></form>}</main></div>
 }
 function App() {

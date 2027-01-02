@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc20 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc21 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -42,8 +42,10 @@ A PASS in the disposable lab cannot become an application result.
 
 Start the portal with `supervoid workspace init "review portal" --application-records` under a private
 directory. Use `resume` for an existing workspace. Enter `open` and `login` at the
-launcher. Create or choose a project. Open **Assessment workspace**, review the
-integrity objective AE-OBJ-001 v1, select its revision, name the draft and save it.
+launcher. Create or choose a project. Open **Assessments**, review the
+Integrity card for AE-OBJ-001 v1 and choose **Select objective**. Name the draft
+and choose **Save draft and continue**. Open **Report history** on a saved
+assessment to compare a synchronized report with your local file.
 
 ### Check compatibility before accepting a mapping
 
@@ -151,11 +153,28 @@ readback quality require separate qualification.
 
 ### Shortest path for a developer
 
-Copy the **Connect your application** command from the selected draft. Run it
-in a private folder containing non-secret settings.json and workflow.py. The
-portal fills in the project and assessment IDs. Replace the remaining labels,
-including the launcher's current port and public certificate. The default reads
-Python source as syntax. The JSON and tool options below also work with review.
+Under **Agent integration**, choose the adapter and whether to share the temporary
+summary. **Copy command** provides a scoped `--guided` command with no secrets or
+placeholders. In a second private terminal, start in an empty review folder.
+Enter the current CLI port and public certificate path shown by the launcher.
+Keep the browser port separate. Enter a stable application ID, release, main
+Python file, additional approved Python files and non-secret configuration.
+Use full paths without surrounding quotes at these prompts. Press Enter for
+workflow.py and settings.json only if those files exist here. Use `login` in
+the launcher and paste the fresh token only at the hidden token prompt.
+
+Repeat the same command and inputs as records arrive. Keep the same review folder.
+The terminal shows the mapping and gaps. Use `--format json` to inspect the full
+proposal, plan or report before making each decision. If sharing is enabled, refresh
+**Application compatibility** and compare its digest after the first preview.
+The portal can only display the shared summary. Detailed source and the
+canonical report remain local. No summary means no current information.
+Never use it to infer clearance, security or coverage.
+
+For scripts use the following editable template. Supply every placeholder,
+use `--token-stdin` only with a protected pipe, and omit `--share-compatibility`
+for a private mapping. Guided prompts require a private interactive terminal.
+The JSON and tool options below also work with review.
 
 ```text
 supervoid assessment application review --portal-port PORT --portal-cert "CERT" --project-id PROJECT_ID --assessment-id ASSESSMENT_ID --application-id APP_ID --release RELEASE --adapter-id native --share-compatibility
@@ -305,8 +324,8 @@ resume the original review.
 
 ### Generate the mapping separately
 
-In a second terminal, work in a fresh private folder. Use **Connect your application**
-in this draft. Replace PORT and CERT with the trusted launcher's values. Supply
+In a second terminal, work in a fresh private folder. Expand **Run mapping steps separately**
+under **Advanced commands and examples** in this draft. Replace PORT and CERT with the trusted launcher's values. Supply
 APP_ID, RELEASE, RESOURCE (one logical review resource) and a non-secret
 settings.json. Choose native or langgraph-v1. Enter the short-lived credential
 only at the private prompt. The displayed command follows this pattern.
@@ -746,7 +765,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc20 CLI and portal. An older portal
+each consumed role. Use the matching rc21 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

@@ -682,3 +682,12 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     }
   })
 }
+
+// Keep free text, file paths, port and credentials out of the clipboard.
+export function guidedReviewCommand(projectId:string,draft:AssessmentDraft,card:ObjectivePreview,
+    adapter:"native"|"langgraph-v1",share:boolean) {
+  if(!reviewCommands(projectId,draft,card,true) || (adapter!=="native" && adapter!=="langgraph-v1") ||
+    typeof share!=="boolean")return null
+  return "supervoid assessment application review --guided --project-id "+projectId+
+    " --assessment-id "+draft.assessment_id+" --adapter-id "+adapter+(share?" --share-compatibility":"")
+}

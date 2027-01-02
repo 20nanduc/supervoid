@@ -13,7 +13,14 @@ ROOT = Path(__file__).resolve().parent
 STACK = ROOT / "runtime"
 HELP = """Supervoid local workspace · I01 development candidate
 
-  supervoid workspace doctor [--langgraph]
+First time here? Open a private terminal in a new working folder.
+  1. Check the installation with supervoid workspace doctor
+  2. Start the portal with supervoid workspace init "review portal" --application-records
+  3. Enter open and login at the launcher. Choose a project and open Assessments.
+  4. Save a draft and copy its Agent integration command into a second terminal.
+For an existing portal use resume with its original directory.
+
+  supervoid workspace doctor [--langgraph] [--format {auto,text,json}]
   supervoid workspace init DIRECTORY [--application-records]
   supervoid workspace resume DIRECTORY [--evidence-policy POLICY]
   supervoid workspace backup DIRECTORY --destination SNAPSHOT
@@ -29,7 +36,7 @@ HELP = """Supervoid local workspace · I01 development candidate
 
 Workspace init and resume start the local portal in a private terminal.
 Use login, open, policy (v5 or v6) or stop at the prompt. Application reviews consume independent
-test records. Only the disposable lab can invoke a workflow.
+test records. The review command never starts the application.
 Existing companion and offline commands are available with supervoid --help.
 """
 
@@ -109,8 +116,14 @@ def installed(args):
         print(HELP)
         return 0
     if args[:2]==["workspace","doctor"]:
-        require(args[2:] in ([],["--langgraph"]),"unexpected-arguments")
-        state = doctor(langgraph=bool(args[2:]))
+        import argparse
+        parser=argparse.ArgumentParser(prog="supervoid workspace doctor",allow_abbrev=False,
+            description="Verify installed packages and portal assets without starting your agent.")
+        parser.add_argument("--langgraph",action="store_true",help="Check optional LangGraph imports too")
+        parser.add_argument("--format",choices=("auto","text","json"),default="auto",
+                            help="Readable in a terminal, JSON when piped")
+        options=parser.parse_args(args[2:])
+        state = doctor(langgraph=options.langgraph)
         # Verify native modules and the packaged portal assets without starting
         # a listener, creating a directory or invoking any workflow.
         import fastapi, uvicorn, jwt, httpx, cryptography
@@ -123,7 +136,17 @@ def installed(args):
         catalog = load_runtime_catalog(STACK/"supervoid-platform/objective_catalog.json",
                                        STACK/"release/wheelhouse")
         require(_digest(catalog.get("AE-OBJ-001","v1"))==CARD, "objective-drift")
-        print(json.dumps(state,sort_keys=True))
+        if options.format=="text" or (options.format=="auto" and sys.stdout.isatty()):
+            print(f"Supervoid {state['version']} | Local workspace")
+            print(f"Installation verified   {state['verified_files']} files")
+            print("Objective               I01 / AE-OBJ-001 v1 | Review status authorization")
+            print("LangGraph imports       "+("checked" if options.langgraph else "unchecked (optional)"))
+            print("Application execution   not authorized. No security verdict.")
+            print('New portal       supervoid workspace init "review portal" --application-records')
+            print('Existing portal  supervoid workspace resume "review portal"')
+            print('Use your own private portal directory. For package details add --format json.')
+        else:
+            print(json.dumps(state,sort_keys=True))
         return 0
     doctor()
     if args[0]=="workspace":
@@ -152,6 +175,9 @@ def installed(args):
 
 def main():
     args = sys.argv[1:]
+    if not args:
+        print(HELP)
+        return 0
     if args[:1] not in (["workspace"],["assessment"]):
         if args in (["-h"],["--help"]):
             print(HELP)

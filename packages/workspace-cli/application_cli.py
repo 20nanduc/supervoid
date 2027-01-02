@@ -14,7 +14,7 @@ from supervoid_application.evidence_cli import load
 from supervoid_application.portal_preflight import (_credential, _digest, _fetch, _preview_retrieved,
                                                    fetch_review)
 from supervoid_application.preflight import _json_document, read_manifest
-from . import application_review as review, control_grant, review_plan
+from . import application_review as review, control_grant, review_plan, review_terminal
 
 
 def live(args, *, expected_installation=None):
@@ -574,10 +574,17 @@ def main(argv=None):
     for field_name in ("requirements","expected-requirements","issuer-settings","out"):
         prepare.add_argument("--"+field_name,required=True)
     for name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","run","status","cancel","normalize","issuer","collect","show","sync","recover-report"):
-        cmd = sub.add_parser(name,allow_abbrev=False)
+        cmd = sub.add_parser(name,allow_abbrev=False,**(dict(
+            help="Start here with the command in Agent integration",
+            description="Check one named draft, inspect local mappings and review independent records. "
+                        "Copy the scoped command from Agent integration. No target is invoked.",
+            epilog="Use --guided in a private terminal or provide --portal-port, --portal-cert, "
+                   "--application-id and --release. Supply tokens only at the hidden prompt or via --token-stdin."
+        ) if name=="review" else {}))
         def field(*names):
             for item in names:
-                cmd.add_argument("--"+item,required=True)
+                prompted = name=="review" and item in ("portal-cert","application-id","release")
+                cmd.add_argument("--"+item,required=not prompted)
         if name=="run":
             cmd.add_argument("--confirm-hosted-test",action="store_true",required=True,
                 help="Request one approved disposable control from the independent host. No target import.")
@@ -585,6 +592,9 @@ def main(argv=None):
             cmd.add_argument("--require-lifecycle",action="store_true",
                              help="Require passive observation and lifecycle receipts for manual mappings too")
         if name=="review":
+            cmd.add_argument("--guided",action="store_true",help="Prompt for local connection details and files in a private terminal")
+            cmd.add_argument("--format",choices=("auto","text","json"),default="auto",
+                             help="Readable in a terminal, JSON for pipes and --token-stdin")
             cmd.add_argument("--directory",default=".",help="Existing private folder for one named review")
             cmd.add_argument("--policy-sha256",help="Digest supplied by the independent policy owner")
             cmd.add_argument("--expected-plan",help="Digest of the exact reviewed plan")
@@ -596,11 +606,11 @@ def main(argv=None):
             field("policy","policy-sha256")
         if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","run","status","cancel","sync","recover-report"):
             field("portal-cert","project-id","assessment-id")
-            cmd.add_argument("--portal-port",type=int,required=True)
+            cmd.add_argument("--portal-port",type=int,required=name!="review")
             cmd.add_argument("--token-stdin",action="store_true")
         if name in ("review","connect","requirements","plan","start","bind","control-message","reserve-control","run"):
             field("application-id")
-            cmd.add_argument("--configuration-file",required=name!="review",default="settings.json")
+            cmd.add_argument("--configuration-file",required=name!="review")
             cmd.add_argument("--tools",help="Local JSON tool catalog")
             cmd.add_argument("--context-file",action="append",help="Additional local Python operation file, repeat up to 12 times")
             cmd.add_argument("--client-advice",help="Optional scoped mapping suggestions from the client-owned metered model")
@@ -674,22 +684,35 @@ def main(argv=None):
             cmd.add_argument("--expected-report",required=name=="recover-report",help="Exact canonical report SHA-256")
     from .application_profile import ProfileError
     args = parser.parse_args(argv)
-    if args.action=="review" and not args.input_schema and not args.python_source:
-        args.python_source = "workflow.py"
     if hasattr(args,"input_schema") and bool(args.input_schema)!=bool(args.workflow_file):
         parser.error("JSON inputs require a workflow file. Python inputs measure the supplied source.")
     try:
-        print(json.dumps(execute(args),indent=2))
+        if args.action=="review":
+            if args.guided:
+                if args.token_stdin or not (sys.stdin.isatty() and sys.stdout.isatty()):
+                    parser.error("--guided requires a private terminal and cannot use --token-stdin")
+                args.stage = "setup"
+                from contextlib import redirect_stdout
+                with redirect_stdout(sys.stderr):
+                    review_terminal.guided_inputs(args)
+                args.stage = "scope"
+            elif not all((args.portal_port,args.portal_cert,args.application_id,args.release)):
+                parser.error("provide --portal-port, --portal-cert, --application-id and --release or use --guided")
+            if not args.input_schema and not args.python_source:
+                args.python_source = "workflow.py"
+            if args.configuration_file is None:
+                args.configuration_file = "settings.json"
+        review_terminal.output(args,execute(args))
         return 0
     except ProfileError as exc:
-        print(json.dumps(dict(state="refused",stage=getattr(args,"stage",args.action),
-                              next_action=str(exc),execution_authorized=False,security_verdict=None)),
-              file=sys.stderr)
+        review_terminal.output(args,dict(state="refused",stage=getattr(args,"stage",args.action),
+                              next_action=str(exc),execution_authorized=False,security_verdict=None),error=True)
         return 2
     except (ImportError,KeyError,TypeError,ValueError,RecursionError,OSError,OverflowError,EOFError):
         if args.action=="review":
             stage = getattr(args,"stage","scope")
             remedy = {
+                "setup":"check-guided-inputs",
                 "scope":"check-portal-access-and-draft",
                 "connect":"check-proposal-inputs-and-output-directory",
                 "preflight":"refresh-connection-after-changes",
@@ -706,8 +729,8 @@ def main(argv=None):
                 "show":"verify-report-and-policy",
                 "sync":"preserve-local-report-and-verify-receipt",
             }
-            print(json.dumps(dict(state="refused",stage=stage,next_action=remedy.get(stage,"check-review-inputs"),
-                                  execution_authorized=False,security_verdict=None)),file=sys.stderr)
+            review_terminal.output(args,dict(state="refused",stage=stage,next_action=remedy.get(stage,"check-review-inputs"),
+                                  execution_authorized=False,security_verdict=None),error=True)
             return 2
         print("Application review refused. Check current access, measured files, independent policy, "
               "plan, issuer receipts and output paths. Preserve all existing records.",file=sys.stderr)

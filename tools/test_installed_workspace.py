@@ -69,6 +69,10 @@ def launcher(folder, action, *extras, controls=None):
         os.write(master,b"login\n")
         origin, = receive(r"Browser (http://127\.0\.0\.1:[0-9]+)/")
         port, certificate = receive(r'CLI --portal-port ([0-9]+) --portal-cert "([^"]+)"')
+        receive("1. Enter open")
+        receive("2. Sign in locally")
+        receive("3. Keep this window open")
+        receive("Keep tokens private")
         token, = receive(r"([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)\s*$")
         with httpx.Client(base_url=origin,headers={"Origin":origin},trust_env=False) as client:
             home = client.get("/")
@@ -94,6 +98,60 @@ def launcher(folder, action, *extras, controls=None):
             child.wait(timeout=10)
         reader.join(5)
         os.close(master)
+
+
+def guided_terminal(folder, draft, card, port, cert, token):
+    """Run the exact copy action in a private PTY. Never log the transcript."""
+    import pty
+    import select
+    import time
+    js = """import {guidedReviewCommand} from './supervoid-frontend/src/supervoid/portal-client.ts'
+import {readFileSync} from 'node:fs'
+const [draft,card]=JSON.parse(readFileSync(0,'utf8'))
+console.log(guidedReviewCommand(draft.project_id,draft,card,'native',false))"""
+    command=shlex.split(subprocess.check_output(["node","--input-type=module","-e",js],
+                        cwd=ROOT,input=json.dumps([draft,card]),text=True))
+    assert command[0]=="supervoid" and "--guided" in command and "--share-compatibility" not in command
+    cmd=[CLI,*command[1:]]
+    refused=subprocess.run([*cmd,"--token-stdin"],cwd=folder,env=private_env(folder),
+                           capture_output=True,input=b"",timeout=30)
+    assert refused.returncode==2 and b"private terminal" in refused.stderr
+    master,slave=pty.openpty()
+    try:
+        child=subprocess.Popen(cmd,cwd=folder,env=private_env(folder),stdin=slave,stdout=slave,
+                               stderr=slave,start_new_session=True)
+    finally:
+        os.close(slave)
+    transcript=bytearray()
+    def read_until(marker):
+        deadline=time.monotonic()+25
+        while marker not in transcript:
+            wait=deadline-time.monotonic()
+            if wait<=0 or not select.select([master],[],[],wait)[0]:
+                raise AssertionError("Missing guided prompt or result")
+            block=os.read(master,4096)
+            assert block
+            transcript.extend(block)
+    try:
+        for marker,answer in [(b"CLI port (",port),(b"Public certificate path:",cert),
+                              (b"Stable application ID:","example"),(b"Application release or version:","1.00"),
+                              (b"Main Python file [workflow.py]:",""),(b"Additional Python file,",""),
+                              (b"Non-secret configuration file [settings.json]:",""),
+                              (b"Short-lived portal token:",token)]:
+            read_until(marker)
+            os.write(master,(answer+"\n").encode())
+        read_until(b"machine-readable result.")
+        assert child.wait(timeout=20)==0 and token.encode() not in transcript
+        assert all(part in transcript for part in (draft["assessment_id"].encode(),b"Next step",
+            b"Proposed operations (unverified)",b"review-change",b"No application execution"))
+        assert not (folder/"connection.json").exists() and not (folder/"registration.json").exists()
+    finally:
+        os.close(master)
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+    print("Installed private guided terminal, exact portal command and no implicit approval passed.")
+
 
 
 def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=False):
@@ -137,6 +195,13 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
                                     capture_output=True,timeout=30)
             assert result.returncode==0 and token.encode() not in result.stdout+result.stderr
             payload = json.loads(result.stdout)
+            from supervoid.review_terminal import render_review
+            view = render_review(payload)
+            assert token not in view and "Next step" in view and "no execution permission" in view
+            if payload["state"]=="plan":
+                assert payload["plan_sha256"] in view and "Review steps" in view
+            if payload["state"]=="local-report":
+                assert payload["report_sha256"] in view and "Saved locally" in view
             assert payload["execution_authorized"] is False and payload["security_verdict"] is None
             return payload
         if policy_check or report_check:
@@ -166,6 +231,8 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
             command.extend(["--expectation","rule.json"])
         # CLI compatibility is scoped, opt-in and advisory, never a permission.
         status_path = exact+"/compatibility"
+        if not policy_check and not report_check:
+            guided_terminal(inputs,draft,objective,port,cert,token)
         assert client.get(status_path).json()["summary"] is None
         assert client.get(status_path.replace(pid,other)).status_code==403
         assert client.post(status_path,json={}).status_code==403
