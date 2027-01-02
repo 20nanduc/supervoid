@@ -98,6 +98,8 @@ def serve(assets, *, workspace=None, evidence_policy=None, application_policy=No
             portal=Portal(FixturePortal(projects)),objective_preview=catalog,assessment_service=Assessments(drafts),
             assessment_browser_transport=True,review_drafts=True)
         cert, key = temporary_certificate(folder,transport)
+        from review_evidence import attach_compatibility
+        attach_compatibility(api,projects,identity.access,catalog,cert.read_bytes())
         if evidence_policy is not None:
             if workspace is None:
                 raise ValueError("persistent review storage required")

@@ -7,6 +7,8 @@ import ast
 from hashlib import sha256
 from pathlib import Path
 
+from . import compatibility, client_advice
+
 from supervoid_application._mapping.contracts import _label
 from supervoid_application._mapping.input_name_suggestions import _normalize
 from supervoid_application._mapping.python_static_intake import _module, discover_inputs
@@ -90,7 +92,7 @@ def _hash(raw):
     return sha256(raw).hexdigest() if raw is not None else None
 
 
-def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
+def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource, advice=None):
     aliases = _rules(vocabulary)
     source = options["python_source"]
     # Use the very same scope, card, input codec and surface selection as manual intake.
@@ -102,17 +104,33 @@ def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
     symbols = {}
     if source is not None:
         for name,origin,symbol in _syntax_tools(source,aliases):
-            check(name not in inventory or _normalize(name) not in aliases)
+            check(name not in inventory)
             inventory[name] = (origin,None)
             symbols[name] = symbol
     for name, ref in _catalog(tools):
         # A catalog and a local definition might describe different operations.
         # Do not silently deduplicate them as a single, verified capability.
-        check(name not in inventory or _normalize(name) not in aliases)
+        check(name not in inventory)
         inventory[name] = ("catalog", ref)
 
-    matches = [(name, origin, ref, aliases[_normalize(name)])
-               for name, (origin, ref) in sorted(inventory.items()) if _normalize(name) in aliases]
+    operations = compatibility.discover(inventory,symbols,source,tools,resource)
+    context = _digest([data["assessment"]["project_id"],data["access_binding"],app,
+                       options["measurements"],_hash(tools),_hash(vocabulary),
+                       _hash(options["input_rules"]),operations])
+    request = client_advice.request(_digest([context,data["assessment"],data["access_binding"],peer]),operations)
+    inferred = compatibility.infer(operations,aliases)
+    roles = {op["name"]:aliases.get(_normalize(op["name"]),inferred.get(op["name"])) for op in operations}
+    suggested = {}
+    if advice is not None:
+        suggested = client_advice.decode(request,_json_document(advice))
+        for name,role in suggested.items():
+            check(roles[name] in (None,role))
+            if not roles[name]:
+                op = next(x for x in operations if x["name"]==name)
+                check(not op["personal"] and not (op["reads"] and role=="review-change")
+                      and not (op["writes"] and role!="review-change"))
+                roles[name] = role
+    matches = [(name,origin,ref,roles[name]) for name,(origin,ref) in sorted(inventory.items()) if roles[name]]
     declared = {ref for _, _, ref, _ in matches if ref is not None}
     gaps = []
     if resource is not None:
@@ -125,7 +143,17 @@ def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
         gaps.append("resource-conflict" if len(declared) > 1 else "confirm-review-resource")
     provenance = dict(tools_sha256=_hash(tools), vocabulary_sha256=_hash(vocabulary),
                       input_rules_sha256=_hash(options["input_rules"]), resource=resource)
+    if advice is not None:
+        provenance["advice_sha256"] = _hash(advice)
+    if any((role=="review-change" and op["reads"] and not op["writes"]) or
+           (role in ("review-readback","boundary-evidence") and op["writes"] and not op["reads"])
+           for op in operations if (role:=roles[op["name"]])):
+        gaps.append("operation-direction-conflict")
+    if any(op["personal"] and roles[op["name"]] for op in operations) or (
+            not matches and any(op["personal"] and op["writes"] for op in operations)):
+        gaps.append("different-resource")
     stamp = PREFIX + _digest(provenance)
+    provenance.update(context_sha256=context,operations=operations,advice_request=request)
     rows = empty["declarations"]
     if field:
         rows.append(dict(kind="request", capability=field["path"][-1], resource_group="input",
@@ -137,6 +165,8 @@ def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
         if resource is not None or ref is not None:
             rows.append(dict(kind=role, capability=name, resource_group="review",
                              resource_ref=ref or resource, source=stamp))
+        candidates[-1]["reason"] = ("operation-name-match-only" if _normalize(name) in aliases else
+            "structural-hint" if name in inferred else "client-model-suggestion")
         if origin=="tool-decorator":
             candidates[-1]["symbol"] = symbols[name]
         if (field or {}).get("symbol") in (name,symbols.get(name,name)):
@@ -154,33 +184,39 @@ def _candidate_manifest(app, data, peer, options, tools, vocabulary, resource):
     return empty, candidates, gaps, provenance
 
 
-def _proposal(app, data, peer, options, tools, vocabulary, resource):
+def _proposal(app, data, peer, options, tools, vocabulary, resource, advice=None):
     manifest, candidates, gaps, provenance = _candidate_manifest(
-        app, data, peer, options, tools, vocabulary, resource)
+        app, data, peer, options, tools, vocabulary, resource, advice)
     parsed = read_manifest(canonical(manifest))
     preview = _preview_retrieved(parsed, data, peer, **options)
     connection = preview["connection"]
+    if advice or any(c["reason"]=="structural-hint" for c in candidates):
+        gaps.append("missing-verified-profile")
     gaps = sorted(set(gaps + connection["gaps"]))
     proposal = dict(connection=connection, candidates=candidates, provenance=provenance,
                     manifest_sha256=_digest(manifest), gaps=gaps, execution_authorized=False,
                     capabilities_verified=False, next_action="resolve-gaps" if gaps else "review-proposal")
+    proposal["compatibility"] = compatibility.explain(provenance["operations"],candidates,gaps)
     return proposal, manifest
 
 
-def metadata(args):
-    return tuple(read_local(path) if path else None for path in (args.tools, args.vocabulary))
+def metadata(args, options):
+    tools,vocabulary = (read_local(path) if path else None for path in (args.tools,args.vocabulary))
+    tools = compatibility.augment(args,options,tools,_rules(vocabulary),_syntax_tools)
+    path = getattr(args,"client_advice",None)
+    return tools,vocabulary,read_local(path) if path else None
 
 
-def recheck(manifest, data, peer, options, tools, vocabulary):
+def recheck(manifest, data, peer, options, tools, vocabulary, advice=None):
     auto = [row for row in manifest.declarations if row.source.startswith(PREFIX)]
     check(not any(row.source.startswith(PREFIX+"profile-") for row in auto))
     if not auto:
-        check(tools is None and vocabulary is None)
+        check(tools is None and vocabulary is None and advice is None)
         return
     resource, = {row.resource_ref for row in auto if row.kind != "request"}
     app = manifest.application
     profile = _profile(app.application_id, app.release, app.adapter_id, options)
-    proposal, regenerated = _proposal(profile, data, peer, options, tools, vocabulary, resource)
+    proposal, regenerated = _proposal(profile, data, peer, options, tools, vocabulary, resource, advice)
     check(not proposal["gaps"] and read_manifest(canonical(regenerated)) == manifest)
 
 
@@ -198,7 +234,8 @@ def connect(args, data, peer, options, persist):
             return result
         return _save(args,persist,*result)
     app = _profile(args.application_id, args.release, args.adapter_id, options)
-    proposal, manifest = _proposal(app, data, peer, options, *metadata(args), args.review_resource)
+    tools,vocabulary,advice = metadata(args,options)
+    proposal, manifest = _proposal(app,data,peer,options,tools,vocabulary,args.review_resource,advice)
     digest = _digest(proposal)
     if args.accept_proposal is None:
         return dict(proposal_sha256=digest, **proposal)

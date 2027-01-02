@@ -498,3 +498,82 @@ def attach_reviews(app, projects, human, catalog, certificate, policy_path, *, a
             return failure(exc)
 
     return activate if deferred else None
+
+
+def attach_compatibility(app, projects, human, catalog, certificate):
+    """Ephemeral advisory display only. No source, names, hints or approval records."""
+    from collections import OrderedDict
+    from threading import Lock
+    path = PATH.replace("evidence-reviews","compatibility")
+    instance = installation(certificate)
+    recent = OrderedDict()
+    lock = Lock()
+
+    def transfer(request, project, assessment, packet=None):
+        permission = "projects:write" if packet is not None else "projects:read"
+        auth = request.headers.getlist("authorization")
+        p = human.authenticate(auth,permission)
+        uuid4_text(project)
+        uuid4_text(assessment)
+        require(not request.query_params and _digest(catalog.get("AE-OBJ-001","v1"))==CARD)
+        with projects.connection() as db, lock:
+            db.execute("BEGIN IMMEDIATE" if packet is not None else "BEGIN")
+            scope = _current_scope(db,p,project,assessment,instance)
+            key = _digest(scope)
+            require(human.authenticate(auth,permission)==p)
+            now = int(time.time())
+            if packet is None:
+                view = recent.get(key)
+                if view and view["expires"]<=now:
+                    del recent[key]
+                    view = None
+                return dict(project_id=project,assessment_id=assessment,summary=view)
+            require(type(packet) is dict and set(packet)=={"scope_sha256","summary"}
+                    and packet["scope_sha256"]==key)
+            view = packet["summary"]
+            require(type(view) is dict and set(view)=={"pattern","applicability","missing","expires",
+                    "snapshot","expectation_checked","execution_authorized","security_verdict"})
+            require(view["pattern"] in ("candidate","different-resource","unresolved","partial","conflicting")
+                    and view["applicability"] in ("applicable","not_applicable","undetermined","conflicting")
+                    and type(view["expectation_checked"]) is bool
+                    and view["execution_authorized"] is False and view["security_verdict"] is None
+                    and type(view["expires"]) is int and now<view["expires"]<=now+600
+                    and re.fullmatch("[a-f0-9]{64}",view["snapshot"]))
+            missing = view["missing"]
+            require(type(missing) is list and missing==sorted(set(missing))
+                    and set(missing)<={"request","review-change","review-readback","boundary-evidence"})
+            if view["applicability"]=="applicable":
+                require(view["expectation_checked"] and view["pattern"]=="candidate" and not missing)
+            recent[key] = view
+            recent.move_to_end(key)
+            if len(recent)>128:
+                recent.popitem(last=False)
+            return dict(summary_sha256=_digest(view))
+
+    @app.post(path,include_in_schema=False)
+    async def store_summary(request: Request, project_id: str, assessment_id: str):
+        try:
+            nonce, = request.headers.getlist("x-supervoid-challenge")
+            auth, = request.headers.getlist("authorization")
+            require(request.scope["scheme"]=="https" and auth.startswith("Bearer ")
+                    and re.fullmatch("[a-f0-9]{64}",nonce)
+                    and request.headers.getlist("content-type")==["application/json"]
+                    and not request.headers.getlist("content-encoding"))
+            raw = bytearray()
+            async for chunk in request.stream():
+                require(len(raw)+len(chunk)<=2048)
+                raw.extend(chunk)
+            packet = _json_document(bytes(raw))
+            require(canonical(packet)==raw)
+            receipt = await run_in_threadpool(transfer,request,project_id,assessment_id,packet)
+            return JSONResponse(dict(challenge=nonce,receipt=receipt),headers={"Cache-Control":"no-store"})
+        except (Invalid,ValueError,TypeError,KeyError,Missing,Forbidden,Unauthenticated):
+            return JSONResponse({"detail":"Compatibility unavailable"},status_code=403)
+
+    @app.get(path,include_in_schema=False)
+    def get_summary(request: Request, project_id: str, assessment_id: str):
+        try:
+            data = transfer(request,project_id,assessment_id)
+            return JSONResponse(data,headers={"Cache-Control":"no-store"})
+        except (Invalid,ValueError,TypeError,KeyError,Missing,Forbidden,Unauthenticated):
+            return JSONResponse({"detail":"Compatibility unavailable"},status_code=403)

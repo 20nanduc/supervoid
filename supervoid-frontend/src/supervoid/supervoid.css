@@ -232,3 +232,30 @@ body { margin: 0; min-width: 320px; }
   .lab-result dl { grid-template-columns: 1fr; gap: .15rem; }
   .lab-result dd { margin-bottom: .6rem; }
 }
+
+/* Keep the current draft, CLI handoff and historical controls visually distinct. */
+.assessment-workspace, .active-draft, .fit-panel { grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
+.assessment-workspace h2, .active-draft > h3 { font-size: 19px; line-height: 1.35; font-weight: 600; }
+.assessment-workspace form, .fit-panel { border: 1px solid #383642; background: #17171e; border-radius: 10px; padding: 20px; }
+.assessment-workspace form > strong { font-size: 17px; font-weight: 550; }
+.assessment-workspace form label { display: flex; align-items: center; gap: 9px; }
+.assessment-workspace input[type=checkbox] { width: 17px; height: 17px; accent-color: #bcaff0; }
+.assessment-workspace input:not([type=checkbox]), .assessment-workspace select { width: 100%; background: #101014; min-height: 40px; padding: 8px 12px; border: 1px solid var(--input); border-radius: 7px; }
+.assessment-workspace :is(ul,ol), .roadmap ul { display: grid; gap: 8px; padding-left: 21px; list-style: disc; }
+.assessment-workspace ol { list-style: decimal; }
+.assessment-workspace details, .roadmap details, .objective-revision { min-width: 0; border-top: 1px solid var(--border); padding-block: 12px; }
+.assessment-workspace details[open] > :not(summary), .objective-revision[open] > section, .roadmap ul { margin-top: 12px; }
+.assessment-workspace summary, .roadmap summary, .objective-revision summary { cursor: pointer; font-weight: 550; color: #cbc0f2; }
+.assessment-workspace pre { color: #c5c3d6; padding: 14px; background: #0d0e11; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; font-size: 13px; }
+.assessment-workspace .project-row[aria-pressed=true] { box-shadow: inset 3px 0 #ac9bdc; background: #1b1925; }
+.active-draft, .fit-panel { display: grid; gap: 12px; }
+.fit-title { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; }
+.fit-title h3, .roadmap h3 { font-weight: 600; font-size: 16px; }
+.fit-panel small, .fit-panel .muted, .roadmap p { color: #b4b1c3; font-size: 13px; }
+.fit-label, .fit-panel strong, .roadmap code { color: #c6b8ff; }
+.roadmap { padding-top: 14px; }
+.roadmap p { margin: 6px 0 14px; }
+@media(max-width: 600px) {
+  .assessment-workspace form, .fit-panel { padding: 14px; }
+  .assessment-workspace dl > div { grid-template-columns: 1fr; gap: 4px; }
+}

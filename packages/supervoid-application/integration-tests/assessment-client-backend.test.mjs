@@ -143,7 +143,9 @@ test('installed guide uses only scoped workspace commands for the identical revi
 test('automatic connection and review controls are bound to this draft',()=>{
   const guide=(draft=record,card=fixture.objective)=>connectionCommands(record.project_id,draft,card)
   const steps=guide({...record,name:"unsafe-user-string"})
-  assert.deepEqual(Object.keys(steps),["review","discover","accept","bind","status","cancel"])
+  assert.deepEqual(Object.keys(steps),["inspect","review","discover","accept","bind","status","cancel"])
+  assert.match(steps.inspect,/ --share-compatibility$/)
+  assert.doesNotMatch(steps.inspect,/--review-resource|--accept-proposal|--confirm|--sync-report|--policy-sha256/)
   assert.equal(steps.accept,steps.discover+" --accept-proposal PROPOSAL_SHA256")
   assert.ok(steps.review.startsWith("supervoid assessment application review "))
   assert.doesNotMatch(steps.review,/--accept-proposal|--confirm|--sync-report|--policy-sha256/)
@@ -241,4 +243,23 @@ test('signed reviews enforce the selected draft, control semantics and non-execu
       {editor:{...editor,decision:"denied"}},{synthetic_control:"PASS",reporter:conflict}])
     await assert.rejects(read(change),error=>error instanceof PortalError && error.code==="invalid-response")
   await assert.rejects(read({},summary.run_id),PortalError)
+})
+
+test('compatibility summary stays private, current and bound to the selected draft',async()=>{
+  const {assessment_id,project_id}=record
+  const summary={pattern:"different-resource",applicability:"undetermined",expires:Math.floor(Date.now()/1000)+120,
+    snapshot:"d".repeat(64),execution_authorized:false,security_verdict:null,missing:["review-change"],expectation_checked:false}
+  const check=(value,extra={})=>createPortalClient(async(path,init)=>{
+    assert.equal(path,"/api/v1/projects/"+project_id+"/assessments/"+assessment_id+"/compatibility")
+    assert.equal(init.method,"GET")
+    assert.equal(init.cache,"no-store")
+    return response({project_id,assessment_id,summary:value,...extra},200)
+  },()=>null,true).compatibility(record)
+  assert.equal((await check(summary)).pattern,"different-resource")
+  assert.equal(await check(null),null)
+  assert.equal(await check({...summary,expires:1}),null)
+  await assert.rejects(check(summary,{assessment_id:project_id}),PortalError)
+  for(const edit of [{security_verdict:"PASS"},{execution_authorized:true},{missing:["bad"]},
+                    {unexpected:"source"},{applicability:"applicable"},{snapshot:"short"}])
+    await assert.rejects(check({...summary,...edit}),PortalError)
 })

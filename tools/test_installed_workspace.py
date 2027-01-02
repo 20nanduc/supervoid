@@ -164,7 +164,18 @@ def setup_only(tmp, *, policy_check=False, report_check=False, profile_check=Fal
             signed = private["owner"].sign(canonical(dict(domain=DOMAIN,statement=body)))
             (inputs/"rule.json").write_bytes(canonical(dict(statement=body,signature=signed.hex())))
             command.extend(["--expectation","rule.json"])
-        proposal = review()
+        # CLI compatibility is scoped, opt-in and advisory, never a permission.
+        status_path = exact+"/compatibility"
+        assert client.get(status_path).json()["summary"] is None
+        assert client.get(status_path.replace(pid,other)).status_code==403
+        assert client.post(status_path,json={}).status_code==403
+        proposal = review("--share-compatibility")
+        summary = client.get(status_path).json()["summary"]
+        assert summary["snapshot"]==proposal["proposal"]["proposal_sha256"]
+        assert summary["execution_authorized"] is False and summary["security_verdict"] is None
+        assert summary["pattern"]=="candidate" and summary["applicability"]=="undetermined"
+        assert "setReviewStatus" not in json.dumps(summary)
+        assert client.get(exact).json()==draft
         assert proposal["state"]=="mapping" and not proposal["proposal"]["gaps"]
         assert proposal["proposal"]["capabilities_verified"] is False
         requirements = review("--accept-proposal",proposal["proposal"]["proposal_sha256"])

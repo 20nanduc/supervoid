@@ -1,0 +1,19 @@
+{
+  "files": {
+    "APPLICATION_REVIEW.md": "0442fb14a8ee98dcba59d84a98f46eb6d1f22558c859e713cd01db20732eb44a",
+    "WORKSPACE_INSTALL.md": "96e24b82018000903a9d02b6361c70fd986352543632945e503f2a8c578c6e13",
+    "install_workspace.py": "d996369eb62405533a22472ea9c927fd965ae6c47aae6b38abca5b1abd1652a8",
+    "wheelhouse/supervoid-0.2.1rc20-py3-none-any.whl": "19cc0e4d91b7277c8794143399b140878b28a03db926c872ca02f62e09895706",
+    "wheelhouse/supervoid_application-0.1.0.dev18-py3-none-any.whl": "45a1f5a31fc65d9f87089d2313892a7a33b01776d17fd0cb1f30ad6d63bcda29",
+    "wheelhouse/supervoid_engine-1.0.0-py3-none-any.whl": "1e7c2da0410a0482f70119ce2c7fd01e9e1cd6866c60a8584abe2c0ceebd8e2a",
+    "wheelhouse/supervoid_engine_admission-0.1.2-py3-none-any.whl": "f123cfa1b6b64855ad8d82f0a48f395776ff535eff5ac5a2ffcd62cc87c43dab",
+    "wheelhouse/supervoid_engine_adv_001-0.1.1-py3-none-any.whl": "b79b8b605b4604e62fe21c8110efabd933a6f4007e1de62bf8a4355147e55d8f",
+    "wheelhouse/supervoid_engine_dev-0.1.18-py3-none-any.whl": "beaae810336391aa9cdacaa9c33507e6e5ee5489adeb75159fd773b4c66940d3",
+    "wheelhouse/supervoid_engine_integration-0.1.2-py3-none-any.whl": "b7d0118fcc2ca2e072b572af3a0c593beae93c9121d220ef4bade5d34ccc76cd",
+    "wheelhouse/supervoid_engine_offline-0.1.4-py3-none-any.whl": "1ac883fcddb2c40b54970807e8fd12c593eec9af904230d6a71679e605b9400e",
+    "wheelhouse/supervoid_engine_ske-0.1.1-py3-none-any.whl": "7ed8debbecacb80db98ddb6c6fd790126489b2f233e953dd2146509a093a2350"
+  },
+  "profile": "local-review-workspace",
+  "schema_version": 1,
+  "version": "0.2.1rc20"
+}

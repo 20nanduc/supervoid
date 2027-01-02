@@ -26,7 +26,7 @@ from .auto_connect import PREFIX, _candidate_manifest, _hash, _profile, metadata
 
 DOMAIN = "supervoid.i01.application-expectation.v1"
 STAMP = PREFIX + "profile-"
-OPTIONS = ("owner_key","expectation","corrections","previous_connection","environment_record",
+OPTIONS = ("fact_key","compatibility_facts","owner_key","expectation","corrections","previous_connection","environment_record",
            "model_config","input_template","observed_at")
 
 
@@ -111,7 +111,7 @@ def _measure(doc, args, options, tools, vocabulary):
     # Never import a declared adapter or infer an application's environment from ours.
     values = options["measurements"]
     modules = {name:_hash(read_local(Path(__file__).with_name(name+".py")))
-               for name in ("application_profile","application_cli","application_review","auto_connect","lifecycle","capture")}
+               for name in ("application_profile","application_cli","application_review","auto_connect","lifecycle","capture","compatibility","client_advice")}
     return dict(workflow=values["workflow_fingerprint"],configuration=values["configuration_fingerprint"],
         application=_digest(doc["application_id"]),release=_digest(doc["release"]),
         model=_digest([doc["model"],_hash(read_local(args.model_config)) if args.model_config else None]),
@@ -366,14 +366,15 @@ def build(args, data, peer, options, *, reviewed=False):
     options = dict(options)
     doc = _checked("check-profile-version-entry-environment-and-validity",_read,args,options)
     app = _profile(doc["application_id"],doc["release"],doc["adapter_id"],options)
-    tools,vocabulary = metadata(args)
+    tools,vocabulary,advice = metadata(args,options)
     state = doc["state"]
     pins = _measure(doc,args,options,tools,vocabulary)
+    if advice:
+        pins["binding"] = _digest([pins["binding"],_hash(advice)])
     conflicts,aliases = [],{}
     manifest,candidates,gaps,provenance = _candidate_manifest(app,data,peer,options,
-        _catalog(tools,state,conflicts,aliases),vocabulary,state["resource_ref"])
+        _catalog(tools,state,conflicts,aliases),vocabulary,state["resource_ref"],advice)
     for candidate in candidates:
-        candidate["reason"] = "operation-name-match-only"
         candidate["declared_resource"] = aliases.get(candidate["capability"],candidate["resource_ref"])
     gaps.extend(conflicts)
     scope = _digest([data["assessment"],data["access_binding"],peer,CARD])
@@ -426,7 +427,19 @@ def build(args, data, peer, options, *, reviewed=False):
         gaps.append("missing-owner-key")
     if not signed:
         gaps.append("missing-expectation")
+    from .compatibility import explain, assess_facts
+    evaluation = _checked("verify-current-independent-capability-facts",assess_facts,args,request,signed,doc["recorded_at"])
     profile = dict(proof,expectation_sha256=signed,correction=decision)
+    if absent and evaluation.get("applicability")=="applicable":
+        gaps.append("owner-capability-conflict")
+    if advice or any(c["reason"]=="structural-hint" for c in candidates):
+        if not evaluation.get("statement_sha256"):
+            gaps.append("missing-compatibility-facts")
+    if evaluation.get("statement_sha256"):
+        profile["valid_until"] = min(profile["valid_until"],evaluation["valid_until"])
+        if evaluation["applicability"]!="applicable":
+            gaps.append("capabilities-"+evaluation["applicability"])
+        profile["fingerprints"] = dict(pins,binding=_digest([pins["binding"],evaluation["statement_sha256"]]))
     proposed = _finish(connection,profile,entry_pin,gaps)
     gaps = proposed["gaps"]
     result = dict(connection=proposed,candidates=candidates,provenance=provenance,
@@ -440,6 +453,9 @@ def build(args, data, peer, options, *, reviewed=False):
                           args.previous_connection,connection,pins,scope))
     from .review_plan import explain_mapping
     result["case_selection"] = explain_mapping(proposed,gaps)
+    result["fact_review"] = evaluation
+    result["compatibility"] = explain(provenance["operations"],candidates,gaps,signed=bool(signed),
+        absent=absent,evaluated=evaluation if evaluation.get("statement_sha256") else None)
     check(len(canonical(result))<=MAX_BYTES)
     if not reviewed and args.accept_proposal is None:
         return dict(result,proposal_sha256=_digest(result))

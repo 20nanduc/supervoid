@@ -27,3 +27,18 @@ test("sign-in guidance follows the local installation profile",async()=>{
     await vite.close()
   }
 })
+
+test("all future entries are searchable, inert and separate from the one reviewed objective",async()=>{
+  const vite=await createServer({appType:"custom",server:{middlewareMode:true,hmr:false,watch:null},
+    optimizeDeps:{noDiscovery:true,include:[]}})
+  try {
+    const {PlanningList}=await vite.ssrLoadModule("/src/App.tsx")
+    const render=(query="",property=null)=>renderToStaticMarkup(createElement(PlanningList,{query,property}))
+    const html=render()
+    assert.equal(new Set(html.match(/[CIAGBKRT]\d{2}/g)).size,39)
+    assert.equal(html.split("<summary>").length-1,8)
+    assert.doesNotMatch(html,/I01|<button|<input|<a /)
+    assert.match(render("C01"),/protected data access/)
+    assert.equal(render("C01","integrity"),"")
+  } finally { await vite.close() }
+})

@@ -1,6 +1,6 @@
 # Supervoid
 
-**Current development candidate 0.2.1rc19** · [Install the workspace](docs/WORKSPACE_INSTALL.md)
+**Current development candidate 0.2.1rc20** · [Install the workspace](docs/WORKSPACE_INSTALL.md) · [Windows trial](release/rc20/README.md) · [Check application compatibility](docs/APPLICATION_REVIEW.md#check-compatibility-before-accepting-a-mapping)
 and [review your application's own test records](docs/APPLICATION_REVIEW.md).
 The [offline installer](docs/WORKSPACE_INSTALL.md#check-a-separate-langgraph-test-environment)
 can compare an existing test environment and install the optional LangGraph

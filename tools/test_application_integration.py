@@ -46,6 +46,7 @@ def main():
     expected = ((LivePreflightTests, {
         "test_restart_reauthenticates_without_losing_named_outbox_or_history",
         "test_draft_retries_restart_and_current_eligibility",
+        "test_native_stage_is_bound_to_the_claimed_request",
         "test_attempt_owner_access_revocation_and_order",
         "test_copied_plan_has_only_one_consumption_and_recover_never_dispatches",
         "test_cancel_before_run_and_unregistered_attempt",

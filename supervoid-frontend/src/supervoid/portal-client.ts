@@ -101,6 +101,7 @@ export function connectionCommands(projectId:string,draft:AssessmentDraft,card:O
   const review=scope+' --policy "application-policy.json" --policy-sha256 POLICY_SHA256'+
     ' --plan "application-plan.json" --expected-plan PLAN_SHA256 --registration "registration.json"'
   return Object.freeze({
+    inspect:command+"review"+scope+" --application-id APP_ID --release RELEASE --adapter-id native --share-compatibility",
     review:command+"review"+scope+" --application-id APP_ID --release RELEASE --adapter-id native --review-resource RESOURCE",
     discover:connect,accept:connect+" --accept-proposal PROPOSAL_SHA256",
     bind:command+"bind"+review+' --application-id APP_ID --manifest "application.json" --environment isolated'+
@@ -491,6 +492,29 @@ export function createPortalClient(fetcher: PortalFetch, credential: HumanCreden
     } finally { clearTimeout(timer); signal?.removeEventListener("abort",cancel) }
   }
   return Object.freeze({
+    async compatibility(draft:AssessmentDraft,signal?:AbortSignal) {
+      const project=uuid(draft.project_id), id=uuid(draft.assessment_id)
+      if(project===id || draft.state!=="draft" || draft.execution_authorized!==false ||
+         draft.objective_id!=="AE-OBJ-001" || draft.objective_revision!=="v1")throw new PortalError("invalid-input")
+      const page=obj(await call("/api/v1/projects/"+project+"/assessments/"+id+"/compatibility",
+        "GET",[200],undefined,signal),["project_id","assessment_id","summary"])
+      if(page.project_id!==project || page.assessment_id!==id)throw new PortalError("invalid-response")
+      if(page.summary===null)return null
+      const value=obj(page.summary,["pattern","applicability","missing","expires","snapshot",
+        "expectation_checked","security_verdict","execution_authorized"])
+      const {pattern,applicability,missing,expires,snapshot,expectation_checked}=value
+      if(typeof pattern!=="string" || !["candidate","different-resource","unresolved","partial","conflicting"].includes(pattern) ||
+        typeof applicability!=="string" || !["applicable","not_applicable","undetermined","conflicting"].includes(applicability) ||
+        typeof expires!=="number" || !Number.isSafeInteger(expires) || expires>Date.now()/1000+601 ||
+        typeof snapshot!=="string" || !/^[0-9a-f]{64}$/.test(snapshot) ||
+        typeof expectation_checked!=="boolean" || value.execution_authorized!==false || value.security_verdict!==null ||
+        !Array.isArray(missing) || missing.length!==new Set(missing).size ||
+        missing.some(k=>!["request","review-change","review-readback","boundary-evidence"].includes(k)) ||
+        (applicability==="applicable" && (!expectation_checked || pattern!=="candidate" || missing.length)))
+        throw new PortalError("invalid-response")
+      if(expires*1000<=Date.now())return null
+      return {pattern,applicability,expires,snapshot,expectation_checked,missing:missing as string[]}
+    },
     async evidenceHistory(draft:AssessmentDraft,after:string|null=null,signal?:AbortSignal,application=false):Promise<EvidencePage> {
       const project=uuid(draft.project_id),id=uuid(draft.assessment_id)
       if(project===id || draft.state!=="draft" || draft.execution_authorized!==false ||

@@ -33,15 +33,32 @@ def live(args, *, expected_installation=None):
     data,peer = fetch_review(port=args.portal_port,certificate=cert,credential=token,
                              project=args.project_id,assessment=args.assessment_id)
     scope = binding(data["assessment"],data["access_binding"],installation(cert))
-    def submit(value):
+    def submit(value, *, compatibility=False):
         challenge = secrets.token_hex(32)
-        path = f"/api/v1/projects/{args.project_id}/assessments/{args.assessment_id}/application-reviews"
+        path = f"/api/v1/projects/{args.project_id}/assessments/{args.assessment_id}/"
+        path += "compatibility" if compatibility else "application-reviews"
         raw,destination = _fetch(args.portal_port,cert,path,challenge,False,
                                  submission=canonical(value),credential=token)
         response = _json_document(raw)
         check(destination==peer and set(response)=={"challenge","receipt"} and response["challenge"]==challenge)
         return response["receipt"]
     return data,peer,scope,submit
+
+
+def share_proposal(args, proposal, session):
+    if not getattr(args,"share_compatibility",False):
+        return proposal
+    _,_,scope,submit = session
+    fit = proposal["compatibility"]
+    expires = min(int(time.time())+600,proposal["connection"].get("profile",{}).get("valid_until",2**62))
+    missing = sorted(k for k in ("request","review-change","review-readback","boundary-evidence")
+                     if "missing-"+k in proposal["gaps"])
+    summary = dict(pattern=fit["pattern"],applicability=fit["applicability"],
+        expectation_checked=fit["expectation_checked"],missing=missing,expires=expires,
+        snapshot=proposal["proposal_sha256"],execution_authorized=False,security_verdict=None)
+    check(submit(dict(scope_sha256=_digest(scope),summary=summary),compatibility=True)
+          ==dict(summary_sha256=_digest(summary)))
+    return proposal
 
 
 def read_inputs(args):
@@ -69,7 +86,7 @@ def current(args,data,peer):
             check(read_local(path)==canonical(value))
         return expected[-1]
     manifest = read_manifest(read_local(args.manifest))
-    recheck(manifest, data, peer, options, *metadata(args))
+    recheck(manifest, data, peer, options, *metadata(args,options))
     result = _preview_retrieved(manifest,data,peer,mapping_review=read_local(args.mapping_review),**options)
     connection = require_reviewed(result["connection"])
     check(canonical(connection)==canonical(load(args.connection)))
@@ -392,8 +409,12 @@ def execute(args, *, session=None):
                     execution_authorized=False)
     if action=="connect":
         from .auto_connect import connect
-        data,peer,_,_ = session or live(args)
-        return connect(args,data,peer,read_inputs(args),persist)
+        session = session or live(args)
+        data,peer,_,_ = session
+        proposal = connect(args,data,peer,read_inputs(args),persist)
+        if args.accept_proposal is None:
+            return share_proposal(args,proposal,session)
+        return proposal
     if action=="requirements":
         data,peer,scope,_ = session or live(args)
         return review.requirements(current(args,data,peer),scope,require_lifecycle=args.require_lifecycle)
@@ -581,10 +602,16 @@ def main(argv=None):
             field("application-id")
             cmd.add_argument("--configuration-file",required=name!="review",default="settings.json")
             cmd.add_argument("--tools",help="Local JSON tool catalog")
+            cmd.add_argument("--context-file",action="append",help="Additional local Python operation file, repeat up to 12 times")
+            cmd.add_argument("--client-advice",help="Optional scoped mapping suggestions from the client-owned metered model")
+            cmd.add_argument("--fact-key",help="Independent capability examiner public key for this profile")
+            cmd.add_argument("--compatibility-facts",help="Current examiner-signed capability statement")
             cmd.add_argument("--vocabulary",help="Local JSON role aliases")
             if name in ("connect","review"):
                 field("release")
                 cmd.add_argument("--adapter-id",choices=("native","langgraph-v1"),required=True)
+                cmd.add_argument("--share-compatibility",action="store_true",
+                    help="Show a minimal, advisory compatibility summary on this local draft for up to ten minutes")
                 cmd.add_argument("--review-resource",help="Logical review resource for unscoped operations")
                 cmd.add_argument("--accept-proposal",help="Digest of the exact reviewed proposal")
                 if name=="connect":

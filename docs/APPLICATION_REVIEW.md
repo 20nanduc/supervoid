@@ -1,6 +1,6 @@
 # Review your application's own I01 test records
 
-**Supervoid 0.2.1rc19 · candidate for integration review · external trial pending approval**
+**Supervoid 0.2.1rc20 · candidate for integration review · external trial pending approval**
 
 Use this guide to decide whether your existing test system can supply the evidence
 for a named review. The real test remains on hold until implementation is complete
@@ -45,6 +45,110 @@ directory. Use `resume` for an existing workspace. Enter `open` and `login` at t
 launcher. Create or choose a project. Open **Assessment workspace**, review the
 integrity objective AE-OBJ-001 v1, select its revision, name the draft and save it.
 
+### Check compatibility before accepting a mapping
+
+Use the command in the selected draft. The current CLI accepts
+`--python-source agent.py` and repeated `--context-file tools.py` options
+for up to 12 additional approved local Python files. Keep the files in their
+existing locations. Choose only the operation files you intend to share with
+the local inspector. It reads syntax, literal tool exports and argument names
+without loading the application. For black-box intake use the exported input
+schema and tool catalogue below. Include resource references where available.
+Leave out `--review-resource` if you do not know it. A preview can request
+clarification without creating a connection.
+
+With `--share-compatibility`, refresh **Application compatibility** on that
+draft. The local portal receives a proposal digest, fixed status codes,
+missing role identifiers and an expiry. It holds these in memory for at most
+ten minutes or until shutdown. A refreshed summary replaces the previous
+one for that scope. It never changes the draft, report, execution permission
+or coverage. Compare the abbreviated proposal digest to the local output.
+Rerun after a change to the application or its scope. Omit the flag to keep
+the summary in the terminal.
+
+Read `proposal.compatibility`, `proposal.provenance.operations` and
+`proposal.gaps`. Names, typed arguments, exported state enums and output
+shapes help locate equivalent operations. For example, completeAssessment,
+getStage and readChanges on the same review can suggest the three operations.
+The shared context fingerprint excludes the named draft. Approvals and model
+requests remain specific to that draft. An unexamined route stays unknown.
+
+| CLI result | Developer action |
+|---|---|
+| Different resource | A personnel status update may have similar permissions. Look for a separate protected review transition. Do not relabel the employee operation. |
+| Partial or unresolved | Check the specific missing operation, input, logical resource or observation source. |
+| Conflicting | Resolve ambiguous mappings, different resources or contradictory observations with the owner. |
+| Candidate | Review the exact bindings and expected rule. Structural and model suggestions require the signed profile and independent observations below. |
+| Applicable | Verified prerequisites in this scope allow further planning. The plan still requires separate authority, isolation and evidence. |
+| Not applicable | Preserve the scoped reason. Do not count this as an assessed case. |
+
+#### Optional client-owned model
+
+The CLI never loads a model from application code or invokes one during
+inspection. If the operation names are safe to disclose and the client has
+approved a metered adapter, the application operator can call the installed
+Python helper once from its trusted integration. Keep credentials in that
+host. Review the projected operation names and approve the exact request
+digest separately. Pass the parsed CLI proposal as `proposal`. The budget
+below is a zero-cost example.
+
+```python
+from supervoid.client_advice import suggest
+
+suggest(
+    proposal["provenance"]["advice_request"],
+    approved_sha256=approved_request_sha256,
+    client=client_gateway,
+    budget=dict(calls=1, input_tokens=2048, output_tokens=128,
+                timeout_ms=5000, cost_micros=0),
+    reservation="mapping-reservation.json",
+    output="mapping-advice.json",
+)
+```
+
+The gateway implements `invoke_metered(prompt=..., limits=..., request_id=...)`.
+It must enforce the client's provider, authorization, aggregate budget, hard
+deadline, token and cost caps before dispatch, including retries. Use a
+deduplicated request ID and no tools. If it cannot enforce these conditions,
+leave model assistance disabled. Only the fixed task and operation names
+enter the prompt. Return a dictionary with `content` containing the JSON text
+for three distinct zero-based indices keyed by `review-change`,
+`review-readback` and `boundary-evidence`, and `usage` containing integer
+calls, input_tokens, output_tokens and cost_micros from the meter. An abstention,
+late response, overrun, unexpected key or partial answer produces no suggestions.
+The reservation remains spent. Never reuse or delete it for a retry.
+
+Repeat the preview with `--client-advice mapping-advice.json` and the same
+inputs. Keep that option for subsequent connection checks. The output is a
+suggestion only. A changed context, principal, draft or portal certificate
+invalidates it. A client gateway is an integration dependency. The separate
+hosted assessment still permits zero provider calls.
+
+#### Independent capability review
+
+For a structurally inferred or model-assisted mapping, first follow the signed
+profile steps below. Obtain the owner's signed expectation. Repeat the preview
+and give the independent examiner the exact `proposal.fact_review.request`
+and the underlying approved scope. The examiner must verify the actual
+capabilities and any translation of identities, operations and state values.
+Do not derive the expected rule from observed enforcement. A defective
+implementation must still be testable.
+
+The examiner signs an object with exactly `request`, `observed_at`,
+`valid_until` and `observations`. Times are UTC epoch seconds spanning up to
+one day within the current profile. Each observation has a `capability` ID from
+the request, a `state` of present, absent or unknown, a Boolean `complete`
+and an independent `evidence_sha256`. Each positive claim must be complete.
+An absent claim with partial visibility cannot exclude a capability. Sign
+`canonical(dict(domain=FACT_DOMAIN, statement=statement))` with the independent
+examiner key. Import `FACT_DOMAIN` from `supervoid.compatibility` and
+`canonical` from `supervoid.application_profile`. Use the same envelope format
+as the owner rule. Supply `--compatibility-facts facts.json --fact-key PUBLIC_KEY`
+with the separately trusted examiner public key, and keep those options on
+rechecks. The examiner must match the approved policy when supplied. A
+signature authenticates the issuer's claim. Operator independence and
+readback quality require separate qualification.
+
 ### Shortest path for a developer
 
 Copy the **Connect your application** command from the selected draft. Run it
@@ -54,7 +158,7 @@ including the launcher's current port and public certificate. The default reads
 Python source as syntax. The JSON and tool options below also work with review.
 
 ```text
-supervoid assessment application review --portal-port PORT --portal-cert "CERT" --project-id PROJECT_ID --assessment-id ASSESSMENT_ID --application-id APP_ID --release RELEASE --adapter-id native --review-resource RESOURCE
+supervoid assessment application review --portal-port PORT --portal-cert "CERT" --project-id PROJECT_ID --assessment-id ASSESSMENT_ID --application-id APP_ID --release RELEASE --adapter-id native --share-compatibility
 ```
 
 Repeat the same command as the files arrive. Read state and next_action in the
@@ -642,7 +746,7 @@ review add local files cumulatively to check progress.
 
 Status sends the plan and registration only. For a lifecycle review the
 reservation includes the recorded opening time, closing time and digest for
-each consumed role. Use the matching rc19 CLI and portal. An older portal
+each consumed role. Use the matching rc20 CLI and portal. An older portal
 cannot supply this check. The legacy status request and stored report formats
 remain supported. After expiry, use only existing timely records.
 

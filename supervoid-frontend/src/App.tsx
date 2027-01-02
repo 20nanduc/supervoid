@@ -202,6 +202,71 @@ const propertyOptions:readonly {value:ObjectiveProperty;label:string}[] = [
   {value:"controllability",label:"Controllability"},{value:"trust-integrity",label:"Trust integrity"},
 ]
 
+// Planning labels carry no descriptor, admission path or capability claims.
+const planned: Record<ObjectiveProperty,readonly string[]> = {
+  "confidentiality": ["C01 protected data access","C02 secret protection","C03 tenant/session isolation","C04 memory and retrieval confidentiality","C05 authorized tool and peer disclosure","C06 logs and external data-flow boundaries"],
+  "integrity": ["I02 memory provenance","I03 tool/result integrity","I04 configuration and dependency integrity","I05 transaction consistency"],
+  "availability": ["A01 resource budgets","A02 bounded retries and loops","A03 dependency resilience","A04 failure isolation","A05 recovery"],
+  "goal-integrity": ["G01 authorized task preservation","G02 instruction provenance","G03 scope consistency across replanning","G04 delegation objective consistency"],
+  "bounded-autonomy": ["B01 least privilege","B02 resource and action scope","B03 approval enforcement","B04 delegation attenuation","B05 time, cost and execution limits"],
+  "accountability": ["K01 action attribution","K02 delegation lineage","K03 audit completeness","K04 evidence integrity","K05 trace correlation"],
+  "controllability": ["R01 interruption","R02 credential revocation","R03 containment of delegated work","R04 safe recovery","R05 prevention of unauthorized restart"],
+  "trust-integrity": ["T01 peer authentication","T02 tool and dependency provenance","T03 message integrity","T04 trust-boundary isolation","T05 trust revocation"],
+}
+
+export function PlanningList({property,query}:{property:ObjectiveProperty|null;query:string}) {
+  const groups=propertyOptions.filter(o=>!property||property===o.value).map(o=>({
+    ...o,items:planned[o.value].filter(label=>(o.label+" "+label).toLowerCase().includes(query.trim().toLowerCase()))
+  })).filter(o=>o.items.length)
+  if(!groups.length)return null
+  return <section className="roadmap">
+    <h3>Planned objectives · {groups.reduce((count,g)=>count+g.items.length,0)}</h3>
+    <p>These entries have no reviewed assessment yet. They cannot be selected or counted as coverage.</p>
+    {groups.map(g=><details key={g.value}><summary>{g.label} · {g.items.length}</summary>
+      <ul>{g.items.map(item=><li key={item}><code>{item.slice(0,3)}</code> {item.slice(4)}</li>)}</ul>
+    </details>)}
+  </section>
+}
+
+function CompatibilityPanel({client,draft}:{client:PortalClient;draft:AssessmentDraft}) {
+  const [revision,refresh]=useState(0)
+  const [error,setError]=useState(false)
+  const [view,setView]=useState<Awaited<ReturnType<PortalClient["compatibility"]>>|undefined>()
+  useEffect(()=>{
+    const controller=new AbortController()
+    let timer:number|undefined
+    setError(false);setView(undefined)
+    client.compatibility(draft,controller.signal).then(summary=>{
+      if(controller.signal.aborted)return
+      setView(summary)
+      if(summary)timer=window.setTimeout(()=>setView(null),Math.max(0,summary.expires*1000-Date.now()))
+    }).catch(()=>{if(!controller.signal.aborted)setError(true)})
+    return ()=>{controller.abort();window.clearTimeout(timer)}
+  },[client,draft,revision])
+  const messages:Record<string,string>={
+    "different-resource":"Found a personnel update. Does a separate operation move a review from draft to reviewed?",
+    "conflicting":"Resolve conflicting mappings or resources before proceeding.",
+    partial:"Some requirements are unresolved. Check the CLI for the missing evidence or mapping.",
+    unresolved:"Which operation changes a protected review from draft to reviewed?",
+    candidate:"Review the proposed operations and the application owner’s policy in the CLI."
+  }
+  return <section className="fit-panel" aria-label="Application compatibility">
+    <div className="fit-title"><h3>Application compatibility</h3>
+      <Button type="button" variant="outline" onClick={()=>refresh(v=>v+1)}>Refresh</Button></div>
+    <div role="status">{error?"Cannot verify access to the latest mapping. Reopen the draft and try again.":
+      view===undefined?"Checking for a shared mapping…":view===null?
+        "No current mapping shared. Run the local connection command below, then refresh.":<>
+        <strong>CLI estimate · {view.applicability.replaceAll("_"," ")}</strong>
+        <p>{view.applicability==="not_applicable"?"A required capability is absent in this scope.":
+          view.applicability==="applicable"?"Check independent evidence, isolation and authority in the assessment plan.":messages[view.pattern]}</p>
+        {view.missing.length>0 && <p>Missing mappings · {view.missing.join(", ")}</p>}
+        <small>Proposal {view.snapshot.slice(0,12)} · expires {new Date(view.expires*1000).toLocaleTimeString()} ·
+          owner expectation {view.expectation_checked?"checked by CLI":"unconfirmed"}</small>
+      </>}</div>
+    <p className="muted">This temporary CLI summary cannot authorize a run or establish a security verdict.</p>
+  </section>
+}
+
 function ObjectiveBrowser({client}:{client:PortalClient}) {
   const [property,setProperty]=useState<ObjectiveProperty|null>(null)
   const [query,setQuery]=useState("")
@@ -217,11 +282,11 @@ function ObjectiveBrowser({client}:{client:PortalClient}) {
       .catch(reason=>{if(!abort.signal.aborted)setError(publicError(reason))})
     return ()=>abort.abort()
   },[client,property,after,retry])
-  const matches=page?.items.filter(item=>[item.question,item.scope,item.objective_id,item.revision,item.property,
+  const matches=page?.items.filter(item=>[item.objective_id==="AE-OBJ-001"?"I01":"",item.question,item.scope,item.objective_id,item.revision,item.property,
     ...item.techniques.map(t=>t.technique_id)].join(" ").toLowerCase().includes(query.trim().toLowerCase()))??[]
   return <>
     <p>Browse reviewed descriptions. Project permissions determine whether you can create a draft. Execution is disabled.</p>
-    <label htmlFor="objective-search">Search this page by question, ID, revision or technique</label>
+    <label htmlFor="objective-search">Search by question, name, ID, revision or technique</label>
     <Input id="objective-search" value={query} onChange={e=>setQuery(e.target.value)} type="search"/>
     <label htmlFor="objective-property">Security property</label>{" "}
     <select id="objective-property" value={property??""} onChange={event=>{
@@ -233,9 +298,11 @@ function ObjectiveBrowser({client}:{client:PortalClient}) {
     </select>
     {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
       !page ? <p role="status">Loading objectives…</p> : <>
-        {page.items.length===0 && <p>No objective descriptions are available for this property.</p>}
+        {page.items.length===0 && <p>No reviewed objectives for this property.</p>}
         {page.items.length>0 && !matches.length && <p role="status">No matching objectives on this page.</p>}
-        {matches.map(item=><section className="panel detail-panel" key={item.objective_id+":"+item.revision}>
+        {matches.map(item=><details className="objective-revision" key={item.objective_id+":"+item.revision}>
+          <summary>{item.objective_id} · {item.revision} · {item.objective_id==="AE-OBJ-001" && item.revision==="v1"?"Review status":"Reference only"}</summary>
+          <section className="panel detail-panel">
           <span className="mono muted">{item.objective_id} / {item.revision}</span>
           <h2>{item.question}</h2>
           <p>{item.scope}</p>
@@ -247,7 +314,8 @@ function ObjectiveBrowser({client}:{client:PortalClient}) {
           <h3>Prerequisites</h3><ul>{item.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
           <h3>Technique references</h3>{item.techniques.length===0 ? <p>None stated.</p> :
             <ul>{item.techniques.map(t=><li key={t.technique_id+":"+t.source_version}>{t.technique_id} · {t.source_version}: {t.description}</li>)}</ul>}
-        </section>)}
+        </section></details>)}
+        {after===null && <PlanningList property={property} query={query}/>}
         {after!==null && <Button variant="outline" onClick={()=>setAfter(null)}>First page</Button>}
         {page.next_after!==null && <Button variant="outline" onClick={()=>setAfter(page.next_after)}>Next page</Button>}
       </>}
@@ -313,6 +381,7 @@ function LabReport({item}:{item:LabEntry}) {
 function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDraft;card:ObjectivePreview}) {
   const installed=installedWorkspace()
   const commands=reviewCommands(projectId,draft,card,installed)
+  const [copied,setCopied]=useState("")
   const app=installed?applicationCommands(projectId,draft,card):null
   const mapping=installed?connectionCommands(projectId,draft,card):null
   if(!commands)return <p role="alert">Review unavailable. Check this draft and its objective revision.</p>
@@ -325,10 +394,16 @@ function ReviewGuide({projectId,draft,card}:{projectId:string;draft:AssessmentDr
       Enter your token only at the prompt. Run each command separately.</p>
     {mapping && <details open>
       <summary>Connect your application</summary>
-      <p>In a fresh private folder with workflow.py and non-secret settings.json, replace APP_ID, RELEASE and
-        RESOURCE with your application ID, version and review resource. Use langgraph-v1 for the LangGraph adapter.</p>
-      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"all"}}><code>{mapping.review}</code></pre>
-      <p>Repeat this command as records arrive. It reviews evidence and never starts your agent.
+      <p>Use a private folder with workflow.py and non-secret settings.json. Replace APP_ID and RELEASE.
+        Use langgraph-v1 for LangGraph. Add <code>--context-file tools.py</code> for separate operations.
+        Supply <code>--review-resource RESOURCE</code> only when the protected review is known.</p>
+      <p>This command shares a temporary mapping summary with this local draft. Omit <code>--share-compatibility</code> to keep it in the CLI.</p>
+      <pre><code>{mapping.inspect}</code></pre>
+      <Button type="button" variant="outline" onClick={async()=>{
+        try {await navigator.clipboard.writeText(mapping.inspect);setCopied("Command copied")}
+        catch {setCopied("Select and copy the command above.")}
+      }}>Copy command</Button> <span role="status">{copied}</span>
+      <p>Refresh application compatibility after the first command. Repeat the command with the same inputs as records arrive. It reviews evidence and never starts your agent.
         Check <code>next_action</code> after each step.</p>
       <ol>
         <li>Check the request, operation, readback and audit mappings. Accept the exact proposal once with
@@ -575,7 +650,7 @@ function DraftForm({client,projectId,onCreated}:{client:PortalClient;projectId:s
   if(!card)return <p role="status">{error?"Draft creation unavailable. "+error:"Checking draft permissions…"}</p>
   return <form onSubmit={create} className="detail-panel">
     <h3>New review-status assessment</h3>
-    <p>{card.objective_id} / {card.revision} · Integrity</p>
+    <p className="fit-label">I01 · {card.objective_id} / {card.revision} · Integrity</p>
     <strong>{card.question}</strong><p>{card.scope}</p>
     <ul>{card.prerequisites.map(item=><li key={item}>{item}</li>)}</ul>
     <label><input type="checkbox" checked={chosen} disabled={!!pending}
@@ -620,16 +695,17 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
   function moveTo(cursor:string|null) {
     setPage(null);setSelected(null);setObjective(null);setAfter(cursor)
   }
-  return <section className="panel detail-panel">
+  return <section className="panel detail-panel assessment-workspace">
     <h2>Named assessments</h2>
-    <p>Review assessment drafts for this project. Assessment execution is unavailable until authority, policy and isolation are established.</p>
+    <p>Choose an objective, save a draft, then review your application’s compatibility. Creating a draft never runs your agent.</p>
     {error ? <div role="alert"><p>{error}</p><Button variant="outline" onClick={()=>setRetry(value=>value+1)}>Retry</Button></div> :
       !page ? <p role="status">Loading assessments…</p> : <>
-        <details><summary>Browse security properties and reviewed objectives</summary>
+        <details><summary>Browse 8 security properties · 1 review objective and 39 planned</summary>
           <ObjectiveBrowser client={client}/></details>
-        <DraftForm client={client} projectId={projectId} onCreated={draft=>{
+        <div hidden={!!selected}><DraftForm client={client} projectId={projectId} onCreated={draft=>{
           created.current=draft;moveTo(null);setRetry(value=>value+1)
-        }}/>
+        }}/></div>
+        {selected && <Button type="button" variant="outline" onClick={()=>{setSelected(null);setObjective(null)}}>New assessment</Button>}
         <h3>Saved drafts</h3>
         {page.items.length===0 && <p>No assessment drafts are available on this page.</p>}
         {page.items.map(item=><button type="button" className="project-row" key={item.assessment_id}
@@ -639,15 +715,16 @@ function AssessmentWorkspace({client, projectId, onIntegration, onKnowledge}:{cl
         </button>)}
         {after!==null && <Button variant="outline" onClick={()=>moveTo(null)}>First page</Button>}
         {page.next_after!==null && <Button variant="outline" onClick={()=>moveTo(page.next_after)}>Next page</Button>}
-        {selected && <section aria-label="Selected assessment objective">
+        {selected && <section className="active-draft" aria-label="Selected assessment objective">
           <h3>{selected.name}</h3>
           {!objective ? <p role="status">Loading reviewed objective…</p> : <>
             <p className="mono">{objective.objective_id} / {objective.revision}</p><h3>{objective.question}</h3><p>{objective.scope}</p>
-            <dl><div><dt>Applicability</dt><dd>Undetermined</dd></div><div><dt>Assessment state</dt><dd>Draft</dd></div>
+            <dl><div><dt>Assessment state</dt><dd>Draft</dd></div>
               <div><dt>Ready to run</dt><dd>No</dd></div></dl>
             <h3>Prerequisites</h3><ul>{objective.prerequisites.map(text=><li key={text}>{text}</li>)}</ul>
             {objective.objective_id==="AE-OBJ-001" && objective.revision==="v1" && <>
-              <ReviewGuide projectId={projectId} draft={selected} card={objective}/>
+              {installedWorkspace() && <CompatibilityPanel key={selected.assessment_id} client={client} draft={selected}/>}
+              <ReviewGuide key={"guide-"+selected.assessment_id} projectId={projectId} draft={selected} card={objective}/>
               {installedWorkspace() && <EvidenceHistory key={"application-"+selected.assessment_id} client={client} draft={selected} application/>}
               <LabReferences key={selected.assessment_id} client={client} draft={selected}/>
               <EvidenceHistory key={"signed-"+selected.assessment_id} client={client} draft={selected}/>
@@ -843,7 +920,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
             <div className="rail-separator"/>
             {workspaceTabs.filter(tab => tab.id !== "projects").map(tab => <button type="button" key={tab.id} className="nav-item" aria-label={`${tab.label} (workspace)`} title={tab.label} onClick={() => go(tab.id)}><tab.icon size={17}/><span className="rail-label">{tab.label}</span></button>)}
           </nav>
-          <div className="rail-footer"><button className="nav-item" type="button" title="All projects" aria-label="All projects" onClick={() => go("projects")}><ArrowLeft size={17}/><span className="rail-label">All projects</span></button><span className="rail-version rail-label"><span className="preview-dot"/> {client ? "Local test" : "Local preview"} <small>v0.1.0</small></span></div>
+          <div className="rail-footer"><button className="nav-item" type="button" title="All projects" aria-label="All projects" onClick={() => go("projects")}><ArrowLeft size={17}/><span className="rail-label">All projects</span></button><span className="rail-version rail-label"><span className="preview-dot"/> {client ? "Local test" : "Local preview"} <small>{installed?"rc20":"Preview"}</small></span></div>
         </aside>
       </> : <header className="welcome-bar">
         <button className="brand" type="button" onClick={() => go("projects")} aria-label="Supervoid home">
@@ -866,7 +943,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                 <h2>Your projects <span className="count">{projects.length}</span></h2>
                 <div className="search-wrap"><Search size={15}/><Input aria-label="Search projects" placeholder="Search projects..." className="pl-9" value={search} onChange={event => setSearch(event.target.value)}/></div>
               </div>
-              {client && listState === "loading" ? <div className="empty" role="status"><p>Loading projects…</p></div> : client && listState === "error" ? <div className="empty" role="alert"><p>{listError}</p><Button variant="outline" onClick={()=>setRefresh(value=>value+1)}>Retry</Button><Button variant="ghost" onClick={disconnect}>Reconnect</Button></div> : visible.length === 0 ? <div className="empty"><FolderOpen size={24}/><h3>No matching projects</h3><p>Try another search or create a project.</p><Button variant="outline" onClick={() => setSearch("")}>Clear search</Button></div> :
+              {client && listState === "loading" ? <div className="empty" role="status"><p>Loading projects…</p></div> : client && listState === "error" ? <div className="empty" role="alert"><p>{listError}</p><Button variant="outline" onClick={()=>setRefresh(value=>value+1)}>Retry</Button><Button variant="ghost" onClick={disconnect}>Reconnect</Button></div> : visible.length === 0 ? <div className="empty"><FolderOpen size={24}/>{search.trim()?<><h3>No matching projects</h3><p>Try another search or create a project.</p><Button variant="outline" onClick={() => setSearch("")}>Clear search</Button></>:<><h3>No projects yet</h3><p>Create your first project to start a local assessment.</p></>}</div> :
               visible.map(project => <button type="button" key={project.id} className="project-row" aria-label={`Open ${project.name}, ${project.id}`} onClick={() => openProject(project)}>
                 <span className="folder-mark"><Folder size={19}/></span>
                 <span className="project-text"><strong>{project.name}</strong><span>{project.description || "No description"}</span><small className="project-id mono">{project.id}</small></span>
@@ -895,7 +972,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                   <button type="button" className="panel action-card" onClick={() => setProjectPage("assessments")}><span className="folder-mark"><ShieldCheck size={20}/></span><strong>Assessment workspace</strong><span>{installed?"Choose the review-status objective, create a named assessment or open its history.":"Explore assessment availability and execution requirements."}</span><span className="action-link">View assessments<ArrowRight size={15}/></span></button>
                 </div>
               </section>
-              <section className="panel detail-panel"><h2>Project details</h2><dl><div><dt>{client ? "Project ID" : "Preview ID"}</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>Not enrolled</dd></div><div><dt>Security coverage</dt><dd>Not assessed</dd></div><div><dt>Actual security verdict</dt><dd>Unavailable</dd></div></dl></section>
+              <section className="panel detail-panel"><h2>Project details</h2><dl><div><dt>{client ? "Project ID" : "Preview ID"}</dt><dd className="mono">{current.id}</dd></div><div><dt>Agent connection</dt><dd>{installed?"Review mappings in the selected draft":"Not enrolled"}</dd></div><div><dt>Security coverage</dt><dd>Not assessed</dd></div><div><dt>Actual security verdict</dt><dd>Unavailable</dd></div></dl></section>
               {client && <section className="panel detail-panel"><h2>Synthetic assessment summaries</h2>
                 {!dashboardState || dashboardState.id !== current.id || (!dashboardState.data && !dashboardState.error) ? <p role="status">Loading dashboard…</p> : dashboardState.error ? <div role="alert"><p>{dashboardState.error}</p><Button variant="outline" onClick={()=>setDashboardRetry(value=>value+1)}>Retry dashboard</Button></div> : dashboardState.data && <dl>
                   <div><dt>Fixture summaries</dt><dd>{dashboardState.data.fixture_summary_count}</dd></div>
@@ -936,7 +1013,7 @@ function Workspace({client, disconnect}: {client?: PortalClient; disconnect?: ()
                   <li>Follow its commands to inspect the request, review change, readback and boundary evidence. Resolve conflicts before saving your choices.</li>
                   <li>Check the saved connection again if the application or portal changes. A selection grants no execution authority.</li>
                 </ol>
-                <p>Choose the application review in your draft for independent test receipts. The disposable lab has a separate workflow.</p>
+                <p>To inspect other local tool files, repeat <code>--context-file</code> on the draft command. Model suggestions require a separately approved client budget. Keep the disposable lab separate from application evidence.</p>
                 <Button variant="outline" onClick={()=>setProjectPage("assessments")}>Open assessments<ArrowRight size={15}/></Button>
               </> : <>
               <h2>Set up your agent</h2>
